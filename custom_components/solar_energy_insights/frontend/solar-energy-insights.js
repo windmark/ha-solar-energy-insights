@@ -5306,21 +5306,52 @@
         const mark =
           s.type === "bar" || s.type === "area" || s.type === "band"
             ? `width:10px;height:10px;border-radius:2px;background:${s.color}`
-            : `width:14px;border-top:3px ${s.dash === "dot" ? "dotted" : s.dash ? "dashed" : "solid"} ${s.color}`;
-        return `<span style="white-space:nowrap"><span style="display:inline-block;vertical-align:middle;margin-right:5px;${mark}"></span>${esc(s.name || s.key)}</span>`;
+            : `width:14px;border-top:3px ${
+                s.dash === "dot" ? "dotted" : s.dash ? "dashed" : "solid"
+              } ${s.color}`;
+        return `<span style="white-space:nowrap"><span style="display:inline-block;vertical-align:middle;margin-right:5px;${mark}"></span>${esc(
+          s.name || s.key,
+        )}</span>`;
       })
       .join("");
-    ov.innerHTML = `<div role="dialog" aria-label="${esc(spec.title || "Chart")}" style="background:${K.bg};border-radius:16px;width:min(1000px,100%);max-height:100%;overflow:auto;overscroll-behavior:contain;touch-action:manipulation;padding:14px 16px;box-sizing:border-box;color:${K.text};display:flex;flex-direction:column;gap:8px">
+    ov.innerHTML = `<div role="dialog" aria-label="${esc(
+      spec.title || "Chart",
+    )}" style="background:${
+      K.bg
+    };border-radius:16px;width:min(1000px,100%);max-height:100%;overflow:auto;overscroll-behavior:contain;touch-action:manipulation;padding:14px 16px;box-sizing:border-box;color:${
+      K.text
+    };display:flex;flex-direction:column;gap:8px">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
-          <div data-c="ranges" style="display:flex;gap:2px;background:${K.dark ? "rgba(0,0,0,.35)" : "rgba(0,0,0,.05)"};border:1px solid ${K.track};border-radius:9px;padding:2px;flex-wrap:wrap"></div>
+          <div data-c="ranges" style="display:flex;gap:2px;background:${
+            K.dark ? "rgba(0,0,0,.35)" : "rgba(0,0,0,.05)"
+          };border:1px solid ${
+            K.track
+          };border-radius:9px;padding:2px;flex-wrap:wrap"></div>
           <div style="display:flex;align-items:center;gap:12px">
-            <span data-c="reset" role="button" style="font-size:12px;color:${K.axis};cursor:pointer;padding:6px 2px">Reset zoom</span>
-            <span data-c="close" role="button" aria-label="Close" style="font-size:26px;line-height:1;color:${K.sub};cursor:pointer;padding:0 6px">×</span></div></div>
-        ${spec.title ? `<div style="font-size:15px;font-weight:500">${esc(spec.title)}</div>` : ""}
-        <div data-c="info" style="font-size:12px;color:${K.sub};min-height:32px;line-height:16px"></div>
+            <span data-c="reset" role="button" style="font-size:12px;color:${
+              K.axis
+            };cursor:pointer;padding:6px 2px">Reset zoom</span>
+            <span data-c="close" role="button" aria-label="Close" style="font-size:26px;line-height:1;color:${
+              K.sub
+            };cursor:pointer;padding:0 6px">×</span></div></div>
+        ${
+          spec.title
+            ? `<div style="font-size:15px;font-weight:500">${esc(
+                spec.title,
+              )}</div>`
+            : ""
+        }
+        <div data-c="info" style="font-size:12px;color:${
+          K.sub
+        };min-height:32px;line-height:16px"></div>
         <div data-c="chart" style="touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:crosshair"></div>
-        <div style="display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:${K.sub}">${legend}</div>
-        <div style="font-size:11px;color:${K.axis}">${esc(spec.hint || "Pinch or scroll to zoom · drag to pan · tap for values · double-tap to reset")}</div></div>`;
+        <div style="display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:${
+          K.sub
+        }">${legend}</div>
+        <div style="font-size:11px;color:${K.axis}">${esc(
+          spec.hint ||
+            "Pinch or scroll to zoom · drag to pan · tap for values · double-tap to reset",
+        )}</div></div>`;
     document.body.appendChild(ov);
     const $ = (k) => ov.querySelector(`[data-c="${k}"]`),
       c = $("chart"),
@@ -5348,7 +5379,11 @@
     };
     const longLab = (t) => {
       const d = new Date(t);
-      return `${d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+      return `${d.toLocaleDateString("en-GB", {
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+      })} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
     };
     const bucketLab = (t0, t1) => {
       const d = new Date(t0);
@@ -5358,9 +5393,21 @@
           year: "numeric",
         });
       if (bucket === "day")
-        return `${d.toLocaleDateString("en-GB", { weekday: "short" })} ${d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`;
+        return `${d.toLocaleDateString("en-GB", {
+          weekday: "short",
+        })} ${d.toLocaleDateString("en-GB", {
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+        })}`;
       const e = new Date(t1);
-      return `${d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })} ${p2(d.getHours())}:${p2(d.getMinutes())}–${p2(e.getHours())}:${p2(e.getMinutes())}`;
+      return `${d.toLocaleDateString("en-GB", {
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+      })} ${p2(d.getHours())}:${p2(d.getMinutes())}–${p2(e.getHours())}:${p2(
+        e.getMinutes(),
+      )}`;
     };
     // Time ticks: minutes to months, at most ~7 across
     const ticks = () => {
@@ -5459,8 +5506,12 @@
     const draw = () => {
       $("ranges").innerHTML = RANGES.map(
         (r) =>
-          `<span data-r="${esc(r.key)}" role="button" style="font-size:12px;padding:5px 10px;border-radius:7px;cursor:pointer;` +
-          `background:${range === r ? K.seg : "transparent"};color:${range === r ? K.text : K.axis}">${esc(r.label || r.key)}</span>`,
+          `<span data-r="${esc(
+            r.key,
+          )}" role="button" style="font-size:12px;padding:5px 10px;border-radius:7px;cursor:pointer;` +
+          `background:${range === r ? K.seg : "transparent"};color:${
+            range === r ? K.text : K.axis
+          }">${esc(r.label || r.key)}</span>`,
       ).join("");
       const W = Math.max(280, c.clientWidth || 600),
         H = Math.round(Math.min(420, Math.max(220, innerHeight * 0.5)));
@@ -5476,30 +5527,46 @@
       const YR = (v) => B - ((clampY(v, lR, hR) - lR) / (hR - lR)) * (B - T);
       const Yof = (s) => (s.axis === "right" ? YR : YL);
       const g = [
-        `<defs><clipPath id="${clip}"><rect x="${PL}" y="0" width="${pw}" height="${B + 1}"/></clipPath></defs>`,
+        `<defs><clipPath id="${clip}"><rect x="${PL}" y="0" width="${pw}" height="${
+          B + 1
+        }"/></clipPath></defs>`,
       ];
       for (let v = lL; v <= hL + sL * 1e-6; v += sL) {
         const y = f1(YL(v)),
           lbl = +v.toFixed(6);
         g.push(
-          `<line x1="${PL}" y1="${y}" x2="${W - PR}" y2="${y}" stroke="${K.track}"${Math.abs(v) > 1e-9 ? ' stroke-dasharray="2 4"' : ""}/>`,
-          `<text x="${PL - 5}" y="${f1(YL(v) + 4)}" text-anchor="end" font-size="11" fill="${K.axis}">${lbl}</text>`,
+          `<line x1="${PL}" y1="${y}" x2="${W - PR}" y2="${y}" stroke="${
+            K.track
+          }"${Math.abs(v) > 1e-9 ? ' stroke-dasharray="2 4"' : ""}/>`,
+          `<text x="${PL - 5}" y="${f1(
+            YL(v) + 4,
+          )}" text-anchor="end" font-size="11" fill="${K.axis}">${lbl}</text>`,
         );
       }
       if (AX.left.unit)
         g.push(
-          `<text x="${PL - 5}" y="9" text-anchor="end" font-size="11" fill="${K.axis}">${esc(AX.left.unit)}</text>`,
+          `<text x="${PL - 5}" y="9" text-anchor="end" font-size="11" fill="${
+            K.axis
+          }">${esc(AX.left.unit)}</text>`,
         );
       if (hasRight) {
         const rc = (SER.find((s) => s.axis === "right") || {}).color || K.axis;
         const st = niceStep(hR - lR, 2);
         for (let v = lR; v <= hR + 1e-9; v += st)
           g.push(
-            `<text x="${W - PR + 5}" y="${f1(YR(v) + 4)}" font-size="11" fill="${rc}" fill-opacity=".85">${+v.toFixed(6)}</text>`,
+            `<text x="${W - PR + 5}" y="${f1(
+              YR(v) + 4,
+            )}" font-size="11" fill="${rc}" fill-opacity=".85">${+v.toFixed(
+              6,
+            )}</text>`,
           );
         if (AX.right.unit)
           g.push(
-            `<text x="${W - PR + 5}" y="9" font-size="11" fill="${rc}" fill-opacity=".85">${esc(AX.right.unit)}</text>`,
+            `<text x="${
+              W - PR + 5
+            }" y="9" font-size="11" fill="${rc}" fill-opacity=".85">${esc(
+              AX.right.unit,
+            )}</text>`,
           );
       }
       // day and month bars carry their label under the bar, other charts on the line
@@ -5510,17 +5577,25 @@
         const tx = under ? X(t + (bucketEnd(t, bucket) - t) / 2) : X(t),
           anchor = tx > W - PR - 24 ? "end" : tx < PL + 24 ? "start" : "middle";
         g.push(
-          `<line x1="${f1(X(t))}" y1="${T}" x2="${f1(X(t))}" y2="${B}" stroke="${K.track}" stroke-opacity=".6"/>`,
+          `<line x1="${f1(X(t))}" y1="${T}" x2="${f1(
+            X(t),
+          )}" y2="${B}" stroke="${K.track}" stroke-opacity=".6"/>`,
         );
         if (tx >= PL - 2 && tx <= W - PR + 2)
           g.push(
-            `<text x="${f1(Math.min(Math.max(tx, PL), W - PR))}" y="${H - 5}" text-anchor="${anchor}" font-size="11" fill="${K.axis}">${lab(t)}</text>`,
+            `<text x="${f1(Math.min(Math.max(tx, PL), W - PR))}" y="${
+              H - 5
+            }" text-anchor="${anchor}" font-size="11" fill="${K.axis}">${lab(
+              t,
+            )}</text>`,
           );
       });
       const gl = [];
       if (spec.shadePast !== false && now > v0)
         gl.push(
-          `<rect x="${PL}" y="${T}" width="${f1(Math.max(0, Math.min(X(now), W - PR) - PL))}" height="${B - T}" fill="#fff" fill-opacity=".03"/>`,
+          `<rect x="${PL}" y="${T}" width="${f1(
+            Math.max(0, Math.min(X(now), W - PR) - PL),
+          )}" height="${B - T}" fill="#fff" fill-opacity=".03"/>`,
         );
       const inView = (a) => {
         const m = 2 * (STEP[period] || HOUR);
@@ -5560,7 +5635,11 @@
             h = Math.abs(ya - yb);
           if (h > 0.3)
             gl.push(
-              `<rect x="${f1(x)}" y="${f1(top)}" width="${f1(w)}" height="${f1(Math.max(h - (o.parts.length > 1 ? 0.8 : 0), 0.6))}" rx="${w > 6 ? 1.5 : 0}" fill="${s.color}" fill-opacity="${s.opacity ?? 1}"/>`,
+              `<rect x="${f1(x)}" y="${f1(top)}" width="${f1(w)}" height="${f1(
+                Math.max(h - (o.parts.length > 1 ? 0.8 : 0), 0.6),
+              )}" rx="${w > 6 ? 1.5 : 0}" fill="${s.color}" fill-opacity="${
+                s.opacity ?? 1
+              }"/>`,
             );
         });
       });
@@ -5574,7 +5653,9 @@
             bw = path([...a].reverse(), Y, 1, s._step).replace(/^M/, "L");
           if (fw)
             gl.push(
-              `<path d="${fw} ${bw} Z" fill="${s.color}" fill-opacity="${s.opacity ?? 0.16}"/>`,
+              `<path d="${fw} ${bw} Z" fill="${s.color}" fill-opacity="${
+                s.opacity ?? 0.16
+              }"/>`,
             );
           return;
         }
@@ -5589,7 +5670,9 @@
             const xa = xs[0].slice(1).trim(),
               xb = xs[xs.length - 1].slice(1).trim();
             gl.push(
-              `<path d="${run} L${xb} ${y0} L${xa} ${y0} Z" fill="${s.color}" fill-opacity="${s.opacity ?? 0.85}"/>`,
+              `<path d="${run} L${xb} ${y0} L${xa} ${y0} Z" fill="${
+                s.color
+              }" fill-opacity="${s.opacity ?? 0.85}"/>`,
             );
           });
           if (s.stroke !== false)
@@ -5605,7 +5688,11 @@
               ? ' stroke-dasharray="5 4"'
               : "";
         gl.push(
-          `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.width || 2}" stroke-opacity="${s.opacity ?? 1}" stroke-linejoin="round"${dash}/>`,
+          `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${
+            s.width || 2
+          }" stroke-opacity="${
+            s.opacity ?? 1
+          }" stroke-linejoin="round"${dash}/>`,
         );
       });
       const marks = spec.marks ? spec.marks({ data, now, hass }) || [] : [];
@@ -5615,28 +5702,48 @@
           mx = X(m.t),
           my = m.v !== undefined ? Y(m.v) : T + 10;
         gl.push(
-          `<circle cx="${f1(mx)}" cy="${f1(my)}" r="4" fill="${m.color || K.text}"/>`,
+          `<circle cx="${f1(mx)}" cy="${f1(my)}" r="4" fill="${
+            m.color || K.text
+          }"/>`,
         );
         if (m.label) {
           const right = mx > W - PR - 80,
             ly = my - 7 < T + 10 ? my + 17 : my - 7;
           gl.push(
-            `<text x="${f1(right ? mx - 8 : mx + 8)}" y="${f1(ly)}" text-anchor="${right ? "end" : "start"}" font-size="12" font-weight="600" fill="${m.color || K.text}">${esc(m.label)}</text>`,
+            `<text x="${f1(right ? mx - 8 : mx + 8)}" y="${f1(
+              ly,
+            )}" text-anchor="${
+              right ? "end" : "start"
+            }" font-size="12" font-weight="600" fill="${
+              m.color || K.text
+            }">${esc(m.label)}</text>`,
           );
         }
       });
       g.push(`<g clip-path="url(#${clip})">${gl.join("")}</g>`);
       if (spec.nowLine !== false && now > v0 && now < v1)
         g.push(
-          `<line x1="${f1(X(now))}" y1="${T}" x2="${f1(X(now))}" y2="${B}" stroke="${K.text}" stroke-opacity=".7"/>`,
-          `<text x="${f1(X(now) > W - PR - 30 ? X(now) - 4 : X(now) + 4)}" y="${T + 9}" text-anchor="${X(now) > W - PR - 30 ? "end" : "start"}" font-size="10" fill="${K.text}">now</text>`,
+          `<line x1="${f1(X(now))}" y1="${T}" x2="${f1(
+            X(now),
+          )}" y2="${B}" stroke="${K.text}" stroke-opacity=".7"/>`,
+          `<text x="${f1(X(now) > W - PR - 30 ? X(now) - 4 : X(now) + 4)}" y="${
+            T + 9
+          }" text-anchor="${
+            X(now) > W - PR - 30 ? "end" : "start"
+          }" font-size="10" fill="${K.text}">now</text>`,
         );
       const hov = hx !== null && hx >= v0 && hx <= v1;
       if (hov)
         g.push(
-          `<line x1="${f1(X(hx))}" y1="${T}" x2="${f1(X(hx))}" y2="${B}" stroke="${K.text}" stroke-opacity=".6" stroke-dasharray="3 3"/>`,
+          `<line x1="${f1(X(hx))}" y1="${T}" x2="${f1(
+            X(hx),
+          )}" y2="${B}" stroke="${
+            K.text
+          }" stroke-opacity=".6" stroke-dasharray="3 3"/>`,
         );
-      c.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="display:block;width:100%;height:auto" role="img" aria-label="${esc(spec.title || "Chart")}">${g.join("")}</svg>`;
+      c.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="display:block;width:100%;height:auto" role="img" aria-label="${esc(
+        spec.title || "Chart",
+      )}">${g.join("")}</svg>`;
       readout(hov);
     };
 
@@ -5690,7 +5797,9 @@
         const txt = s.fmt
           ? s.fmt(v, valueOf, p)
           : s.type === "band"
-            ? `${esc(s.name || s.key)} ${num(p[1])}–${num(p[2])}${unit ? " " + esc(unit) : ""}`
+            ? `${esc(s.name || s.key)} ${num(p[1])}–${num(p[2])}${
+                unit ? " " + esc(unit) : ""
+              }`
             : `${esc(s.name || s.key)} ${num(v)}${unit ? " " + esc(unit) : ""}`;
         if (txt)
           parts.push(
@@ -5707,7 +5816,11 @@
         `<span style="color:${K.text}">${esc(head)}</span>` +
         (parts.length ? " · " + parts.join(" · ") : "") +
         (link
-          ? ` <span data-c="link" role="button" style="color:${K.now};cursor:pointer;white-space:nowrap;padding:2px 0">${esc(link)} ›</span>`
+          ? ` <span data-c="link" role="button" style="color:${
+              K.now
+            };cursor:pointer;white-space:nowrap;padding:2px 0">${esc(
+              link,
+            )} ›</span>`
           : "");
     };
 
