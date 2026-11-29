@@ -403,3 +403,43 @@ sellDefault })`: each day then carries `v` (€ saved), `va` (not bought), `ve` 
 in) and `vb` (spent) at that day's price. Prices come from the entity's long-term
 statistics, else its recorded history, which the recorder keeps only for its purge
 window.
+
+### Zoomable charts and tap readouts
+
+The shipped script also provides `window.SolarChart`, for charts that open over the
+whole screen from any card. `SolarChart.open(spec)` takes the series and the
+ranges; everything is read from the recorder's statistics, so no entity is built in:
+
+```js
+SolarChart.open({
+  title: "Power",
+  ranges: [
+    { label: "8 h", last: "4h", ahead: "4h" }, // around now
+    { label: "Day", day: true }, // the anchor's day
+    { label: "Week", days: 7 }, // 7 days up to the end of the anchor's day
+    { label: "Year", months: 12 }, // 12 months up to the end of its month
+  ],
+  anchor: "input_datetime.solar_day", // optional: the day the ranges count from
+  axes: { left: { unit: "kW" }, right: { min: 0, max: 100, unit: "%" } },
+  series: [
+    { name: "Solar", color: "#f5b83d", type: "area", stat: "sensor.solar_power" },
+    { name: "Battery", color: "#8be36a", axis: "right", stat: "sensor.battery_soc" },
+  ],
+});
+```
+
+A series reads a statistic (`stat`, its `mean` by default), sums and subtracts
+others (`calc: { add: [keys], sub: [keys] }`) or returns its own points
+(`data: (ctx) => [[t, v], …]`, a band `[[t, lo, hi], …]`). Types are `line`,
+`area`, `band` and `bar`; bars read the statistic's `change` per hour, day or month,
+stack by `stack`, and with `kind: "mean", integrate: true` turn a power into its
+energy. A range sets the view it opens on: the chart loads the history around it,
+so you can pan past it, and its y axis fits everything loaded, so it holds still
+while you pan. A tap places a marker that reads every series; `fmt(v, at)` words a
+series' reading (`at(key)` reads another one), and `link: { label, run }` adds an
+action for the marker's time. `SolarChart.tapped(ev)` tells a tap from the end of a
+scroll, for chart libraries that report taps on `touchend`.
+
+`SolarChart.tips(card)` makes any element with a `data-tip` (HTML) show it on a tap,
+or on hover with a mouse; sliding a finger along a row of them reads each one.
+Elements with `data-tap` or `data-more-info` keep their own action.
