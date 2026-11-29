@@ -5082,3 +5082,1105 @@
     tapHook,
   };
 })();
+
+/* ── Zoomable charts and tap readouts (window.SolarChart) ──────────────────────────
+   For any card on any dashboard; nothing in here knows this home's entities, the
+   dashboard passes them in.
+   - SolarChart.open(spec) opens a chart over the whole screen: range buttons, then
+     pinch or wheel to zoom, drag to pan (past the range picked, through the history
+     loaded around it), tap to place a marker that reads every series, double-tap to
+     reset. The y axis fits everything loaded, so it never moves while panning.
+     Series come from the recorder's statistics (mean, or change for bars), from sums
+     and differences of other series, or from a function.
+   - SolarChart.tips(card) shows an element's data-tip when it is tapped (hovered with
+     a mouse): the readout for strips, heatmaps and charts that only had a title.
+   - SolarChart.tapped(ev) tells a tap from the end of a scroll, for chart libraries
+     that report taps on touchend. */
+(function () {
+  "use strict";
+  const VER = 1;
+  if (window.SolarChart && window.SolarChart.v >= VER) return;
+
+  const MIN = 60e3,
+    HOUR = 3600e3,
+    DAY = 864e5;
+  // The recorder keeps five-minute statistics for 10 days by default
+  const SHORT_TERM = 9.5 * DAY;
+  const STEP = { "5minute": 5 * MIN, hour: HOUR, day: DAY, month: 30 * DAY };
+
+  const getHass = (spec) => {
+    if (spec && spec.hass) return spec.hass;
+    try {
+      return document.querySelector("home-assistant").hass;
+    } catch (x) {
+      return null;
+    }
+  };
+  const dur = (v) => {
+    if (typeof v === "number") return v;
+    const m = /^(-?[\d.]+)\s*(m|min|h|d|w)$/.exec(String(v || "").trim());
+    if (!m) return 0;
+    return +m[1] * { m: MIN, min: MIN, h: HOUR, d: DAY, w: 7 * DAY }[m[2]];
+  };
+  const p2 = (x) => String(x).padStart(2, "0");
+  const f1 = (v) => (Math.round(v * 10) / 10).toString();
+  const num = (v) => {
+    const a = Math.abs(v);
+    return a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : v.toFixed(2);
+  };
+  const esc = (s) =>
+    String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/"/g, "&quot;");
+  const midnight = (t) => {
+    const d = new Date(t);
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  };
+  const addDays = (t, n) => {
+    const d = new Date(t);
+    d.setDate(d.getDate() + n);
+    return d.getTime();
+  };
+  const addMonths = (t, n) => {
+    const d = new Date(t);
+    d.setMonth(d.getMonth() + n);
+    return d.getTime();
+  };
+  // A bucket's end: months and days by the calendar, so DST and month lengths hold
+  const bucketEnd = (t, period) =>
+    period === "month"
+      ? addMonths(t, 1)
+      : period === "day"
+        ? addDays(t, 1)
+        : t + STEP[period];
+  const theme = () => {
+    let cs = null;
+    try {
+      cs = getComputedStyle(document.documentElement);
+    } catch (x) {}
+    const v = (n, f) => (cs && cs.getPropertyValue(n).trim()) || f;
+    const h = getHass();
+    const dark = !h || !h.themes || h.themes.darkMode !== false;
+    return {
+      dark,
+      bg: v(
+        "--ha-card-background",
+        v("--card-background-color", dark ? "#1c1c1e" : "#ffffff"),
+      ),
+      text: v("--primary-text-color", dark ? "#ffffff" : "#1c1c1e"),
+      sub: v("--secondary-text-color", dark ? "#c7c7cc" : "#636366"),
+      axis: "#8e8e93",
+      track: v("--divider-color", dark ? "#2c2c2e" : "#e5e5ea"),
+      seg: dark ? "#48484a" : "#d1d1d6",
+      tip: dark ? "#2c2c2e" : "#ffffff",
+      now: dark ? "#5ac8fa" : "#0277bd",
+    };
+  };
+  // Nice axis steps: 1, 2, 2.5, 5 × a power of ten, at most `n` steps for the span
+  const niceStep = (span, n) => {
+    const raw = Math.max(span, 1e-9) / n,
+      p = Math.pow(10, Math.floor(Math.log10(raw)));
+    return [1, 2, 2.5, 5, 10].map((k) => k * p).find((s) => s >= raw) || 10 * p;
+  };
+
+  /* ── Tap or end of a scroll ── */
+  let touch = null,
+    lastTap = 0;
+  try {
+    document.addEventListener(
+      "touchstart",
+      (e) => {
+        const t = e.touches[0];
+        touch = { x: t.clientX, y: t.clientY, at: Date.now(), moved: false };
+      },
+      { capture: true, passive: true },
+    );
+    document.addEventListener(
+      "touchmove",
+      (e) => {
+        const t = e.touches[0];
+        if (touch && Math.hypot(t.clientX - touch.x, t.clientY - touch.y) > 10)
+          touch.moved = true;
+      },
+      { capture: true, passive: true },
+    );
+  } catch (x) {}
+  // True once per tap: not after a scroll or a long press, and not again for the
+  // mouse events a touch screen sends after the touch
+  const tapped = (ev) => {
+    const now = Date.now();
+    if (now - lastTap < 700) return false;
+    const isTouch =
+      ev && (/^touch/.test(ev.type) || ev.pointerType === "touch");
+    if (isTouch && touch && (touch.moved || now - touch.at > 800)) return false;
+    lastTap = now;
+    return true;
+  };
+
+  /* ── Statistics ── */
+  const stats = (hass, ids, a, b, period, types, units) =>
+    hass.callWS({
+      type: "recorder/statistics_during_period",
+      start_time: new Date(a).toISOString(),
+      end_time: new Date(b).toISOString(),
+      statistic_ids: ids,
+      period,
+      types,
+      units: units || { power: "kW", energy: "kWh" },
+    });
+  const tOf = (x) => (typeof x === "number" ? x : new Date(x).getTime());
+
+  /* ── The chart ── */
+  let uid = 0;
+  const open = (spec) => {
+    const id = "sei-chart-" + (spec.id || "pop");
+    if (document.getElementById(id)) return null;
+    const hass = getHass(spec);
+    if (!hass || !hass.callWS) return null;
+    const K = Object.assign(theme(), spec.colors || {});
+    const SER = (spec.series || []).map((s, i) =>
+      Object.assign({ key: s.key || "s" + i, type: "line", axis: "left" }, s),
+    );
+    const byKey = {};
+    SER.forEach((s) => (byKey[s.key] = s));
+    const isBar = (s) => s.type === "bar";
+    const RANGES = (
+      spec.ranges || [{ key: "24h", label: "24 h", last: "24h" }]
+    ).map((r, i) => Object.assign({ key: r.key || "r" + i }, r));
+    const AX = Object.assign({ left: {}, right: {} }, spec.axes || {});
+    const hasRight = SER.some((s) => s.axis === "right" && !s.hidden);
+    const PL = 44,
+      PR = hasRight ? 38 : 10;
+    const clip = "sei-clip-" + ++uid;
+    let range = RANGES.find((r) => r.key === spec.initial) || RANGES[0],
+      data = {},
+      view = [0, 1],
+      ext = [0, 1],
+      v0 = 0,
+      v1 = 1,
+      hx = null,
+      pin = null,
+      loading = true,
+      failed = false,
+      seq = 0,
+      now = Date.now(),
+      period = "hour",
+      bucket = "hour",
+      scaleL = [0, 1],
+      scaleR = [0, 100];
+
+    // The day the ranges count from: the anchor helper's date, today if unset or ahead
+    const anchorDay = () => {
+      const today = midnight(Date.now());
+      const s = spec.anchor && hass.states[spec.anchor];
+      const v = s && /^\d{4}-\d\d-\d\d/.exec(s.state || "");
+      if (!v) return today;
+      const t = new Date(v[0] + "T00:00").getTime();
+      return isFinite(t) && t < today ? t : today;
+    };
+    const viewOf = (r) => {
+      const d0 = anchorDay(),
+        d1 = addDays(d0, 1),
+        isToday = d0 === midnight(now);
+      if (r.view) return r.view(now, d0);
+      if (r.day) return [d0, d1];
+      if (r.days) return [addDays(d1, -r.days), d1];
+      if (r.months) {
+        const e = addMonths(new Date(d0).setDate(1), 1);
+        return [addMonths(e, -r.months), e];
+      }
+      const ref = isToday ? now : d1;
+      return [ref - dur(r.last || "24h"), ref + dur(r.ahead || 0)];
+    };
+
+    const ov = document.createElement("div");
+    ov.id = id;
+    ov.style.cssText =
+      "position:fixed;top:0;left:0;right:0;bottom:0;z-index:9999;background:rgba(0,0,0,.65);display:flex;align-items:center;justify-content:center;box-sizing:border-box;-webkit-tap-highlight-color:transparent;overscroll-behavior:contain;" +
+      "padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));" +
+      "font-family:var(--ha-font-family-body, Roboto, -apple-system, sans-serif)";
+    const legend = SER.filter((s) => !s.hidden && s.legend !== false)
+      .map((s) => {
+        const mark =
+          s.type === "bar" || s.type === "area" || s.type === "band"
+            ? `width:10px;height:10px;border-radius:2px;background:${s.color}`
+            : `width:14px;border-top:3px ${s.dash === "dot" ? "dotted" : s.dash ? "dashed" : "solid"} ${s.color}`;
+        return `<span style="white-space:nowrap"><span style="display:inline-block;vertical-align:middle;margin-right:5px;${mark}"></span>${esc(s.name || s.key)}</span>`;
+      })
+      .join("");
+    ov.innerHTML = `<div role="dialog" aria-label="${esc(spec.title || "Chart")}" style="background:${K.bg};border-radius:16px;width:min(1000px,100%);max-height:100%;overflow:auto;overscroll-behavior:contain;touch-action:manipulation;padding:14px 16px;box-sizing:border-box;color:${K.text};display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+          <div data-c="ranges" style="display:flex;gap:2px;background:${K.dark ? "rgba(0,0,0,.35)" : "rgba(0,0,0,.05)"};border:1px solid ${K.track};border-radius:9px;padding:2px;flex-wrap:wrap"></div>
+          <div style="display:flex;align-items:center;gap:12px">
+            <span data-c="reset" role="button" style="font-size:12px;color:${K.axis};cursor:pointer;padding:6px 2px">Reset zoom</span>
+            <span data-c="close" role="button" aria-label="Close" style="font-size:26px;line-height:1;color:${K.sub};cursor:pointer;padding:0 6px">×</span></div></div>
+        ${spec.title ? `<div style="font-size:15px;font-weight:500">${esc(spec.title)}</div>` : ""}
+        <div data-c="info" style="font-size:12px;color:${K.sub};min-height:32px;line-height:16px"></div>
+        <div data-c="chart" style="touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:crosshair"></div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:${K.sub}">${legend}</div>
+        <div style="font-size:11px;color:${K.axis}">${esc(spec.hint || "Pinch or scroll to zoom · drag to pan · tap for values · double-tap to reset")}</div></div>`;
+    document.body.appendChild(ov);
+    const $ = (k) => ov.querySelector(`[data-c="${k}"]`),
+      c = $("chart"),
+      info = $("info");
+
+    const lab = (t) => {
+      const d = new Date(t),
+        span = v1 - v0;
+      if (span > 300 * DAY)
+        return d.toLocaleDateString("en-GB", {
+          month: "short",
+          year: "2-digit",
+        });
+      if (span > 10 * DAY)
+        return d.toLocaleDateString("en-GB", {
+          day: "numeric",
+          month: "short",
+        });
+      const hm = `${p2(d.getHours())}:${p2(d.getMinutes())}`;
+      if (span > 30 * HOUR)
+        return d.getHours() === 0 && d.getMinutes() === 0
+          ? d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric" })
+          : `${d.toLocaleDateString("en-GB", { weekday: "short" })} ${hm}`;
+      return hm;
+    };
+    const longLab = (t) => {
+      const d = new Date(t);
+      return `${d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+    };
+    const bucketLab = (t0, t1) => {
+      const d = new Date(t0);
+      if (bucket === "month")
+        return d.toLocaleDateString("en-GB", {
+          month: "long",
+          year: "numeric",
+        });
+      if (bucket === "day")
+        return `${d.toLocaleDateString("en-GB", { weekday: "short" })} ${d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`;
+      const e = new Date(t1);
+      return `${d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })} ${p2(d.getHours())}:${p2(d.getMinutes())}–${p2(e.getHours())}:${p2(e.getMinutes())}`;
+    };
+    // Time ticks: minutes to months, at most ~7 across
+    const ticks = () => {
+      const span = v1 - v0,
+        out = [];
+      if (span > 80 * DAY) {
+        const months = span > 900 * DAY ? 6 : span > 400 * DAY ? 3 : 1;
+        let t = new Date(v0);
+        t.setDate(1);
+        t.setHours(0, 0, 0, 0);
+        t = t.getTime();
+        while (t <= v1) {
+          if (t >= v0 && new Date(t).getMonth() % months === 0) out.push(t);
+          t = addMonths(t, 1);
+        }
+        return out;
+      }
+      const s =
+        [5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 10080, 20160]
+          .map((m) => m * MIN)
+          .find((x) => span / x <= 7) || 30 * DAY;
+      if (s >= DAY) {
+        for (let t = midnight(v0); t <= v1; t = addDays(t, s / DAY))
+          if (t >= v0) out.push(t);
+        return out;
+      }
+      const tz = -new Date(v0).getTimezoneOffset() * MIN;
+      for (let t = Math.ceil((v0 + tz) / s) * s - tz; t <= v1; t += s)
+        out.push(t);
+      return out;
+    };
+
+    // Bars of one stack group at one bucket, positive and negative stacked apart
+    const groups = [
+      ...new Set(
+        SER.filter((s) => isBar(s) && !s.hidden).map((s) => s.stack || s.key),
+      ),
+    ];
+    const stacks = () => {
+      const out = new Map();
+      SER.filter((s) => isBar(s) && !s.hidden).forEach((s) => {
+        (data[s.key] || []).forEach(([t0, t1, v]) => {
+          if (v === null || v === undefined) return;
+          const k = t0 + "|" + (s.stack || s.key);
+          const o = out.get(k) || {
+            t0,
+            t1,
+            g: s.stack || s.key,
+            pos: 0,
+            neg: 0,
+            parts: [],
+          };
+          const base = v >= 0 ? o.pos : o.neg;
+          o.parts.push({ s, v, base });
+          if (v >= 0) o.pos += v;
+          else o.neg += v;
+          out.set(k, o);
+        });
+      });
+      return [...out.values()];
+    };
+    // Fixed scales: everything loaded, not just what is in view
+    const fitScales = () => {
+      const vals = { left: [0], right: [] };
+      SER.forEach((s) => {
+        if (s.hidden || isBar(s)) return;
+        (data[s.key] || []).forEach((p) => {
+          for (let i = 1; i < p.length; i++)
+            if (p[i] !== null && isFinite(p[i])) vals[s.axis].push(p[i]);
+        });
+      });
+      stacks().forEach((o) => vals.left.push(o.pos, o.neg));
+      const fit = (a, fixed, minSpan) => {
+        let lo = fixed.min ?? Math.min(...a),
+          hi = fixed.max ?? Math.max(...a);
+        if (!isFinite(lo)) lo = 0;
+        if (!isFinite(hi)) hi = lo + minSpan;
+        if (hi - lo < minSpan) hi = lo + minSpan;
+        if (fixed.min !== undefined && fixed.max !== undefined)
+          return [lo, hi, niceStep(hi - lo, 4)];
+        const st = niceStep(hi - lo, 4);
+        return [
+          fixed.min ?? Math.floor(lo / st + 1e-9) * st,
+          fixed.max ?? Math.ceil(hi / st - 1e-9) * st,
+          st,
+        ];
+      };
+      scaleL = fit(vals.left, AX.left, AX.left.minSpan ?? 0.5);
+      scaleR = fit(
+        vals.right.length ? vals.right : [0, 100],
+        AX.right,
+        AX.right.minSpan ?? 1,
+      );
+    };
+
+    const draw = () => {
+      $("ranges").innerHTML = RANGES.map(
+        (r) =>
+          `<span data-r="${esc(r.key)}" role="button" style="font-size:12px;padding:5px 10px;border-radius:7px;cursor:pointer;` +
+          `background:${range === r ? K.seg : "transparent"};color:${range === r ? K.text : K.axis}">${esc(r.label || r.key)}</span>`,
+      ).join("");
+      const W = Math.max(280, c.clientWidth || 600),
+        H = Math.round(Math.min(420, Math.max(220, innerHeight * 0.5)));
+      const B = H - 22,
+        T = 20,
+        pw = W - PL - PR,
+        span = v1 - v0;
+      const X = (t) => PL + ((t - v0) / span) * pw;
+      const [lL, hL, sL] = scaleL,
+        [lR, hR, sR] = scaleR;
+      const clampY = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+      const YL = (v) => B - ((clampY(v, lL, hL) - lL) / (hL - lL)) * (B - T);
+      const YR = (v) => B - ((clampY(v, lR, hR) - lR) / (hR - lR)) * (B - T);
+      const Yof = (s) => (s.axis === "right" ? YR : YL);
+      const g = [
+        `<defs><clipPath id="${clip}"><rect x="${PL}" y="0" width="${pw}" height="${B + 1}"/></clipPath></defs>`,
+      ];
+      for (let v = lL; v <= hL + sL * 1e-6; v += sL) {
+        const y = f1(YL(v)),
+          lbl = +v.toFixed(6);
+        g.push(
+          `<line x1="${PL}" y1="${y}" x2="${W - PR}" y2="${y}" stroke="${K.track}"${Math.abs(v) > 1e-9 ? ' stroke-dasharray="2 4"' : ""}/>`,
+          `<text x="${PL - 5}" y="${f1(YL(v) + 4)}" text-anchor="end" font-size="11" fill="${K.axis}">${lbl}</text>`,
+        );
+      }
+      if (AX.left.unit)
+        g.push(
+          `<text x="${PL - 5}" y="9" text-anchor="end" font-size="11" fill="${K.axis}">${esc(AX.left.unit)}</text>`,
+        );
+      if (hasRight) {
+        const rc = (SER.find((s) => s.axis === "right") || {}).color || K.axis;
+        const st = niceStep(hR - lR, 2);
+        for (let v = lR; v <= hR + 1e-9; v += st)
+          g.push(
+            `<text x="${W - PR + 5}" y="${f1(YR(v) + 4)}" font-size="11" fill="${rc}" fill-opacity=".85">${+v.toFixed(6)}</text>`,
+          );
+        if (AX.right.unit)
+          g.push(
+            `<text x="${W - PR + 5}" y="9" font-size="11" fill="${rc}" fill-opacity=".85">${esc(AX.right.unit)}</text>`,
+          );
+      }
+      // day and month bars carry their label under the bar, other charts on the line
+      const under =
+        (bucket === "day" || bucket === "month") &&
+        SER.every((s) => isBar(s) || s.hidden);
+      ticks().forEach((t) => {
+        const tx = under ? X(t + (bucketEnd(t, bucket) - t) / 2) : X(t),
+          anchor = tx > W - PR - 24 ? "end" : tx < PL + 24 ? "start" : "middle";
+        g.push(
+          `<line x1="${f1(X(t))}" y1="${T}" x2="${f1(X(t))}" y2="${B}" stroke="${K.track}" stroke-opacity=".6"/>`,
+        );
+        if (tx >= PL - 2 && tx <= W - PR + 2)
+          g.push(
+            `<text x="${f1(Math.min(Math.max(tx, PL), W - PR))}" y="${H - 5}" text-anchor="${anchor}" font-size="11" fill="${K.axis}">${lab(t)}</text>`,
+          );
+      });
+      const gl = [];
+      if (spec.shadePast !== false && now > v0)
+        gl.push(
+          `<rect x="${PL}" y="${T}" width="${f1(Math.max(0, Math.min(X(now), W - PR) - PL))}" height="${B - T}" fill="#fff" fill-opacity=".03"/>`,
+        );
+      const inView = (a) => {
+        const m = 2 * (STEP[period] || HOUR);
+        return a.filter((p) => p[0] >= v0 - m && p[0] <= v1 + m);
+      };
+      // a gap of more than a few of the series' own steps breaks the line
+      const path = (a, Y, i = 1, step = 0) => {
+        let d = "",
+          pen = false,
+          prev = null;
+        const gap = Math.max(STEP[period] || HOUR, step) * 3.5;
+        a.forEach((p) => {
+          if (p[i] === null || p[i] === undefined || !isFinite(p[i])) {
+            pen = false;
+            return;
+          }
+          if (prev !== null && p[0] - prev > gap) pen = false;
+          d += `${pen ? "L" : "M"}${f1(X(p[0]))} ${f1(Y(p[i]))}`;
+          pen = true;
+          prev = p[0];
+        });
+        return d;
+      };
+      // bars first, lines over them
+      const nG = Math.max(groups.length, 1);
+      stacks().forEach((o) => {
+        if (o.t1 < v0 || o.t0 > v1) return;
+        const x0 = X(o.t0),
+          x1 = X(o.t1),
+          slot = (x1 - x0) / nG,
+          w = Math.max(slot * (nG > 1 ? 0.86 : 0.72), 1),
+          x = x0 + slot * groups.indexOf(o.g) + (slot - w) / 2;
+        o.parts.forEach(({ s, v, base }) => {
+          const ya = YL(base),
+            yb = YL(base + v),
+            top = Math.min(ya, yb),
+            h = Math.abs(ya - yb);
+          if (h > 0.3)
+            gl.push(
+              `<rect x="${f1(x)}" y="${f1(top)}" width="${f1(w)}" height="${f1(Math.max(h - (o.parts.length > 1 ? 0.8 : 0), 0.6))}" rx="${w > 6 ? 1.5 : 0}" fill="${s.color}" fill-opacity="${s.opacity ?? 1}"/>`,
+            );
+        });
+      });
+      SER.forEach((s) => {
+        if (s.hidden || isBar(s)) return;
+        const a = inView(data[s.key] || []),
+          Y = Yof(s);
+        if (a.length < 1) return;
+        if (s.type === "band") {
+          const fw = path(a, Y, 2, s._step),
+            bw = path([...a].reverse(), Y, 1, s._step).replace(/^M/, "L");
+          if (fw)
+            gl.push(
+              `<path d="${fw} ${bw} Z" fill="${s.color}" fill-opacity="${s.opacity ?? 0.16}"/>`,
+            );
+          return;
+        }
+        const d = path(a, Y, 1, s._step);
+        if (!d) return;
+        if (s.type === "area") {
+          // fill each unbroken run down to the zero line
+          const y0 = f1(Y(Math.max(s.axis === "right" ? lR : lL, 0)));
+          d.split(/(?=M)/).forEach((run) => {
+            const xs = run.match(/[ML]([\d.-]+) /g) || [];
+            if (xs.length < 2) return;
+            const xa = xs[0].slice(1).trim(),
+              xb = xs[xs.length - 1].slice(1).trim();
+            gl.push(
+              `<path d="${run} L${xb} ${y0} L${xa} ${y0} Z" fill="${s.color}" fill-opacity="${s.opacity ?? 0.85}"/>`,
+            );
+          });
+          if (s.stroke !== false)
+            gl.push(
+              `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="1.4" stroke-linejoin="round"/>`,
+            );
+          return;
+        }
+        const dash =
+          s.dash === "dot"
+            ? ' stroke-dasharray="1 6" stroke-linecap="round"'
+            : s.dash
+              ? ' stroke-dasharray="5 4"'
+              : "";
+        gl.push(
+          `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.width || 2}" stroke-opacity="${s.opacity ?? 1}" stroke-linejoin="round"${dash}/>`,
+        );
+      });
+      const marks = spec.marks ? spec.marks({ data, now, hass }) || [] : [];
+      marks.forEach((m) => {
+        if (!(m.t >= v0 && m.t <= v1)) return;
+        const Y = m.axis === "right" ? YR : YL,
+          mx = X(m.t),
+          my = m.v !== undefined ? Y(m.v) : T + 10;
+        gl.push(
+          `<circle cx="${f1(mx)}" cy="${f1(my)}" r="4" fill="${m.color || K.text}"/>`,
+        );
+        if (m.label) {
+          const right = mx > W - PR - 80,
+            ly = my - 7 < T + 10 ? my + 17 : my - 7;
+          gl.push(
+            `<text x="${f1(right ? mx - 8 : mx + 8)}" y="${f1(ly)}" text-anchor="${right ? "end" : "start"}" font-size="12" font-weight="600" fill="${m.color || K.text}">${esc(m.label)}</text>`,
+          );
+        }
+      });
+      g.push(`<g clip-path="url(#${clip})">${gl.join("")}</g>`);
+      if (spec.nowLine !== false && now > v0 && now < v1)
+        g.push(
+          `<line x1="${f1(X(now))}" y1="${T}" x2="${f1(X(now))}" y2="${B}" stroke="${K.text}" stroke-opacity=".7"/>`,
+          `<text x="${f1(X(now) > W - PR - 30 ? X(now) - 4 : X(now) + 4)}" y="${T + 9}" text-anchor="${X(now) > W - PR - 30 ? "end" : "start"}" font-size="10" fill="${K.text}">now</text>`,
+        );
+      const hov = hx !== null && hx >= v0 && hx <= v1;
+      if (hov)
+        g.push(
+          `<line x1="${f1(X(hx))}" y1="${T}" x2="${f1(X(hx))}" y2="${B}" stroke="${K.text}" stroke-opacity=".6" stroke-dasharray="3 3"/>`,
+        );
+      c.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="display:block;width:100%;height:auto" role="img" aria-label="${esc(spec.title || "Chart")}">${g.join("")}</svg>`;
+      readout(hov);
+    };
+
+    // The point of a series under the marker: the bar it falls in, or the nearest point
+    const pointAt = (s, t) => {
+      if (!s) return null;
+      const a = data[s.key] || [];
+      if (isBar(s)) return a.find((q) => q[0] <= t && t < q[1]) || null;
+      const tol = (s._step || STEP[period]) * 0.75;
+      let p = null,
+        bd = Infinity;
+      a.forEach((q) => {
+        const dd = Math.abs(q[0] - t);
+        if (dd < bd) {
+          bd = dd;
+          p = q;
+        }
+      });
+      return bd <= tol ? p : null;
+    };
+    // What every series says at the marker
+    const readout = (hov) => {
+      if (loading) return (info.textContent = "Loading…");
+      if (failed) return (info.textContent = "Could not read the history.");
+      if (!SER.some((s) => (data[s.key] || []).length))
+        return (info.textContent = "No data for this range.");
+      if (!hov) {
+        info.textContent = `${longLab(v0)} – ${longLab(v1)}`;
+        return;
+      }
+      const parts = [];
+      let head = longLab(hx),
+        at = null;
+      const valueOf = (k) => {
+        const p = pointAt(byKey[k], hx);
+        return p ? (isBar(byKey[k]) ? p[2] : p[1]) : null;
+      };
+      SER.forEach((s) => {
+        if (s.hidden && !s.fmt) return;
+        if (s.readout === false) return;
+        const p = pointAt(s, hx);
+        if (!p) return;
+        if (isBar(s)) {
+          head = bucketLab(p[0], p[1]);
+          at = p;
+        }
+        const v = isBar(s) ? p[2] : p[1];
+        if (v === null || v === undefined || !isFinite(v)) return;
+        const unit =
+          s.unit ?? (s.axis === "right" ? AX.right.unit : AX.left.unit) ?? "";
+        const txt = s.fmt
+          ? s.fmt(v, valueOf, p)
+          : s.type === "band"
+            ? `${esc(s.name || s.key)} ${num(p[1])}–${num(p[2])}${unit ? " " + esc(unit) : ""}`
+            : `${esc(s.name || s.key)} ${num(v)}${unit ? " " + esc(unit) : ""}`;
+        if (txt)
+          parts.push(
+            `<span style="color:${s.color};white-space:nowrap">${txt}</span>`,
+          );
+      });
+      const link =
+        spec.link && hov
+          ? spec.link.label
+            ? spec.link.label(hx, at)
+            : "Open"
+          : "";
+      info.innerHTML =
+        `<span style="color:${K.text}">${esc(head)}</span>` +
+        (parts.length ? " · " + parts.join(" · ") : "") +
+        (link
+          ? ` <span data-c="link" role="button" style="color:${K.now};cursor:pointer;white-space:nowrap;padding:2px 0">${esc(link)} ›</span>`
+          : "");
+    };
+
+    const load = async () => {
+      const my = ++seq;
+      now = Date.now();
+      view = viewOf(range);
+      const span = view[1] - view[0];
+      bucket =
+        range.bucket ||
+        (span <= 3 * DAY ? "hour" : span <= 93 * DAY ? "day" : "month");
+      const barsOnly = SER.every((s) => isBar(s) || s.hidden || s.data);
+      period =
+        range.period ||
+        (span <= 3 * DAY && view[0] > now - SHORT_TERM
+          ? "5minute"
+          : span <= 45 * DAY
+            ? "hour"
+            : span <= 400 * DAY
+              ? "day"
+              : "month");
+      const back =
+        range.back !== undefined
+          ? dur(range.back)
+          : barsOnly
+            ? { hour: 30 * DAY, day: 365 * DAY, month: 3650 * DAY }[bucket]
+            : {
+                "5minute": 7 * DAY,
+                hour: 60 * DAY,
+                day: 730 * DAY,
+                month: 3650 * DAY,
+              }[period];
+      // the range sets the starting view; pan back through what is loaded before it,
+      // and forward to now (or as far as a forecast reaches)
+      ext = [view[0] - back, Math.max(view[1], now)];
+      v0 = view[0];
+      v1 = view[1];
+      hx = pin = null;
+      loading = true;
+      failed = false;
+      data = {};
+      draw();
+      const end = Math.min(ext[1], now);
+      const jobs = [];
+      const fetch = (list, kind, per, a, b) => {
+        if (!list.length || !(b > a)) return;
+        const ids = [...new Set(list.map((s) => s.stat))];
+        jobs.push(
+          stats(
+            hass,
+            ids,
+            a,
+            b,
+            per,
+            [...new Set(list.map((s) => s.kind || kind))],
+            spec.units,
+          ).then((r) => {
+            list.forEach((s) => {
+              const rows = (r && r[s.stat]) || [];
+              const out = rows
+                .map((x) => {
+                  const t0 = tOf(x.start),
+                    t1 = x.end ? tOf(x.end) : bucketEnd(t0, per);
+                  let v = x[s.kind || kind];
+                  if (v === null || v === undefined) return null;
+                  if (s.integrate) v = (v * (t1 - t0)) / HOUR;
+                  v *= s.scale ?? 1;
+                  if (s.min !== undefined) v = Math.max(v, s.min);
+                  return isBar(s) ? [t0, t1, v] : [t0 + (t1 - t0) / 2, v];
+                })
+                .filter(Boolean);
+              data[s.key] = (data[s.key] || []).concat(out);
+            });
+          }),
+        );
+      };
+      const fromStats = SER.filter((s) => s.stat);
+      const bars = fromStats.filter(isBar),
+        lines = fromStats.filter((s) => !isBar(s));
+      fetch(bars, "change", bucket, ext[0], end);
+      if (period === "5minute") {
+        // five-minute means where the recorder still has them, hourly before
+        const cut = Math.max(ext[0], now - SHORT_TERM);
+        fetch(lines, "mean", "5minute", cut, end);
+        fetch(lines, "mean", "hour", ext[0], cut);
+      } else fetch(lines, "mean", period, ext[0], end);
+      const ctx = { hass, ext, view, now, period, bucket, range: range.key };
+      SER.filter((s) => s.data).forEach((s) =>
+        jobs.push(
+          Promise.resolve(s.data(ctx)).then((a) => {
+            data[s.key] = a || [];
+          }),
+        ),
+      );
+      try {
+        await Promise.all(jobs);
+      } catch (x) {
+        if (my !== seq) return;
+        failed = true;
+      }
+      if (my !== seq) return;
+      Object.keys(data).forEach((k) => data[k].sort((a, b) => a[0] - b[0]));
+      // sums and differences of other series, matched by time
+      SER.filter((s) => s.calc).forEach((s) => {
+        const m = new Map();
+        const put = (keys, sign) =>
+          (keys || []).forEach((k) =>
+            (data[k] || []).forEach((p) => {
+              const v = isBar(byKey[k]) ? p[2] : p[1];
+              if (v === null || v === undefined) return;
+              const o = m.get(p[0]) || { p, v: 0 };
+              o.v += sign * v;
+              m.set(p[0], o);
+            }),
+          );
+        put(s.calc.add, 1);
+        put(s.calc.sub, -1);
+        data[s.key] = [...m.values()]
+          .map(({ p, v }) => {
+            const w = s.min !== undefined ? Math.max(v, s.min) : v;
+            return isBar(s)
+              ? [p[0], p.length === 3 ? p[1] : bucketEnd(p[0], bucket), w]
+              : [p[0], w];
+          })
+          .sort((a, b) => a[0] - b[0]);
+      });
+      // the spacing of each series' points, for how close the marker must be
+      SER.forEach((s) => {
+        const a = data[s.key] || [];
+        if (a.length < 2) return (s._step = STEP[period]);
+        const d = [];
+        for (let i = 1; i < a.length; i++) d.push(a[i][0] - a[i - 1][0]);
+        d.sort((x, y) => x - y);
+        s._step = d[d.length >> 1];
+      });
+      // the data may reach further ahead than the view (a forecast)
+      SER.forEach((s) => {
+        const a = data[s.key] || [];
+        if (a.length)
+          ext[1] = Math.max(
+            ext[1],
+            isBar(s) ? a[a.length - 1][1] : a[a.length - 1][0],
+          );
+      });
+      fitScales();
+      loading = false;
+      draw();
+    };
+
+    // ── zoom / pan ──
+    const clampV = () => {
+      const full = ext[1] - ext[0],
+        sp = Math.min(
+          Math.max(v1 - v0, range.minSpan ? dur(range.minSpan) : 10 * MIN),
+          full,
+        );
+      v0 = Math.min(Math.max(v0, ext[0]), ext[1] - sp);
+      v1 = v0 + sp;
+    };
+    const tAt = (cx) =>
+      v0 +
+      ((cx - c.getBoundingClientRect().left - PL) /
+        Math.max(c.clientWidth - PL - PR, 1)) *
+        (v1 - v0);
+    const zoomAt = (cx, k) => {
+      const a = tAt(cx);
+      v0 = a - (a - v0) * k;
+      v1 = a + (v1 - a) * k;
+      clampV();
+      draw();
+    };
+    const pan = (dx) => {
+      const d = (dx / Math.max(c.clientWidth - PL - PR, 1)) * (v1 - v0);
+      v0 -= d;
+      v1 -= d;
+      clampV();
+      draw();
+    };
+    const reset = () => {
+      v0 = view[0];
+      v1 = view[1];
+      draw();
+    };
+    c.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY))
+          pan(-(e.deltaX || e.deltaY));
+        else zoomAt(e.clientX, Math.exp(e.deltaY * 0.0015));
+      },
+      { passive: false },
+    );
+    const ptr = new Map();
+    let pd = 0,
+      moved = 0,
+      lastUp = 0;
+    const dist = () => {
+      if (ptr.size !== 2) return 0;
+      const [a, b] = [...ptr.values()];
+      return Math.abs(a.x - b.x);
+    };
+    c.addEventListener("pointerdown", (e) => {
+      try {
+        c.setPointerCapture(e.pointerId);
+      } catch (x) {}
+      ptr.set(e.pointerId, { x: e.clientX });
+      pd = dist();
+      if (ptr.size === 1) moved = 0;
+    });
+    c.addEventListener("pointermove", (e) => {
+      const p = ptr.get(e.pointerId);
+      if (!p) {
+        if (e.pointerType === "mouse") {
+          hx = tAt(e.clientX);
+          draw();
+        }
+        return;
+      }
+      if (ptr.size === 1) {
+        const dx = e.clientX - p.x;
+        p.x = e.clientX;
+        moved += Math.abs(dx);
+        if (moved >= 6) pan(dx);
+      } else {
+        p.x = e.clientX;
+        const d = dist(),
+          mid = [...ptr.values()].reduce((a, q) => a + q.x, 0) / 2;
+        moved += 9;
+        if (pd > 0 && d > 0) zoomAt(mid, pd / d);
+        pd = d;
+      }
+    });
+    const up = (e) => {
+      if (!ptr.delete(e.pointerId)) return;
+      pd = 0;
+      // a tap places the marker, a second quick one resets the zoom
+      if (!ptr.size && moved < 6 && e.type === "pointerup") {
+        if (Date.now() - lastUp < 320) {
+          lastUp = 0;
+          reset();
+        } else {
+          lastUp = Date.now();
+          hx = pin = tAt(e.clientX);
+          draw();
+        }
+      }
+    };
+    c.addEventListener("pointerup", up);
+    c.addEventListener("pointercancel", up);
+    c.addEventListener("pointerleave", (e) => {
+      if (e.pointerType === "mouse" && !ptr.size) {
+        hx = pin;
+        draw();
+      }
+    });
+    c.addEventListener("dblclick", reset);
+
+    const opened = Date.now();
+    const onKey = (e) => {
+      if (e.key === "Escape") close();
+      else if (e.key === "ArrowLeft") pan(c.clientWidth * 0.15);
+      else if (e.key === "ArrowRight") pan(-c.clientWidth * 0.15);
+      else if (e.key === "+" || e.key === "=")
+        zoomAt(c.getBoundingClientRect().left + c.clientWidth / 2, 0.7);
+      else if (e.key === "-")
+        zoomAt(c.getBoundingClientRect().left + c.clientWidth / 2, 1 / 0.7);
+      else return;
+      e.preventDefault();
+    };
+    const ro = window.ResizeObserver ? new ResizeObserver(() => draw()) : null;
+    const close = () => {
+      seq++;
+      document.removeEventListener("keydown", onKey);
+      if (ro) ro.disconnect();
+      ov.remove();
+      if (spec.onClose) spec.onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    ov.addEventListener("click", (e) => {
+      if (e.target === ov && Date.now() - opened > 400) close();
+    });
+    // the page behind doesn't scroll while the chart is open
+    ov.addEventListener(
+      "touchmove",
+      (e) => {
+        const box = ov.firstElementChild;
+        const scrolls = box && box.scrollHeight > box.clientHeight + 1;
+        if (e.cancelable && (e.target === ov || !scrolls)) e.preventDefault();
+      },
+      { passive: false },
+    );
+    $("close").addEventListener("click", close);
+    $("reset").addEventListener("click", reset);
+    $("ranges").addEventListener("click", (e) => {
+      const k = e.target.getAttribute && e.target.getAttribute("data-r");
+      const r = RANGES.find((x) => x.key === k);
+      if (r && r !== range) {
+        range = r;
+        load();
+      }
+    });
+    info.addEventListener("click", (e) => {
+      if (
+        e.target.getAttribute &&
+        e.target.getAttribute("data-c") === "link" &&
+        spec.link &&
+        hx !== null
+      ) {
+        const p = SER.filter(isBar)
+          .map((s) => (data[s.key] || []).find((q) => q[0] <= hx && hx < q[1]))
+          .find(Boolean);
+        close();
+        spec.link.run(hx, p || null);
+      }
+    });
+    if (ro) ro.observe(c);
+    load();
+    return { close, reload: load };
+  };
+
+  /* ── Tap readouts ── */
+  let bubble = null,
+    shown = null,
+    watch = null;
+  const deepAt = (x, y) => {
+    let el = document.elementFromPoint(x, y);
+    while (el && el.shadowRoot) {
+      const inner = el.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === el) break;
+      el = inner;
+    }
+    return el;
+  };
+  const tipOf = (n) => {
+    for (let e = n; e; e = e.parentNode || e.host) {
+      if (e.getAttribute && e.getAttribute("data-tip")) return e;
+      if (
+        e.getAttribute &&
+        (e.getAttribute("data-tap") || e.getAttribute("data-more-info"))
+      )
+        return null;
+      if (e.nodeType === 11) return null;
+    }
+    return null;
+  };
+  const fromPath = (ev) => {
+    for (const n of ev.composedPath()) {
+      if (!n.getAttribute) continue;
+      if (n.getAttribute("data-tip")) return n;
+      if (
+        n.getAttribute("data-tap") ||
+        n.getAttribute("data-more-info") ||
+        n.getAttribute("data-zoom")
+      )
+        return null;
+    }
+    return null;
+  };
+  const hide = () => {
+    if (shown) {
+      shown.style.outline = shown.__o || "";
+      if (shown instanceof SVGElement) shown.style.fill = shown.__f || "";
+    }
+    shown = null;
+    if (bubble) bubble.style.display = "none";
+    if (watch) clearInterval(watch);
+    watch = null;
+  };
+  const show = (el) => {
+    if (shown === el) return;
+    hide();
+    const K = theme();
+    if (!bubble) {
+      bubble = document.createElement("div");
+      bubble.setAttribute("role", "status");
+      bubble.style.cssText =
+        "position:fixed;z-index:10000;pointer-events:none;max-width:min(320px,90vw);padding:7px 10px;border-radius:10px;font-size:12px;line-height:1.4;box-shadow:0 4px 16px rgba(0,0,0,.45);white-space:normal;" +
+        "font-family:var(--ha-font-family-body, Roboto, -apple-system, sans-serif)";
+      document.body.appendChild(bubble);
+    }
+    bubble.style.background = K.tip;
+    bubble.style.color = K.text;
+    bubble.innerHTML = el.getAttribute("data-tip");
+    bubble.style.display = "block";
+    shown = el;
+    el.__o = el.style.outline;
+    if (el instanceof SVGElement) {
+      el.__f = el.style.fill;
+      el.style.fill = "rgba(255,255,255,.10)";
+    } else el.style.outline = "2px solid rgba(255,255,255,.85)";
+    const r = el.getBoundingClientRect(),
+      bw = bubble.offsetWidth,
+      bh = bubble.offsetHeight;
+    let x = r.left + r.width / 2 - bw / 2,
+      y = r.top - bh - 8;
+    if (y < 8) y = r.bottom + 8;
+    x = Math.max(8, Math.min(innerWidth - bw - 8, x));
+    bubble.style.left = x + "px";
+    bubble.style.top = y + "px";
+    watch = setInterval(() => {
+      if (!el.isConnected) hide();
+    }, 400);
+  };
+  let globalHide = false;
+  const tips = (host) => {
+    if (!host || host.__seiTips) return;
+    host.__seiTips = true;
+    if (!globalHide) {
+      globalHide = true;
+      document.addEventListener(
+        "pointerdown",
+        (e) => {
+          if (shown && !e.composedPath().includes(shown)) hide();
+        },
+        true,
+      );
+      window.addEventListener("scroll", hide, { capture: true, passive: true });
+      document.addEventListener("keydown", (e) => e.key === "Escape" && hide());
+    }
+    let down = null;
+    host.addEventListener(
+      "pointermove",
+      (e) => {
+        if (e.pointerType === "mouse") {
+          const t = fromPath(e);
+          if (t) show(t);
+          else if (shown && host.contains && !e.composedPath().includes(shown))
+            hide();
+          return;
+        }
+        // a finger sliding across a row of cells reads each one
+        if (!down) return;
+        const dx = Math.abs(e.clientX - down.x),
+          dy = Math.abs(e.clientY - down.y);
+        if (dx > 10 || dy > 10) down.moved = true;
+        // only a sideways slide reads along; an upward or downward one is a scroll
+        if (dy > dx) down.t = null;
+        if (down.moved && down.t) {
+          const t = tipOf(deepAt(e.clientX, e.clientY));
+          if (t && t.parentNode === down.t.parentNode) show(t);
+        }
+      },
+      true,
+    );
+    host.addEventListener(
+      "pointerdown",
+      (e) => {
+        if (e.pointerType === "mouse") return;
+        down = { x: e.clientX, y: e.clientY, t: fromPath(e), moved: false };
+      },
+      true,
+    );
+    host.addEventListener(
+      "pointerup",
+      (e) => {
+        const d = down;
+        down = null;
+        if (!d || !d.t || d.moved) return;
+        if (shown === d.t) hide();
+        else show(d.t);
+      },
+      true,
+    );
+    host.addEventListener("pointercancel", () => (down = null), true);
+    host.addEventListener(
+      "pointerleave",
+      (e) => {
+        if (e.pointerType === "mouse") hide();
+      },
+      true,
+    );
+  };
+
+  window.SolarChart = { v: VER, open, tips, tapped, stats, dur };
+})();

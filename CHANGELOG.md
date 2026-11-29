@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- `window.SolarChart` for dashboards: a chart that opens over the whole screen from any card, with range buttons, pinch and wheel zoom, panning past the range picked through the history around it, a y axis that holds still while you pan, and a marker that reads every series. It reads the recorder's statistics, so any entity can go in it. See [Building your own](docs/cards.md#zoomable-charts-and-tap-readouts).
+- `SolarChart.tips(card)` shows an element's `data-tip` on a tap, for readouts that were only a hover title and so never showed on a phone.
+
 ## [0.28.0] - 2026-11-21
 
 ### Changed
