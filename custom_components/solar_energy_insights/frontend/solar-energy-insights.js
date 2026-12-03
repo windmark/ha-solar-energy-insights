@@ -3946,6 +3946,241 @@
     },
     FORMS.scenarioLab,
   );
+
+  FORMS.glance = {
+    schema: [
+      { name: "house_power", selector: { entity: { domain: "sensor" } } },
+      { name: "battery_power", selector: { entity: { domain: "sensor" } } },
+      { name: "invert_battery", selector: { boolean: {} } },
+      { name: "live", selector: { boolean: {} } },
+      {
+        name: "tap",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: [
+              { value: "jump", label: "Jump to the card that explains it" },
+              { value: "none", label: "Nothing" },
+            ],
+          },
+        },
+      },
+    ],
+    labels: {
+      house_power: "The house's power, for the Now tile",
+      battery_power: "The battery's power, positive while charging",
+      invert_battery: "The battery's power is positive while discharging",
+      live: "Show the live power under the tiles",
+      tap: "Tapping a tile",
+    },
+    stub: { live: true, tap: "jump" },
+  };
+
+  // The Solar page at a glance: now, tonight and the next day as three tinted
+  // tiles in one row, with the live power under them. Narrow enough for a phone.
+  const glanceWatts = (w) =>
+    w === null
+      ? "–"
+      : Math.abs(w) >= 1000
+        ? (w / 1000).toFixed(1) + '<span class="u"> kW</span>'
+        : Math.round(w) + '<span class="u"> W</span>';
+  const glanceTap = (el) => {
+    if (el.__glanceTap || !el.shadowRoot) return;
+    el.__glanceTap = true;
+    el.shadowRoot.addEventListener("click", (ev) => {
+      const hit = (ev.composedPath ? ev.composedPath() : [ev.target]).find(
+        (n) => n && n.dataset && n.dataset.jump,
+      );
+      if (hit && window.SolarDash) window.SolarDash.jump(hit.dataset.jump);
+    });
+  };
+  defineCard(
+    "solar-energy-insights-glance",
+    "Solar at a glance",
+    "Now, tonight and the next day as three tiles in one row, with the live power under them.",
+    function (states, hass) {
+      const el = this;
+      const cfg = el._config || {};
+      const { C, val, num, hm, ws, waiting } = window.SolarDash.ui(
+        el,
+        hass,
+        states,
+      );
+      const ENT = (config() || {}).entities || {};
+      const summary = states["sensor.solar_energy_insights_summary"];
+      const rows = summary?.attributes?.rows || [];
+      const phase = summary?.state || "day";
+      const plan = ws("plan", "solar_energy_insights/plan", 60);
+      if (!plan) return waiting("plan", "the plan");
+      const TONE = {
+        good: C.ok,
+        warn: C.heavy,
+        bad: C.bad,
+        neutral: "var(--secondary-text-color, #c7c7cc)",
+      };
+      const row = (...labels) => rows.find((r) => labels.includes(r.label));
+      const watts = (id) => {
+        const v = num(val(id || ""));
+        if (v === null) return null;
+        const kw = /^kW$/i.test(
+          states[id]?.attributes?.unit_of_measurement || "",
+        );
+        return v * (kw ? 1000 : 1);
+      };
+      const kwhText = (v) =>
+        v === null || v === undefined
+          ? "–"
+          : (v >= 10 ? Math.round(v) : (+v).toFixed(1)) +
+            '<span class="u"> kWh</span>';
+      const soc = num(summary?.attributes?.soc ?? val(ENT.soc || ""));
+      const solarW = watts(ENT.solar_power);
+      const gridW = watts(ENT.grid_power);
+      const houseW = watts(cfg.house_power);
+      const batW0 = watts(cfg.battery_power);
+      // Charging is positive unless the sensor says otherwise.
+      const batW = batW0 === null ? null : cfg.invert_battery ? -batW0 : batW0;
+      const LIVE = 50;
+
+      // Now: the house's power and where it comes from, or the battery.
+      const battery = row("Battery");
+      let nowValue, nowNote;
+      if (houseW !== null) {
+        const sun = (solarW || 0) > LIVE,
+          imp = (gridW || 0) > LIVE,
+          out = batW !== null && batW < -LIVE;
+        nowValue = glanceWatts(houseW);
+        nowNote = imp
+          ? sun
+            ? "solar + grid"
+            : "on the grid"
+          : out
+            ? sun
+              ? "solar + battery"
+              : "on battery"
+            : sun
+              ? (gridW || 0) < -LIVE
+                ? "on solar, exporting"
+                : batW !== null && batW > LIVE
+                  ? "on solar, charging"
+                  : "on solar"
+              : "house";
+      } else {
+        nowValue =
+          soc === null ? "–" : Math.round(soc) + '<span class="u"> %</span>';
+        nowNote = battery?.main || "battery";
+      }
+
+      // Tonight: the grid it will need, or what is left at sunrise.
+      const night = plan.night;
+      const tonightRow = row("Tonight");
+      let tValue = "–",
+        tNote = "learning your nights";
+      if (night) {
+        const typ = night.typical || {};
+        if (night.outlook === "grid") {
+          tValue = kwhText(typ.grid_kwh);
+          const cost = plan.costs?.night_grid;
+          const already =
+            typ.reserve_at && new Date(typ.reserve_at).getTime() <= Date.now();
+          const sym =
+            { EUR: "€", GBP: "£", USD: "$" }[hass?.config?.currency] || "€";
+          tNote = already
+            ? "on the grid now"
+            : `grid from ${hm(typ.reserve_at)}${
+                cost ? ` · ${sym}${(+cost).toFixed(2)}` : ""
+              }`;
+        } else if (night.outlook === "borderline") {
+          tValue = `${night.lasting}<span class="u">/${night.nights}</span>`;
+          tNote = "recent nights last";
+        } else {
+          tValue = kwhText(typ.spare_kwh);
+          tNote = "spare at sunrise";
+        }
+      }
+
+      // The next day: Solcast's total and when the battery fills.
+      const hour = new Date().getHours();
+      const tomorrow = phase !== "day" && hour >= 12;
+      const nextRow =
+        row("Today", "Tomorrow") || (phase === "day" ? battery : null);
+      const fc = num(
+        val((tomorrow ? ENT.solcast_tomorrow : ENT.solcast_today) || ""),
+      );
+      const charge = plan.charge || {};
+      const nValue = kwhText(
+        fc ?? (tomorrow ? null : (plan.day?.pv_kwh ?? null)),
+      );
+      const nNote = charge.full_at
+        ? `full ~${hm(charge.full_at)}`
+        : charge.peak_pct !== undefined && charge.peak_pct !== null
+          ? `peaks at ${Math.round(charge.peak_pct)} %`
+          : "";
+
+      const tap = cfg.tap !== "none";
+      const tile = (kind, label, value, note, tone, jump) =>
+        `<div class="t" ${tap ? `data-jump="${jump}"` : ""} style="background:${tint(
+          kind,
+        )};${tap ? "cursor:pointer" : ""}">
+          <div class="l">${label}</div>
+          <div class="v">${value}</div>
+          <div class="n" style="color:${TONE[tone] || TONE.neutral}">${note}</div>
+          <div class="s">${scene(kind, { height: 34 })}</div></div>`;
+      const nowKind =
+        phase === "day" ? "day" : phase === "evening" ? "dusk" : "night";
+      const tiles =
+        tile(nowKind, "Now", nowValue, nowNote, battery?.tone, "battery") +
+        tile("night", "Tonight", tValue, tNote, tonightRow?.tone, "sunrise") +
+        tile(
+          "morning",
+          tomorrow ? "Tomorrow" : "Today",
+          nValue,
+          nNote,
+          nextRow?.tone,
+          "forecast",
+        );
+
+      const cell = (label, value) =>
+        `<div class="c"><div>${label}</div><b>${value}</b></div>`;
+      const cells = [];
+      if (solarW !== null) cells.push(cell("Solar", glanceWatts(solarW)));
+      if (soc !== null)
+        cells.push(
+          cell(
+            "Battery",
+            `${Math.round(soc)}<span class="u"> %</span>${
+              batW !== null && Math.abs(batW) > LIVE
+                ? ` <span class="u" style="color:${C.ok}">${
+                    batW > 0 ? "↓" : "↑"
+                  }${Math.round(Math.abs(batW))}</span>`
+                : ""
+            }`,
+          ),
+        );
+      if (gridW !== null) cells.push(cell("Grid", glanceWatts(gridW)));
+      const live =
+        cfg.live === false || !cells.length
+          ? ""
+          : `<div class="live" style="grid-template-columns:repeat(${cells.length},minmax(0,1fr))">${cells.join(
+              "",
+            )}</div>`;
+      glanceTap(el);
+      return `<style>
+        .w{container-type:inline-size;display:grid;gap:8px}
+        .g{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+        .t{border-radius:18px;padding:12px 12px 0;overflow:hidden;display:flex;flex-direction:column;min-width:0;white-space:normal}
+        .l{font-size:10px;letter-spacing:.1em;text-transform:uppercase;font-weight:600;color:var(--secondary-text-color,#c7c7cc)}
+        .v{font-size:clamp(20px,6.5cqw,44px);font-weight:600;line-height:1.1;margin-top:6px;color:var(--primary-text-color,#fff)}
+        .u{font-size:.5em;font-weight:500;color:var(--secondary-text-color,#c7c7cc)}
+        .n{font-size:clamp(11px,2.6cqw,14px);line-height:1.3;margin-top:2px}
+        .s{margin:auto -12px 0;padding-top:8px;line-height:0}
+        .live{display:grid;gap:8px}
+        .c{background:var(--ha-card-background,var(--card-background-color,#1c1c1e));border-radius:12px;padding:7px 10px;font-size:11px;color:var(--secondary-text-color,#8e8e93)}
+        .c b{display:block;font-size:14px;font-weight:600;color:var(--primary-text-color,#fff)}
+      </style><div class="w"><div class="g">${tiles}</div>${live}</div>`;
+    },
+    FORMS.glance,
+    "background:none;padding:0;border-radius:0",
+  );
 })();
 
 /* ── Solar history by week, month and year (window.SolarPeriod) ─────────────────────

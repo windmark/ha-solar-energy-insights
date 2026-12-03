@@ -313,6 +313,7 @@ for (const key of [
   "best-time",
   "appliances",
   "forecast-trust",
+  "glance",
 ]) {
   const Card = registry.get("solar-energy-insights-" + key);
   const stub = Card.getStubConfig();
@@ -651,4 +652,83 @@ check(
   "and without either the card looks as before",
   !(await html("forecast-trust", {})).includes("xMidYMax slice"),
 );
+// At a glance: now, tonight and the next day in one row.
+check(
+  "the glance card is defined",
+  registry.has("solar-energy-insights-glance"),
+);
+const glance = text(await html("glance", {}));
+check(
+  "glance: three tiles, labelled for the daytime",
+  glance.includes("Now") &&
+    glance.includes("Tonight") &&
+    glance.includes("Today") &&
+    !glance.includes("Tomorrow"),
+);
+check(
+  "glance: without the house's power, the battery and its headline",
+  glance.includes("68 %") && glance.includes("No more charging today"),
+);
+check(
+  "glance: a borderline night counts the nights that last",
+  glance.includes("7 /14") && glance.includes("recent nights last"),
+);
+check("glance: the day says when the battery fills", glance.includes("full ~"));
+const liveHass = {
+  ...hass,
+  states: {
+    ...hass.states,
+    "sensor.house_power": { state: "724", attributes: {} },
+    "sensor.battery_power": { state: "-729", attributes: {} },
+    "sensor.ecoflow_powerocean_grid_power": { state: "6", attributes: {} },
+    "sensor.solar_power": {
+      state: "0",
+      attributes: { unit_of_measurement: "W" },
+    },
+  },
+};
+window.SolarDash.config().entities.solar_power = "sensor.solar_power";
+const glanceLive = async (config) => {
+  const card = new (registry.get("solar-energy-insights-glance"))();
+  card.setConfig(config);
+  for (let k = 0; k < 6; k++) {
+    card.hass = liveHass;
+    await settle();
+  }
+  return text(card.shadowRoot.innerHTML);
+};
+const onBattery = await glanceLive({
+  house_power: "sensor.house_power",
+  battery_power: "sensor.battery_power",
+});
+check(
+  "glance: the house's power and that it runs on the battery",
+  onBattery.includes("724 W") && onBattery.includes("on battery"),
+);
+check(
+  "glance: the live strip shows solar, battery and grid",
+  onBattery.includes("Solar") &&
+    onBattery.includes("↑729") &&
+    onBattery.includes("Grid"),
+);
+check(
+  "glance: an inverted battery sensor charges instead",
+  (
+    await glanceLive({
+      house_power: "sensor.house_power",
+      battery_power: "sensor.battery_power",
+      invert_battery: true,
+    })
+  ).includes("↓729"),
+);
+check(
+  "glance: the live strip can go",
+  !(await glanceLive({ live: false })).includes("Grid"),
+);
+check(
+  "glance: tiles jump unless told not to",
+  (await html("glance", {})).includes('data-jump="sunrise"') &&
+    !(await html("glance", { tap: "none" })).includes("data-jump"),
+);
+delete window.SolarDash.config().entities.solar_power;
 console.log("ok");
