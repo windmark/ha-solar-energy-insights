@@ -191,10 +191,13 @@ check(
   Date.now() - new Date(first.start_time).getTime() > 6.9 * 864e5,
 );
 check("power asked in kW", first.units && first.units.power === "kW");
-// fixed scale: fits the biggest value loaded (Sum = 8) and doesn't change
+// fixed scale: fits the biggest value loaded (Sum = 8) and doesn't change.
+// Only the y axis: a time on the x axis can be anchored at its end too, at
+// some hours of the day.
 const labels = (h) =>
   [...h.matchAll(/text-anchor="end"[^>]*>([^<]+)</g)]
     .map((m) => m[1])
+    .filter((l) => !/\d:\d\d/.test(l))
     .join(",");
 check("y axis fits everything loaded", /8/.test(labels(svg)));
 const info = ov.parts.info.textContent;
