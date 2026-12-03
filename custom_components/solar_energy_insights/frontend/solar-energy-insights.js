@@ -534,6 +534,112 @@
     );
   };
 
+  /* A small scene for the bottom edge of a card: a hill, a house, the sun or the
+     moon, drawn in shades of the card's own tint. Kinds: day, dusk, night, morning,
+     home, money, trophy, battery and climate. */
+  const TINTS = {
+    day: "#2a2614",
+    dusk: "#2a2130",
+    night: "#161c2e",
+    morning: "#1d2733",
+    home: "#232036",
+    money: "#1d2a21",
+    trophy: "#2a2412",
+    battery: "#18272a",
+    climate: "#10232e",
+  };
+  const tint = function (kind) {
+    return TINTS[kind] || TINTS.night;
+  };
+  // A hex colour mixed with black (f < 1) or white (f > 1).
+  const shade = function (hex, f) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ""));
+    if (!m) return hex;
+    const n = parseInt(m[1], 16);
+    const mix = function (c) {
+      const v = f <= 1 ? c * f : c + (255 - c) * (f - 1);
+      return Math.max(0, Math.min(255, Math.round(v)));
+    };
+    return (
+      "#" +
+      [n >> 16, (n >> 8) & 255, n & 255]
+        .map(function (c) {
+          return mix(c).toString(16).padStart(2, "0");
+        })
+        .join("")
+    );
+  };
+  const SUN = "#f5b83d";
+  const scene = function (kind, opts) {
+    const o = opts || {};
+    const t = o.tint || tint(kind);
+    const ground = shade(t, 0.7),
+      far = shade(t, 0.85),
+      dark = shade(t, 0.55),
+      light = shade(t, 1.35),
+      h = o.height || 64;
+    const hill =
+      `<path d="M0 50 Q100 34 210 48 T400 44 V70 H0Z" fill="${far}"/>` +
+      `<path d="M0 58 Q130 46 260 58 T400 54 V70 H0Z" fill="${ground}"/>`;
+    const house = function (x, lit) {
+      return (
+        `<path d="M${x} 58 V42 L${x + 24} 28 L${x + 48} 42 V58Z" fill="${dark}"/>` +
+        `<path d="M${x + 8} 42 L${x + 24} 33 L${x + 40} 42Z" fill="#3b5b9a"/>` +
+        `<rect x="${x + 18}" y="46" width="10" height="8" fill="${SUN}" opacity="${
+          lit ? 1 : 0.35
+        }"/>`
+      );
+    };
+    const stars = [
+      [60, 16],
+      [150, 30],
+      [230, 12],
+      [280, 34],
+    ]
+      .map(function (p) {
+        return `<circle cx="${p[0]}" cy="${p[1]}" r="1.3" fill="${light}"/>`;
+      })
+      .join("");
+    const cloud = function (x, y, w) {
+      return `<rect x="${x}" y="${y}" width="${w}" height="${Math.round(
+        w / 4,
+      )}" rx="${Math.round(w / 8)}" fill="${light}" opacity=".45"/>`;
+    };
+    const ART = {
+      day: `<circle cx="330" cy="22" r="14" fill="${SUN}" opacity=".6"/>${hill}${house(
+        60,
+        false,
+      )}`,
+      dusk: `<circle cx="330" cy="66" r="20" fill="${SUN}" opacity=".45"/>${hill}${house(
+        60,
+        true,
+      )}`,
+      night: `${stars}<circle cx="320" cy="24" r="12" fill="#e5e7eb" opacity=".8"/><circle cx="326" cy="20" r="11" fill="${t}"/>${hill}`,
+      morning: `<circle cx="90" cy="52" r="18" fill="${SUN}" opacity=".5"/>${cloud(
+        60,
+        26,
+        90,
+      )}${cloud(250, 16, 70)}${hill}`,
+      home: `${cloud(250, 10, 90)}${cloud(40, 16, 50)}${hill}${house(
+        200,
+        true,
+      )}<path d="M300 58 L310 38 L320 58Z" fill="${dark}"/>`,
+      money: `${hill}${[0, 1, 2, 3]
+        .map(function (k) {
+          return `<ellipse cx="${k < 3 ? 300 : 326}" cy="${
+            54 - (k < 3 ? k : 0) * 5
+          }" rx="16" ry="4" fill="${SUN}" opacity=".85"/>`;
+        })
+        .join("")}`,
+      trophy: `${hill}<path d="M292 18 h24 v8 a12 12 0 0 1 -24 0Z" fill="${SUN}" opacity=".85"/><path d="M304 38 v8 M296 50 h16" stroke="${SUN}" stroke-width="3" fill="none"/>`,
+      battery: `${hill}<rect x="296" y="26" width="40" height="22" rx="4" fill="none" stroke="${light}" stroke-width="2"/><rect x="336" y="32" width="4" height="10" rx="1" fill="${light}"/><rect x="300" y="30" width="18" height="14" rx="2" fill="#8be36a" opacity=".8"/>`,
+      climate: `${stars}${hill}${house(140, true)}<rect x="176" y="46" width="8" height="8" fill="${SUN}" opacity=".5"/>`,
+    };
+    return `<svg viewBox="0 0 400 70" preserveAspectRatio="xMidYMax slice" aria-hidden="true" style="display:block;width:100%;height:${h}px">${
+      ART[kind] || ART.night
+    }</svg>`;
+  };
+
   /* Shared helpers for the cards: colours, reading states, small pieces of HTML,
      and a WebSocket cache shared by every card (re-rendered when data arrives). */
   /* Errors in words: the frontend's connection errors arrive as bare codes. */
@@ -656,7 +762,7 @@
   };
 
   window.SolarDash = {
-    version: 13,
+    version: 14,
     ui,
     config,
     loadConfig,
@@ -675,6 +781,9 @@
     calMode,
     jump,
     jumpMark,
+    scene,
+    tint,
+    shade,
     get PFX() {
       return prefix();
     },
@@ -1049,7 +1158,7 @@
     },
   };
 
-  const defineCard = (tag, name, description, render, form) => {
+  const defineCard = (tag, name, description, render, form, style) => {
     if (!window.customElements || customElements.get(tag)) return;
     class Card extends HTMLElement {
       setConfig(config) {
@@ -1108,9 +1217,21 @@
         body = svgColours(body);
         if (body === this._drawn) return;
         this._drawn = body;
-        this.shadowRoot.innerHTML = `<ha-card style="${CARD_STYLE};${toneDefaults(
-          this._hass,
-        )}">${body}</ha-card>`;
+        // Any card can sit on a tinted tile with a scene along its bottom edge.
+        const c = this._config || {};
+        const look = c.scene
+          ? `background:${c.tint || tint(c.scene)};padding-bottom:0;overflow:hidden`
+          : c.tint
+            ? `background:${c.tint}`
+            : "";
+        const art = c.scene
+          ? `<div style="margin:12px -20px 0;line-height:0">${scene(c.scene, {
+              tint: c.tint,
+            })}</div>`
+          : "";
+        this.shadowRoot.innerHTML = `<ha-card style="${CARD_STYLE};${
+          style || ""
+        };${look};${toneDefaults(this._hass)}">${body}${art}</ha-card>`;
       }
     }
     if (form) {

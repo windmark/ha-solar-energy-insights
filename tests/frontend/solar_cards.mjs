@@ -604,4 +604,51 @@ check(
   // (29,000 × 0.9 − 8 × 365) / 91,000 Kh = 254.7 W/K
   pumpCard.shadowRoot.found.bill?.innerHTML.includes("255 W/K"),
 );
+// Scenes: any card can sit on a tinted tile with a scene along its bottom edge.
+const SD = window.SolarDash;
+for (const kind of [
+  "day",
+  "dusk",
+  "night",
+  "morning",
+  "home",
+  "money",
+  "trophy",
+  "battery",
+  "climate",
+]) {
+  const art = SD.scene(kind);
+  check(
+    kind + ": a scene is one svg in shades of its tint",
+    art.startsWith("<svg") &&
+      art.endsWith("</svg>") &&
+      !art.includes("undefined") &&
+      !art.includes("NaN"),
+  );
+}
+check(
+  "an unknown scene falls back to the night",
+  SD.scene("x") === SD.scene("night"),
+);
+check(
+  "shades mix with black and white",
+  SD.shade("#808080", 0.5) === "#404040" &&
+    SD.shade("#000000", 2) === "#ffffff",
+);
+const sceneHtml = await html("forecast-trust", { scene: "night" });
+check(
+  "a card with a scene takes its tint and draws it",
+  sceneHtml.includes("background:" + SD.tint("night")) &&
+    sceneHtml.includes('preserveAspectRatio="xMidYMax slice"'),
+);
+check(
+  "a tint of its own wins",
+  (await html("forecast-trust", { scene: "night", tint: "#123456" })).includes(
+    "background:#123456",
+  ),
+);
+check(
+  "and without either the card looks as before",
+  !(await html("forecast-trust", {})).includes("xMidYMax slice"),
+);
 console.log("ok");
