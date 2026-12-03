@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.30.0] - 2026-12-03
+
 ### Added
 
 - A Solar at a glance card: now, tonight and the next day as three tiles that fit one row on a phone, with the live power under them.
