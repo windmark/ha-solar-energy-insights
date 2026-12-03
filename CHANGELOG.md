@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added
+
+- A Solar at a glance card: now, tonight and the next day as three tiles that fit one row on a phone, with the live power under them.
+- A Today's energy card: where the house's power came from and where the solar power went, as two bars together.
+- A Solar pages card: buttons between a dashboard's pages that wrap instead of scrolling sideways.
+- Every card takes a `tint` and a `scene` for its bottom edge, and `SolarDash.scene` draws the same scenes for dashboard tiles.
+
+### Fixed
+
+- Today's energy on the Now card follows the day instead of the first hours read after the page opened.
+
 ## [0.29.0] - 2026-11-29
 
 ### Added

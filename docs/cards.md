@@ -7,6 +7,7 @@ settings in the visual editor; every setting is optional.
 
 | Card                                                   | Answers                                                   |
 | ------------------------------------------------------ | --------------------------------------------------------- |
+| [Solar at a glance](#solar-at-a-glance)                | Now, tonight and the next day, in one row                 |
 | [Solar now](#solar-now)                                | How does today look, from the battery to tonight?         |
 | [Until sunrise](#until-sunrise)                        | Will the battery last the night, and with the dishwasher? |
 | [Best time to run](#best-time-to-run)                  | When should I start my appliances today?                  |
@@ -18,8 +19,40 @@ settings in the visual editor; every setting is optional.
 | [Solar streaks](#solar-streaks)                        | How long have I kept it up?                               |
 | [Solar records](#solar-records)                        | My best days                                              |
 | [Solar badges](#solar-badges)                          | Which badges are within reach?                            |
+| [Today's energy](#todays-energy)                       | Where the house's power came from, and the solar's        |
+| [Solar pages](#solar-pages)                            | Buttons between a dashboard's pages                       |
 
 The pictures are drawn from a recorded morning by `scripts/screenshots.py`.
+
+## Solar at a glance
+
+Now, tonight and the next day as three tinted tiles that fit one row on a
+phone, with the live power under them. Now shows the house's power and what it
+runs on, or without a house sensor the battery; tonight the grid it will need,
+the nights that last, or what is left at sunrise; the next day Solcast's total
+and when the battery fills. Tap a tile to jump to the card that explains it.
+
+**In the card editor**
+
+- **The house's power** and **the battery's power**: optional, for the Now
+  tile and the live power. The battery's is taken as positive while charging,
+  unless told otherwise.
+- **Show the live power under the tiles**
+- **Tapping a tile**: jump to the card that explains it, or nothing.
+
+<details>
+<summary>YAML</summary>
+
+```yaml
+type: custom:solar-energy-insights-glance
+house_power: sensor.house_power # optional
+battery_power: sensor.battery_power # optional
+invert_battery: false
+live: true
+tap: jump # or none
+```
+
+</details>
 
 ## Solar now
 
@@ -358,6 +391,63 @@ sections: [this_season, within_reach, any_time, later, complete]
 ```
 
 </details>
+
+## Today's energy
+
+Where the house's power came from (solar, the battery, the grid) and where the
+solar power went (the house, the battery, the grid), as two bars one above the
+other, with autarky and self-use beside the title. Read from the counters in
+the integration's settings; without the battery's counters the house's own
+power is one share.
+
+<details>
+<summary>YAML</summary>
+
+```yaml
+type: custom:solar-energy-insights-energy
+title: Today's energy # optional
+shares: true
+```
+
+</details>
+
+## Solar pages
+
+A row of buttons between a dashboard's pages, the one open marked. It wraps onto
+a second line rather than scrolling sideways. A path without a leading slash is
+a page of the same dashboard.
+
+<details>
+<summary>YAML</summary>
+
+```yaml
+type: custom:solar-energy-insights-pages
+pages:
+  - name: Overview
+    path: solar
+  - name: History
+    path: solar-history
+  - name: Energy
+    path: /energy # another dashboard
+```
+
+</details>
+
+## Tints and scenes
+
+Every card here takes a `tint`, a background colour, and a `scene`, a small
+picture along its bottom edge drawn in shades of that tint: `day`, `dusk`,
+`night`, `morning`, `home`, `money`, `trophy`, `battery` or `climate`. A scene
+without a tint brings its own. For a page's first card, so it says at a glance
+what the page is about:
+
+```yaml
+type: custom:solar-energy-insights-level
+scene: trophy
+```
+
+Dashboard tiles of your own can draw the same: `SolarDash.scene(kind, { tint,
+height })` returns the picture as SVG and `SolarDash.tint(kind)` its colour.
 
 ## Colours
 
