@@ -585,9 +585,13 @@
       `<path d="M0 58 Q130 46 260 58 T400 54 V70 H0Z" fill="${ground}"/>`;
     const house = function (x, lit) {
       return (
-        `<path d="M${x} 58 V42 L${x + 24} 28 L${x + 48} 42 V58Z" fill="${dark}"/>` +
+        `<path d="M${x} 58 V42 L${x + 24} 28 L${
+          x + 48
+        } 42 V58Z" fill="${dark}"/>` +
         `<path d="M${x + 8} 42 L${x + 24} 33 L${x + 40} 42Z" fill="#3b5b9a"/>` +
-        `<rect x="${x + 18}" y="46" width="10" height="8" fill="${SUN}" opacity="${
+        `<rect x="${
+          x + 18
+        }" y="46" width="10" height="8" fill="${SUN}" opacity="${
           lit ? 1 : 0.35
         }"/>`
       );
@@ -635,7 +639,10 @@
         .join("")}`,
       trophy: `${hill}<path d="M292 18 h24 v8 a12 12 0 0 1 -24 0Z" fill="${SUN}" opacity=".85"/><path d="M304 38 v8 M296 50 h16" stroke="${SUN}" stroke-width="3" fill="none"/>`,
       battery: `${hill}<rect x="296" y="26" width="40" height="22" rx="4" fill="none" stroke="${light}" stroke-width="2"/><rect x="336" y="32" width="4" height="10" rx="1" fill="${light}"/><rect x="300" y="30" width="18" height="14" rx="2" fill="#8be36a" opacity=".8"/>`,
-      climate: `${stars}${hill}${house(140, true)}<rect x="176" y="46" width="8" height="8" fill="${SUN}" opacity=".5"/>`,
+      climate: `${stars}${hill}${house(
+        140,
+        true,
+      )}<rect x="176" y="46" width="8" height="8" fill="${SUN}" opacity=".5"/>`,
     };
     return `<svg viewBox="0 0 400 70" preserveAspectRatio="xMidYMax slice" aria-hidden="true" style="display:block;width:100%;height:${h}px">${
       ART[kind] || ART.night
@@ -1222,7 +1229,9 @@
         // Any card can sit on a tinted tile with a scene along its bottom edge.
         const c = this._config || {};
         const look = c.scene
-          ? `background:${c.tint || tint(c.scene)};padding-bottom:0;overflow:hidden`
+          ? `background:${
+              c.tint || tint(c.scene)
+            };padding-bottom:0;overflow:hidden`
           : c.tint
             ? `background:${c.tint}`
             : "";
@@ -4110,7 +4119,7 @@
       );
       const charge = plan.charge || {};
       const nValue = kwhText(
-        fc ?? (tomorrow ? null : (plan.day?.pv_kwh ?? null)),
+        fc ?? (tomorrow ? null : plan.day?.pv_kwh ?? null),
       );
       const nNote = charge.full_at
         ? `full ~${hm(charge.full_at)}`
@@ -4120,12 +4129,14 @@
 
       const tap = cfg.tap !== "none";
       const tile = (kind, label, value, note, tone, jump) =>
-        `<div class="t" ${tap ? `data-jump="${jump}"` : ""} style="background:${tint(
-          kind,
-        )};${tap ? "cursor:pointer" : ""}">
+        `<div class="t" ${
+          tap ? `data-jump="${jump}"` : ""
+        } style="background:${tint(kind)};${tap ? "cursor:pointer" : ""}">
           <div class="l">${label}</div>
           <div class="v">${value}</div>
-          <div class="n" style="color:${TONE[tone] || TONE.neutral}">${note}</div>
+          <div class="n" style="color:${
+            TONE[tone] || TONE.neutral
+          }">${note}</div>
           <div class="s">${scene(kind, { height: 34 })}</div></div>`;
       const nowKind =
         phase === "day" ? "day" : phase === "evening" ? "dusk" : "night";
@@ -4162,9 +4173,9 @@
       const live =
         cfg.live === false || !cells.length
           ? ""
-          : `<div class="live" style="grid-template-columns:repeat(${cells.length},minmax(0,1fr))">${cells.join(
-              "",
-            )}</div>`;
+          : `<div class="live" style="grid-template-columns:repeat(${
+              cells.length
+            },minmax(0,1fr))">${cells.join("")}</div>`;
       glanceTap(el);
       return `<style>
         .w{container-type:inline-size;display:grid;gap:8px}
@@ -4327,9 +4338,9 @@
       const r = W.todayH?.day === day ? W.todayH.r : null;
       const total = (k) =>
         r && r[k] ? r[k].reduce((s, v) => s + (v || 0), 0) : null;
-      const title = `<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span style="font-size:17px;font-weight:600;color:${C.text}">${
-        cfg.title || "Today's energy"
-      }</span>`;
+      const title = `<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span style="font-size:17px;font-weight:600;color:${
+        C.text
+      }">${cfg.title || "Today's energy"}</span>`;
       if (!r)
         return `${title}</div><div style="font-size:12px;color:${C.muted};margin-top:10px">Reading today's counters…</div>`;
       const house = total("house"),
@@ -4344,23 +4355,31 @@
       const bar = (label, sum, parts) => {
         const shown = parts.filter((p) => p[1] > 0.005);
         return `<div style="margin-top:16px">
-          <div style="display:flex;font-size:14px;color:${C.muted}"><span>${label}</span><b style="margin-left:auto;color:${C.text};font-weight:600">${n1(
-            sum,
-          )} kWh</b></div>
-          <div style="display:flex;gap:2px;height:12px;margin-top:8px;border-radius:6px;overflow:hidden;background:${C.track}">${shown
+          <div style="display:flex;font-size:14px;color:${
+            C.muted
+          }"><span>${label}</span><b style="margin-left:auto;color:${
+            C.text
+          };font-weight:600">${n1(sum)} kWh</b></div>
+          <div style="display:flex;gap:2px;height:12px;margin-top:8px;border-radius:6px;overflow:hidden;background:${
+            C.track
+          }">${shown
             .map(
               (p) =>
-                `<div style="flex:${p[1].toFixed(3)};background:${p[2]}"></div>`,
+                `<div style="flex:${p[1].toFixed(3)};background:${
+                  p[2]
+                }"></div>`,
             )
             .join("")}</div>
-          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;margin-top:7px;font-size:12px;color:${C.muted}">${parts
+          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;margin-top:7px;font-size:12px;color:${
+            C.muted
+          }">${parts
             .map(
               (p) =>
                 `<span style="white-space:nowrap"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${
                   p[2]
-                };margin-right:5px"></span>${p[0]} <b style="color:${C.text};font-weight:600">${n1(
-                  p[1],
-                )}</b> ${pct(p[1], sum)} %</span>`,
+                };margin-right:5px"></span>${p[0]} <b style="color:${
+                  C.text
+                };font-weight:600">${n1(p[1])}</b> ${pct(p[1], sum)} %</span>`,
             )
             .join("")}</div></div>`;
       };
@@ -4424,7 +4443,9 @@
       const shares =
         cfg.shares === false
           ? ""
-          : `<span style="margin-left:auto;font-size:12px;color:${C.muted}"><b style="color:${C.text}">${pct(
+          : `<span style="margin-left:auto;font-size:12px;color:${
+              C.muted
+            }"><b style="color:${C.text}">${pct(
               house - imp,
               house,
             )} %</b> autarky${
