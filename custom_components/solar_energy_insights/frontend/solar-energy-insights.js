@@ -4181,6 +4181,94 @@
     FORMS.glance,
     "background:none;padding:0;border-radius:0",
   );
+
+  // A row of buttons between a dashboard's pages, the one open marked. It wraps
+  // onto a second line rather than scrolling sideways.
+  FORMS.pages = {
+    schema: [
+      {
+        name: "pages",
+        selector: {
+          object: {
+            multiple: true,
+            label_field: "name",
+            fields: {
+              name: { label: "Name", required: true, selector: { text: {} } },
+              path: { label: "Path", required: true, selector: { text: {} } },
+              icon: { label: "Icon", selector: { icon: {} } },
+            },
+          },
+        },
+      },
+    ],
+    labels: { pages: "Pages" },
+    stub: { pages: [] },
+  };
+  // A path of the same dashboard ("solar-history") or a whole one ("/energy").
+  const pageUrl = (path) => {
+    const p = String(path || "");
+    if (p.startsWith("/")) return p;
+    const here = (window.location && window.location.pathname) || "/";
+    const dash = here.split("/").filter(Boolean)[0] || "lovelace";
+    return `/${dash}/${p}`;
+  };
+  const pageOpen = (path) => {
+    const here = ((window.location && window.location.pathname) || "").replace(
+      /\/$/,
+      "",
+    );
+    return here === pageUrl(path).split(/[?#]/)[0].replace(/\/$/, "");
+  };
+  defineCard(
+    "solar-energy-insights-pages",
+    "Solar pages",
+    "Buttons between a dashboard's pages, the one open marked.",
+    function () {
+      const el = this;
+      const pages = (el._config || {}).pages || [];
+      if (!pages.length)
+        return `<div style="font-size:13px;color:var(--secondary-text-color,#8e8e93);white-space:normal">Add the pages in the card's settings.</div>`;
+      if (el.shadowRoot && !el.__pagesTap) {
+        el.__pagesTap = true;
+        el.shadowRoot.addEventListener("click", (ev) => {
+          const hit = (ev.composedPath ? ev.composedPath() : [ev.target]).find(
+            (n) => n && n.dataset && n.dataset.page !== undefined,
+          );
+          if (!hit) return;
+          if (ev.preventDefault) ev.preventDefault();
+          window.history.pushState(null, "", pageUrl(hit.dataset.page));
+          window.dispatchEvent(
+            new CustomEvent("location-changed", { detail: { replace: false } }),
+          );
+        });
+      }
+      const pill = (p) => {
+        const open = pageOpen(p.path);
+        return `<a href="${pageUrl(p.path)}" data-page="${p.path}" ${
+          open ? 'aria-current="page"' : ""
+        } style="display:inline-flex;align-items:center;gap:6px;min-height:36px;box-sizing:border-box;padding:7px 14px;border-radius:999px;text-decoration:none;font-size:14px;font-weight:${
+          open ? 600 : 400
+        };background:${
+          open
+            ? "var(--sei-pill-on, #3a3a3c)"
+            : "var(--ha-card-background, var(--card-background-color, #1c1c1e))"
+        };color:${
+          open
+            ? "var(--primary-text-color, #fff)"
+            : "var(--secondary-text-color, #c7c7cc)"
+        }">${
+          p.icon
+            ? `<ha-icon icon="${p.icon}" style="--mdc-icon-size:16px"></ha-icon>`
+            : ""
+        }${p.name}</a>`;
+      };
+      return `<nav style="display:flex;flex-wrap:wrap;gap:6px">${pages
+        .map(pill)
+        .join("")}</nav>`;
+    },
+    FORMS.pages,
+    "background:none;padding:0;border-radius:0",
+  );
 })();
 
 /* ── Solar history by week, month and year (window.SolarPeriod) ─────────────────────

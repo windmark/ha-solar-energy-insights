@@ -314,6 +314,7 @@ for (const key of [
   "appliances",
   "forecast-trust",
   "glance",
+  "pages",
 ]) {
   const Card = registry.get("solar-energy-insights-" + key);
   const stub = Card.getStubConfig();
@@ -731,4 +732,48 @@ check(
     !(await html("glance", { tap: "none" })).includes("data-jump"),
 );
 delete window.SolarDash.config().entities.solar_power;
+// Pages: buttons between a dashboard's pages, the open one marked.
+const PAGES = {
+  pages: [
+    { name: "Overview", path: "solar" },
+    { name: "History", path: "solar-history", icon: "mdi:chart-bar" },
+    { name: "Energy", path: "/energy" },
+  ],
+};
+window.location = { pathname: "/dashboard-home/solar-history" };
+let pushed = null;
+window.history = { pushState: (_s, _t, url) => (pushed = url) };
+const pagesCard = new (registry.get("solar-energy-insights-pages"))();
+pagesCard.setConfig(PAGES);
+pagesCard.hass = hass;
+await settle();
+const pagesHtml = pagesCard.shadowRoot.innerHTML;
+check(
+  "pages: a button for each, within the same dashboard or a whole one",
+  pagesHtml.includes('href="/dashboard-home/solar"') &&
+    pagesHtml.includes('href="/dashboard-home/solar-history"') &&
+    pagesHtml.includes('href="/energy"'),
+);
+check(
+  "pages: the open one is marked, and only it",
+  (pagesHtml.match(/aria-current="page"/g) || []).length === 1 &&
+    /aria-current="page"[^>]*>[^<]*<ha-icon[^>]*><\/ha-icon>History/.test(
+      pagesHtml,
+    ),
+);
+check(
+  "pages: they wrap rather than scroll",
+  pagesHtml.includes("flex-wrap:wrap"),
+);
+let changed = 0;
+window.addEventListener("location-changed", () => changed++);
+pagesCard.shadowRoot.fire("click", { dataset: { page: "solar" } });
+check(
+  "pages: a tap opens the page in place",
+  pushed === "/dashboard-home/solar" && changed === 1,
+);
+check(
+  "pages: without pages the card says what to do",
+  text(await html("pages", {})).includes("Add the pages"),
+);
 console.log("ok");
