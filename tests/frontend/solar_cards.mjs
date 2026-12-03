@@ -313,6 +313,9 @@ for (const key of [
   "best-time",
   "appliances",
   "forecast-trust",
+  "glance",
+  "pages",
+  "energy",
 ]) {
   const Card = registry.get("solar-energy-insights-" + key);
   const stub = Card.getStubConfig();
@@ -604,4 +607,206 @@ check(
   // (29,000 × 0.9 − 8 × 365) / 91,000 Kh = 254.7 W/K
   pumpCard.shadowRoot.found.bill?.innerHTML.includes("255 W/K"),
 );
+// Scenes: any card can sit on a tinted tile with a scene along its bottom edge.
+const SD = window.SolarDash;
+for (const kind of [
+  "day",
+  "dusk",
+  "night",
+  "morning",
+  "home",
+  "money",
+  "trophy",
+  "battery",
+  "climate",
+]) {
+  const art = SD.scene(kind);
+  check(
+    kind + ": a scene is one svg in shades of its tint",
+    art.startsWith("<svg") &&
+      art.endsWith("</svg>") &&
+      !art.includes("undefined") &&
+      !art.includes("NaN"),
+  );
+}
+check(
+  "an unknown scene falls back to the night",
+  SD.scene("x") === SD.scene("night"),
+);
+check(
+  "shades mix with black and white",
+  SD.shade("#808080", 0.5) === "#404040" &&
+    SD.shade("#000000", 2) === "#ffffff",
+);
+const sceneHtml = await html("forecast-trust", { scene: "night" });
+check(
+  "a card with a scene takes its tint and draws it",
+  sceneHtml.includes("background:" + SD.tint("night")) &&
+    sceneHtml.includes('preserveAspectRatio="xMidYMax slice"'),
+);
+check(
+  "a tint of its own wins",
+  (await html("forecast-trust", { scene: "night", tint: "#123456" })).includes(
+    "background:#123456",
+  ),
+);
+check(
+  "and without either the card looks as before",
+  !(await html("forecast-trust", {})).includes("xMidYMax slice"),
+);
+// At a glance: now, tonight and the next day in one row.
+check(
+  "the glance card is defined",
+  registry.has("solar-energy-insights-glance"),
+);
+const glance = text(await html("glance", {}));
+check(
+  "glance: three tiles, labelled for the daytime",
+  glance.includes("Now") &&
+    glance.includes("Tonight") &&
+    glance.includes("Today") &&
+    !glance.includes("Tomorrow"),
+);
+check(
+  "glance: without the house's power, the battery and its headline",
+  glance.includes("68 %") && glance.includes("No more charging today"),
+);
+check(
+  "glance: a borderline night counts the nights that last",
+  glance.includes("7 /14") && glance.includes("recent nights last"),
+);
+check("glance: the day says when the battery fills", glance.includes("full ~"));
+const liveHass = {
+  ...hass,
+  states: {
+    ...hass.states,
+    "sensor.house_power": { state: "724", attributes: {} },
+    "sensor.battery_power": { state: "-729", attributes: {} },
+    "sensor.ecoflow_powerocean_grid_power": { state: "6", attributes: {} },
+    "sensor.solar_power": {
+      state: "0",
+      attributes: { unit_of_measurement: "W" },
+    },
+  },
+};
+window.SolarDash.config().entities.solar_power = "sensor.solar_power";
+const glanceLive = async (config) => {
+  const card = new (registry.get("solar-energy-insights-glance"))();
+  card.setConfig(config);
+  for (let k = 0; k < 6; k++) {
+    card.hass = liveHass;
+    await settle();
+  }
+  return text(card.shadowRoot.innerHTML);
+};
+const onBattery = await glanceLive({
+  house_power: "sensor.house_power",
+  battery_power: "sensor.battery_power",
+});
+check(
+  "glance: the house's power and that it runs on the battery",
+  onBattery.includes("724 W") && onBattery.includes("on battery"),
+);
+check(
+  "glance: the live strip shows solar, battery and grid",
+  onBattery.includes("Solar") &&
+    onBattery.includes("↑729") &&
+    onBattery.includes("Grid"),
+);
+check(
+  "glance: an inverted battery sensor charges instead",
+  (
+    await glanceLive({
+      house_power: "sensor.house_power",
+      battery_power: "sensor.battery_power",
+      invert_battery: true,
+    })
+  ).includes("↓729"),
+);
+check(
+  "glance: the live strip can go",
+  !(await glanceLive({ live: false })).includes("Grid"),
+);
+check(
+  "glance: tiles jump unless told not to",
+  (await html("glance", {})).includes('data-jump="sunrise"') &&
+    !(await html("glance", { tap: "none" })).includes("data-jump"),
+);
+delete window.SolarDash.config().entities.solar_power;
+// Pages: buttons between a dashboard's pages, the open one marked.
+const PAGES = {
+  pages: [
+    { name: "Overview", path: "solar" },
+    { name: "History", path: "solar-history", icon: "mdi:chart-bar" },
+    { name: "Energy", path: "/energy" },
+  ],
+};
+window.location = { pathname: "/dashboard-home/solar-history" };
+let pushed = null;
+window.history = { pushState: (_s, _t, url) => (pushed = url) };
+const pagesCard = new (registry.get("solar-energy-insights-pages"))();
+pagesCard.setConfig(PAGES);
+pagesCard.hass = hass;
+await settle();
+const pagesHtml = pagesCard.shadowRoot.innerHTML;
+check(
+  "pages: a button for each, within the same dashboard or a whole one",
+  pagesHtml.includes('href="/dashboard-home/solar"') &&
+    pagesHtml.includes('href="/dashboard-home/solar-history"') &&
+    pagesHtml.includes('href="/energy"'),
+);
+check(
+  "pages: the open one is marked, and only it",
+  (pagesHtml.match(/aria-current="page"/g) || []).length === 1 &&
+    /aria-current="page"[^>]*>[^<]*<ha-icon[^>]*><\/ha-icon>History/.test(
+      pagesHtml,
+    ),
+);
+check(
+  "pages: they wrap rather than scroll",
+  pagesHtml.includes("flex-wrap:wrap"),
+);
+let changed = 0;
+window.addEventListener("location-changed", () => changed++);
+pagesCard.shadowRoot.fire("click", { dataset: { page: "solar" } });
+check(
+  "pages: a tap opens the page in place",
+  pushed === "/dashboard-home/solar" && changed === 1,
+);
+check(
+  "pages: without pages the card says what to do",
+  text(await html("pages", {})).includes("Add the pages"),
+);
+// Today's energy: the house's sources and the solar's uses, as two bars.
+const energy = text(await html("energy", {}));
+check(
+  "energy: without battery counters, own power and the grid",
+  energy.includes("Today's energy") &&
+    energy.includes("House used 10 kWh") &&
+    energy.includes("Own power 7.0 70 %") &&
+    energy.includes("Grid 3.0 30 %"),
+);
+check(
+  "energy: and the solar split between the house and the grid",
+  energy.includes("Solar made 5.0 kWh") &&
+    energy.includes("House and battery 5.0 100 %"),
+);
+check("energy: autarky beside the title", energy.includes("70 % autarky"));
+check(
+  "energy: which can go",
+  !text(await html("energy", { shares: false })).includes("autarky"),
+);
+window.SolarDash.config().entities.battery_discharged = "sensor.bat_discharged";
+window.SolarDash.config().entities.battery_charged = "sensor.bat_charged";
+window.__sei.todayH = null;
+const energyBat = text(await html("energy", { title: "Energy" }));
+check(
+  "energy: with battery counters, solar, battery and grid",
+  energyBat.includes("Energy") &&
+    energyBat.includes("Solar 7.0 70 %") &&
+    energyBat.includes("Battery 0.0 0 %") &&
+    energyBat.includes("House 5.0 100 %"),
+);
+delete window.SolarDash.config().entities.battery_discharged;
+delete window.SolarDash.config().entities.battery_charged;
 console.log("ok");

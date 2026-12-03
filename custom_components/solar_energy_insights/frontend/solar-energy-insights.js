@@ -71,6 +71,8 @@
       imp: one(e.import),
       exp: one(e.export),
       soc: one(e.soc),
+      bchg: one(e.battery_charged),
+      bdis: one(e.battery_discharged),
     };
   };
   /* What the configured counters' entity ids share, up to an underscore, for cards that build on it. */
@@ -534,6 +536,119 @@
     );
   };
 
+  /* A small scene for the bottom edge of a card: a hill, a house, the sun or the
+     moon, drawn in shades of the card's own tint. Kinds: day, dusk, night, morning,
+     home, money, trophy, battery and climate. */
+  const TINTS = {
+    day: "#2a2614",
+    dusk: "#2a2130",
+    night: "#161c2e",
+    morning: "#1d2733",
+    home: "#232036",
+    money: "#1d2a21",
+    trophy: "#2a2412",
+    battery: "#18272a",
+    climate: "#10232e",
+  };
+  const tint = function (kind) {
+    return TINTS[kind] || TINTS.night;
+  };
+  // A hex colour mixed with black (f < 1) or white (f > 1).
+  const shade = function (hex, f) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ""));
+    if (!m) return hex;
+    const n = parseInt(m[1], 16);
+    const mix = function (c) {
+      const v = f <= 1 ? c * f : c + (255 - c) * (f - 1);
+      return Math.max(0, Math.min(255, Math.round(v)));
+    };
+    return (
+      "#" +
+      [n >> 16, (n >> 8) & 255, n & 255]
+        .map(function (c) {
+          return mix(c).toString(16).padStart(2, "0");
+        })
+        .join("")
+    );
+  };
+  const SUN = "#f5b83d";
+  const scene = function (kind, opts) {
+    const o = opts || {};
+    const t = o.tint || tint(kind);
+    const ground = shade(t, 0.7),
+      far = shade(t, 0.85),
+      dark = shade(t, 0.55),
+      light = shade(t, 1.35),
+      h = o.height || 64;
+    const hill =
+      `<path d="M0 50 Q100 34 210 48 T400 44 V70 H0Z" fill="${far}"/>` +
+      `<path d="M0 58 Q130 46 260 58 T400 54 V70 H0Z" fill="${ground}"/>`;
+    const house = function (x, lit) {
+      return (
+        `<path d="M${x} 58 V42 L${x + 24} 28 L${
+          x + 48
+        } 42 V58Z" fill="${dark}"/>` +
+        `<path d="M${x + 8} 42 L${x + 24} 33 L${x + 40} 42Z" fill="#3b5b9a"/>` +
+        `<rect x="${
+          x + 18
+        }" y="46" width="10" height="8" fill="${SUN}" opacity="${
+          lit ? 1 : 0.35
+        }"/>`
+      );
+    };
+    const stars = [
+      [60, 16],
+      [150, 30],
+      [230, 12],
+      [280, 34],
+    ]
+      .map(function (p) {
+        return `<circle cx="${p[0]}" cy="${p[1]}" r="1.3" fill="${light}"/>`;
+      })
+      .join("");
+    const cloud = function (x, y, w) {
+      return `<rect x="${x}" y="${y}" width="${w}" height="${Math.round(
+        w / 4,
+      )}" rx="${Math.round(w / 8)}" fill="${light}" opacity=".45"/>`;
+    };
+    const ART = {
+      day: `<circle cx="330" cy="22" r="14" fill="${SUN}" opacity=".6"/>${hill}${house(
+        60,
+        false,
+      )}`,
+      dusk: `<circle cx="330" cy="66" r="20" fill="${SUN}" opacity=".45"/>${hill}${house(
+        60,
+        true,
+      )}`,
+      night: `${stars}<circle cx="320" cy="24" r="12" fill="#e5e7eb" opacity=".8"/><circle cx="326" cy="20" r="11" fill="${t}"/>${hill}`,
+      morning: `<circle cx="90" cy="52" r="18" fill="${SUN}" opacity=".5"/>${cloud(
+        60,
+        26,
+        90,
+      )}${cloud(250, 16, 70)}${hill}`,
+      home: `${cloud(250, 10, 90)}${cloud(40, 16, 50)}${hill}${house(
+        200,
+        true,
+      )}<path d="M300 58 L310 38 L320 58Z" fill="${dark}"/>`,
+      money: `${hill}${[0, 1, 2, 3]
+        .map(function (k) {
+          return `<ellipse cx="${k < 3 ? 300 : 326}" cy="${
+            54 - (k < 3 ? k : 0) * 5
+          }" rx="16" ry="4" fill="${SUN}" opacity=".85"/>`;
+        })
+        .join("")}`,
+      trophy: `${hill}<path d="M292 18 h24 v8 a12 12 0 0 1 -24 0Z" fill="${SUN}" opacity=".85"/><path d="M304 38 v8 M296 50 h16" stroke="${SUN}" stroke-width="3" fill="none"/>`,
+      battery: `${hill}<rect x="296" y="26" width="40" height="22" rx="4" fill="none" stroke="${light}" stroke-width="2"/><rect x="336" y="32" width="4" height="10" rx="1" fill="${light}"/><rect x="300" y="30" width="18" height="14" rx="2" fill="#8be36a" opacity=".8"/>`,
+      climate: `${stars}${hill}${house(
+        140,
+        true,
+      )}<rect x="176" y="46" width="8" height="8" fill="${SUN}" opacity=".5"/>`,
+    };
+    return `<svg viewBox="0 0 400 70" preserveAspectRatio="xMidYMax slice" aria-hidden="true" style="display:block;width:100%;height:${h}px">${
+      ART[kind] || ART.night
+    }</svg>`;
+  };
+
   /* Shared helpers for the cards: colours, reading states, small pieces of HTML,
      and a WebSocket cache shared by every card (re-rendered when data arrives). */
   /* Errors in words: the frontend's connection errors arrive as bare codes. */
@@ -656,7 +771,7 @@
   };
 
   window.SolarDash = {
-    version: 13,
+    version: 14,
     ui,
     config,
     loadConfig,
@@ -675,6 +790,9 @@
     calMode,
     jump,
     jumpMark,
+    scene,
+    tint,
+    shade,
     get PFX() {
       return prefix();
     },
@@ -1049,7 +1167,7 @@
     },
   };
 
-  const defineCard = (tag, name, description, render, form) => {
+  const defineCard = (tag, name, description, render, form, style) => {
     if (!window.customElements || customElements.get(tag)) return;
     class Card extends HTMLElement {
       setConfig(config) {
@@ -1108,9 +1226,23 @@
         body = svgColours(body);
         if (body === this._drawn) return;
         this._drawn = body;
-        this.shadowRoot.innerHTML = `<ha-card style="${CARD_STYLE};${toneDefaults(
-          this._hass,
-        )}">${body}</ha-card>`;
+        // Any card can sit on a tinted tile with a scene along its bottom edge.
+        const c = this._config || {};
+        const look = c.scene
+          ? `background:${
+              c.tint || tint(c.scene)
+            };padding-bottom:0;overflow:hidden`
+          : c.tint
+            ? `background:${c.tint}`
+            : "";
+        const art = c.scene
+          ? `<div style="margin:12px -20px 0;line-height:0">${scene(c.scene, {
+              tint: c.tint,
+            })}</div>`
+          : "";
+        this.shadowRoot.innerHTML = `<ha-card style="${CARD_STYLE};${
+          style || ""
+        };${look};${toneDefaults(this._hass)}">${body}${art}</ha-card>`;
       }
     }
     if (form) {
@@ -3824,6 +3956,509 @@
       );
     },
     FORMS.scenarioLab,
+  );
+
+  FORMS.glance = {
+    schema: [
+      { name: "house_power", selector: { entity: { domain: "sensor" } } },
+      { name: "battery_power", selector: { entity: { domain: "sensor" } } },
+      { name: "invert_battery", selector: { boolean: {} } },
+      { name: "live", selector: { boolean: {} } },
+      {
+        name: "tap",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: [
+              { value: "jump", label: "Jump to the card that explains it" },
+              { value: "none", label: "Nothing" },
+            ],
+          },
+        },
+      },
+    ],
+    labels: {
+      house_power: "The house's power, for the Now tile",
+      battery_power: "The battery's power, positive while charging",
+      invert_battery: "The battery's power is positive while discharging",
+      live: "Show the live power under the tiles",
+      tap: "Tapping a tile",
+    },
+    stub: { live: true, tap: "jump" },
+  };
+
+  // The Solar page at a glance: now, tonight and the next day as three tinted
+  // tiles in one row, with the live power under them. Narrow enough for a phone.
+  const glanceWatts = (w) =>
+    w === null
+      ? "–"
+      : Math.abs(w) >= 1000
+        ? (w / 1000).toFixed(1) + '<span class="u"> kW</span>'
+        : Math.round(w) + '<span class="u"> W</span>';
+  const glanceTap = (el) => {
+    if (el.__glanceTap || !el.shadowRoot) return;
+    el.__glanceTap = true;
+    el.shadowRoot.addEventListener("click", (ev) => {
+      const hit = (ev.composedPath ? ev.composedPath() : [ev.target]).find(
+        (n) => n && n.dataset && n.dataset.jump,
+      );
+      if (hit && window.SolarDash) window.SolarDash.jump(hit.dataset.jump);
+    });
+  };
+  defineCard(
+    "solar-energy-insights-glance",
+    "Solar at a glance",
+    "Now, tonight and the next day as three tiles in one row, with the live power under them.",
+    function (states, hass) {
+      const el = this;
+      const cfg = el._config || {};
+      const { C, val, num, hm, ws, waiting } = window.SolarDash.ui(
+        el,
+        hass,
+        states,
+      );
+      const ENT = (config() || {}).entities || {};
+      const summary = states["sensor.solar_energy_insights_summary"];
+      const rows = summary?.attributes?.rows || [];
+      const phase = summary?.state || "day";
+      const plan = ws("plan", "solar_energy_insights/plan", 60);
+      if (!plan) return waiting("plan", "the plan");
+      const TONE = {
+        good: C.ok,
+        warn: C.heavy,
+        bad: C.bad,
+        neutral: "var(--secondary-text-color, #c7c7cc)",
+      };
+      const row = (...labels) => rows.find((r) => labels.includes(r.label));
+      const watts = (id) => {
+        const v = num(val(id || ""));
+        if (v === null) return null;
+        const kw = /^kW$/i.test(
+          states[id]?.attributes?.unit_of_measurement || "",
+        );
+        return v * (kw ? 1000 : 1);
+      };
+      const kwhText = (v) =>
+        v === null || v === undefined
+          ? "–"
+          : (v >= 10 ? Math.round(v) : (+v).toFixed(1)) +
+            '<span class="u"> kWh</span>';
+      const soc = num(summary?.attributes?.soc ?? val(ENT.soc || ""));
+      const solarW = watts(ENT.solar_power);
+      const gridW = watts(ENT.grid_power);
+      const houseW = watts(cfg.house_power);
+      const batW0 = watts(cfg.battery_power);
+      // Charging is positive unless the sensor says otherwise.
+      const batW = batW0 === null ? null : cfg.invert_battery ? -batW0 : batW0;
+      const LIVE = 50;
+
+      // Now: the house's power and where it comes from, or the battery.
+      const battery = row("Battery");
+      let nowValue, nowNote;
+      if (houseW !== null) {
+        const sun = (solarW || 0) > LIVE,
+          imp = (gridW || 0) > LIVE,
+          out = batW !== null && batW < -LIVE;
+        nowValue = glanceWatts(houseW);
+        nowNote = imp
+          ? sun
+            ? "solar + grid"
+            : "on the grid"
+          : out
+            ? sun
+              ? "solar + battery"
+              : "on battery"
+            : sun
+              ? (gridW || 0) < -LIVE
+                ? "on solar, exporting"
+                : batW !== null && batW > LIVE
+                  ? "on solar, charging"
+                  : "on solar"
+              : "house";
+      } else {
+        nowValue =
+          soc === null ? "–" : Math.round(soc) + '<span class="u"> %</span>';
+        nowNote = battery?.main || "battery";
+      }
+
+      // Tonight: the grid it will need, or what is left at sunrise.
+      const night = plan.night;
+      const tonightRow = row("Tonight");
+      let tValue = "–",
+        tNote = "learning your nights";
+      if (night) {
+        const typ = night.typical || {};
+        if (night.outlook === "grid") {
+          tValue = kwhText(typ.grid_kwh);
+          const cost = plan.costs?.night_grid;
+          const already =
+            typ.reserve_at && new Date(typ.reserve_at).getTime() <= Date.now();
+          const sym =
+            { EUR: "€", GBP: "£", USD: "$" }[hass?.config?.currency] || "€";
+          tNote = already
+            ? "on the grid now"
+            : `grid from ${hm(typ.reserve_at)}${
+                cost ? ` · ${sym}${(+cost).toFixed(2)}` : ""
+              }`;
+        } else if (night.outlook === "borderline") {
+          tValue = `${night.lasting}<span class="u">/${night.nights}</span>`;
+          tNote = "recent nights last";
+        } else {
+          tValue = kwhText(typ.spare_kwh);
+          tNote = "spare at sunrise";
+        }
+      }
+
+      // The next day: Solcast's total and when the battery fills.
+      const hour = new Date().getHours();
+      const tomorrow = phase !== "day" && hour >= 12;
+      const nextRow =
+        row("Today", "Tomorrow") || (phase === "day" ? battery : null);
+      const fc = num(
+        val((tomorrow ? ENT.solcast_tomorrow : ENT.solcast_today) || ""),
+      );
+      const charge = plan.charge || {};
+      const nValue = kwhText(
+        fc ?? (tomorrow ? null : plan.day?.pv_kwh ?? null),
+      );
+      const nNote = charge.full_at
+        ? `full ~${hm(charge.full_at)}`
+        : charge.peak_pct !== undefined && charge.peak_pct !== null
+          ? `peaks at ${Math.round(charge.peak_pct)} %`
+          : "";
+
+      const tap = cfg.tap !== "none";
+      const tile = (kind, label, value, note, tone, jump) =>
+        `<div class="t" ${
+          tap ? `data-jump="${jump}"` : ""
+        } style="background:${tint(kind)};${tap ? "cursor:pointer" : ""}">
+          <div class="l">${label}</div>
+          <div class="v">${value}</div>
+          <div class="n" style="color:${
+            TONE[tone] || TONE.neutral
+          }">${note}</div>
+          <div class="s">${scene(kind, { height: 34 })}</div></div>`;
+      const nowKind =
+        phase === "day" ? "day" : phase === "evening" ? "dusk" : "night";
+      const tiles =
+        tile(nowKind, "Now", nowValue, nowNote, battery?.tone, "battery") +
+        tile("night", "Tonight", tValue, tNote, tonightRow?.tone, "sunrise") +
+        tile(
+          "morning",
+          tomorrow ? "Tomorrow" : "Today",
+          nValue,
+          nNote,
+          nextRow?.tone,
+          "forecast",
+        );
+
+      const cell = (label, value) =>
+        `<div class="c"><div>${label}</div><b>${value}</b></div>`;
+      const cells = [];
+      if (solarW !== null) cells.push(cell("Solar", glanceWatts(solarW)));
+      if (soc !== null)
+        cells.push(
+          cell(
+            "Battery",
+            `${Math.round(soc)}<span class="u"> %</span>${
+              batW !== null && Math.abs(batW) > LIVE
+                ? ` <span class="u" style="color:${C.ok}">${
+                    batW > 0 ? "↓" : "↑"
+                  }${Math.round(Math.abs(batW))}</span>`
+                : ""
+            }`,
+          ),
+        );
+      if (gridW !== null) cells.push(cell("Grid", glanceWatts(gridW)));
+      const live =
+        cfg.live === false || !cells.length
+          ? ""
+          : `<div class="live" style="grid-template-columns:repeat(${
+              cells.length
+            },minmax(0,1fr))">${cells.join("")}</div>`;
+      glanceTap(el);
+      return `<style>
+        .w{container-type:inline-size;display:grid;gap:8px}
+        .g{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+        .t{border-radius:18px;padding:12px 12px 0;overflow:hidden;display:flex;flex-direction:column;min-width:0;white-space:normal}
+        .l{font-size:10px;letter-spacing:.1em;text-transform:uppercase;font-weight:600;color:var(--secondary-text-color,#c7c7cc)}
+        .v{font-size:clamp(20px,6.5cqw,44px);font-weight:600;line-height:1.1;margin-top:6px;color:var(--primary-text-color,#fff)}
+        .u{font-size:.5em;font-weight:500;color:var(--secondary-text-color,#c7c7cc)}
+        .n{font-size:clamp(11px,2.6cqw,14px);line-height:1.3;margin-top:2px}
+        .s{margin:auto -12px 0;padding-top:8px;line-height:0}
+        .live{display:grid;gap:8px}
+        .c{background:var(--ha-card-background,var(--card-background-color,#1c1c1e));border-radius:12px;padding:7px 10px;font-size:11px;color:var(--secondary-text-color,#8e8e93)}
+        .c b{display:block;font-size:14px;font-weight:600;color:var(--primary-text-color,#fff)}
+      </style><div class="w"><div class="g">${tiles}</div>${live}</div>`;
+    },
+    FORMS.glance,
+    "background:none;padding:0;border-radius:0",
+  );
+
+  // A row of buttons between a dashboard's pages, the one open marked. It wraps
+  // onto a second line rather than scrolling sideways.
+  FORMS.pages = {
+    schema: [
+      {
+        name: "pages",
+        selector: {
+          object: {
+            multiple: true,
+            label_field: "name",
+            fields: {
+              name: { label: "Name", required: true, selector: { text: {} } },
+              path: { label: "Path", required: true, selector: { text: {} } },
+              icon: { label: "Icon", selector: { icon: {} } },
+            },
+          },
+        },
+      },
+    ],
+    labels: { pages: "Pages" },
+    stub: { pages: [] },
+  };
+  // A path of the same dashboard ("solar-history") or a whole one ("/energy").
+  const pageUrl = (path) => {
+    const p = String(path || "");
+    if (p.startsWith("/")) return p;
+    const here = (window.location && window.location.pathname) || "/";
+    const dash = here.split("/").filter(Boolean)[0] || "lovelace";
+    return `/${dash}/${p}`;
+  };
+  const pageOpen = (path) => {
+    const here = ((window.location && window.location.pathname) || "").replace(
+      /\/$/,
+      "",
+    );
+    return here === pageUrl(path).split(/[?#]/)[0].replace(/\/$/, "");
+  };
+  defineCard(
+    "solar-energy-insights-pages",
+    "Solar pages",
+    "Buttons between a dashboard's pages, the one open marked.",
+    function () {
+      const el = this;
+      const pages = (el._config || {}).pages || [];
+      if (!pages.length)
+        return `<div style="font-size:13px;color:var(--secondary-text-color,#8e8e93);white-space:normal">Add the pages in the card's settings.</div>`;
+      if (el.shadowRoot && !el.__pagesTap) {
+        el.__pagesTap = true;
+        el.shadowRoot.addEventListener("click", (ev) => {
+          const hit = (ev.composedPath ? ev.composedPath() : [ev.target]).find(
+            (n) => n && n.dataset && n.dataset.page !== undefined,
+          );
+          if (!hit) return;
+          if (ev.preventDefault) ev.preventDefault();
+          window.history.pushState(null, "", pageUrl(hit.dataset.page));
+          window.dispatchEvent(
+            new CustomEvent("location-changed", { detail: { replace: false } }),
+          );
+        });
+      }
+      const pill = (p) => {
+        const open = pageOpen(p.path);
+        return `<a href="${pageUrl(p.path)}" data-page="${p.path}" ${
+          open ? 'aria-current="page"' : ""
+        } style="display:inline-flex;align-items:center;gap:6px;min-height:36px;box-sizing:border-box;padding:7px 14px;border-radius:999px;text-decoration:none;font-size:14px;font-weight:${
+          open ? 600 : 400
+        };background:${
+          open
+            ? "var(--sei-pill-on, #3a3a3c)"
+            : "var(--ha-card-background, var(--card-background-color, #1c1c1e))"
+        };color:${
+          open
+            ? "var(--primary-text-color, #fff)"
+            : "var(--secondary-text-color, #c7c7cc)"
+        }">${
+          p.icon
+            ? `<ha-icon icon="${p.icon}" style="--mdc-icon-size:16px"></ha-icon>`
+            : ""
+        }${p.name}</a>`;
+      };
+      return `<nav style="display:flex;flex-wrap:wrap;gap:6px">${pages
+        .map(pill)
+        .join("")}</nav>`;
+    },
+    FORMS.pages,
+    "background:none;padding:0;border-radius:0",
+  );
+
+  // Today's energy: where the house's power came from and where the solar power
+  // went, as two bars one above the other, from the configured counters.
+  FORMS.energy = {
+    schema: [
+      { name: "title", selector: { text: {} } },
+      { name: "shares", selector: { boolean: {} } },
+    ],
+    labels: {
+      title: "Title",
+      shares: "Show autarky and self-use beside the title",
+    },
+    stub: { shares: true },
+  };
+  const ENERGY_COLOURS = {
+    solar: "var(--sei-solar, #f5b83d)",
+    battery: "var(--sei-battery, #8be36a)",
+    grid: "var(--sei-grid, #b07cf0)",
+    house: "var(--sei-house, #4c7cf3)",
+  };
+  defineCard(
+    "solar-energy-insights-energy",
+    "Today's energy",
+    "Where the house's power came from and where the solar power went, today.",
+    function (states, hass) {
+      const el = this;
+      const cfg = el._config || {};
+      const SD = window.SolarDash;
+      const { W, C } = SD.ui(el, hass, states);
+      const d0 = new Date();
+      const day = `${d0.getFullYear()}-${String(d0.getMonth() + 1).padStart(
+        2,
+        "0",
+      )}-${String(d0.getDate()).padStart(2, "0")}`;
+      // The same cache as the Now card: one request for both.
+      if (
+        (!W.todayH ||
+          W.todayH.day !== day ||
+          Date.now() - W.todayH.t > 300e3) &&
+        !W.todayHP &&
+        hass?.callWS
+      ) {
+        // Today's hours keep coming: ask again rather than reuse the first answer.
+        delete G().hourlyP[day];
+        W.todayHP = SD.loadHourly(hass, day)
+          .then((r) => {
+            W.todayH = { day, t: Date.now(), r };
+          })
+          .finally(() => {
+            W.todayHP = null;
+            (W.listeners || []).forEach((f) => f());
+          });
+      }
+      const r = W.todayH?.day === day ? W.todayH.r : null;
+      const total = (k) =>
+        r && r[k] ? r[k].reduce((s, v) => s + (v || 0), 0) : null;
+      const title = `<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span style="font-size:17px;font-weight:600;color:${
+        C.text
+      }">${cfg.title || "Today's energy"}</span>`;
+      if (!r)
+        return `${title}</div><div style="font-size:12px;color:${C.muted};margin-top:10px">Reading today's counters…</div>`;
+      const house = total("house"),
+        imp = total("imp") || 0,
+        exp = total("exp") || 0,
+        solar = total("solar"),
+        bdis = total("bdis"),
+        bchg = total("bchg");
+      const pct = (v, of) =>
+        of > 0 ? Math.max(0, Math.min(100, Math.round((v / of) * 100))) : 0;
+      const n1 = (v) => (v >= 10 ? Math.round(v) : v.toFixed(1));
+      const bar = (label, sum, parts) => {
+        const shown = parts.filter((p) => p[1] > 0.005);
+        return `<div style="margin-top:16px">
+          <div style="display:flex;font-size:14px;color:${
+            C.muted
+          }"><span>${label}</span><b style="margin-left:auto;color:${
+            C.text
+          };font-weight:600">${n1(sum)} kWh</b></div>
+          <div style="display:flex;gap:2px;height:12px;margin-top:8px;border-radius:6px;overflow:hidden;background:${
+            C.track
+          }">${shown
+            .map(
+              (p) =>
+                `<div style="flex:${p[1].toFixed(3)};background:${
+                  p[2]
+                }"></div>`,
+            )
+            .join("")}</div>
+          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;margin-top:7px;font-size:12px;color:${
+            C.muted
+          }">${parts
+            .map(
+              (p) =>
+                `<span style="white-space:nowrap"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${
+                  p[2]
+                };margin-right:5px"></span>${p[0]} <b style="color:${
+                  C.text
+                };font-weight:600">${n1(p[1])}</b> ${pct(p[1], sum)} %</span>`,
+            )
+            .join("")}</div></div>`;
+      };
+      let came = "",
+        went = "";
+      if (house !== null && house > 0.05) {
+        const fromBat = bdis === null ? null : Math.min(bdis, house);
+        const fromGrid = Math.min(imp, house - (fromBat || 0));
+        came = bar(
+          "House used",
+          house,
+          fromBat === null
+            ? [
+                [
+                  "Own power",
+                  Math.max(house - fromGrid, 0),
+                  ENERGY_COLOURS.solar,
+                ],
+                ["Grid", fromGrid, ENERGY_COLOURS.grid],
+              ]
+            : [
+                [
+                  "Solar",
+                  Math.max(house - fromBat - fromGrid, 0),
+                  ENERGY_COLOURS.solar,
+                ],
+                ["Battery", fromBat, ENERGY_COLOURS.battery],
+                ["Grid", fromGrid, ENERGY_COLOURS.grid],
+              ],
+        );
+        if (solar !== null && solar > 0.05) {
+          const direct =
+            fromBat === null ? null : Math.max(house - fromBat - fromGrid, 0);
+          const sent = Math.min(exp, solar);
+          went = bar(
+            "Solar made",
+            solar,
+            direct === null
+              ? [
+                  ["House and battery", solar - sent, ENERGY_COLOURS.house],
+                  ["Grid", sent, ENERGY_COLOURS.grid],
+                ]
+              : [
+                  [
+                    "House",
+                    Math.min(direct, solar - sent),
+                    ENERGY_COLOURS.house,
+                  ],
+                  [
+                    "Battery",
+                    Math.max(solar - sent - Math.min(direct, solar - sent), 0),
+                    ENERGY_COLOURS.battery,
+                  ],
+                  ["Grid", sent, ENERGY_COLOURS.grid],
+                ],
+          );
+        }
+      }
+      if (!came)
+        return `${title}</div><div style="font-size:12px;color:${C.muted};margin-top:10px">Nothing used yet today.</div>`;
+      const shares =
+        cfg.shares === false
+          ? ""
+          : `<span style="margin-left:auto;font-size:12px;color:${
+              C.muted
+            }"><b style="color:${C.text}">${pct(
+              house - imp,
+              house,
+            )} %</b> autarky${
+              solar
+                ? ` · <b style="color:${C.text}">${pct(
+                    solar - exp,
+                    solar,
+                  )} %</b> self-use`
+                : ""
+            }</span>`;
+      return `${title}${shares}</div>${came}${went}`;
+    },
+    FORMS.energy,
   );
 })();
 
