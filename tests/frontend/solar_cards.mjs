@@ -315,6 +315,7 @@ for (const key of [
   "forecast-trust",
   "glance",
   "pages",
+  "energy",
 ]) {
   const Card = registry.get("solar-energy-insights-" + key);
   const stub = Card.getStubConfig();
@@ -776,4 +777,36 @@ check(
   "pages: without pages the card says what to do",
   text(await html("pages", {})).includes("Add the pages"),
 );
+// Today's energy: the house's sources and the solar's uses, as two bars.
+const energy = text(await html("energy", {}));
+check(
+  "energy: without battery counters, own power and the grid",
+  energy.includes("Today's energy") &&
+    energy.includes("House used 10 kWh") &&
+    energy.includes("Own power 7.0 70 %") &&
+    energy.includes("Grid 3.0 30 %"),
+);
+check(
+  "energy: and the solar split between the house and the grid",
+  energy.includes("Solar made 5.0 kWh") &&
+    energy.includes("House and battery 5.0 100 %"),
+);
+check("energy: autarky beside the title", energy.includes("70 % autarky"));
+check(
+  "energy: which can go",
+  !text(await html("energy", { shares: false })).includes("autarky"),
+);
+window.SolarDash.config().entities.battery_discharged = "sensor.bat_discharged";
+window.SolarDash.config().entities.battery_charged = "sensor.bat_charged";
+window.__sei.todayH = null;
+const energyBat = text(await html("energy", { title: "Energy" }));
+check(
+  "energy: with battery counters, solar, battery and grid",
+  energyBat.includes("Energy") &&
+    energyBat.includes("Solar 7.0 70 %") &&
+    energyBat.includes("Battery 0.0 0 %") &&
+    energyBat.includes("House 5.0 100 %"),
+);
+delete window.SolarDash.config().entities.battery_discharged;
+delete window.SolarDash.config().entities.battery_charged;
 console.log("ok");

@@ -71,6 +71,8 @@
       imp: one(e.import),
       exp: one(e.export),
       soc: one(e.soc),
+      bchg: one(e.battery_charged),
+      bdis: one(e.battery_discharged),
     };
   };
   /* What the configured counters' entity ids share, up to an underscore, for cards that build on it. */
@@ -4268,6 +4270,174 @@
     },
     FORMS.pages,
     "background:none;padding:0;border-radius:0",
+  );
+
+  // Today's energy: where the house's power came from and where the solar power
+  // went, as two bars one above the other, from the configured counters.
+  FORMS.energy = {
+    schema: [
+      { name: "title", selector: { text: {} } },
+      { name: "shares", selector: { boolean: {} } },
+    ],
+    labels: {
+      title: "Title",
+      shares: "Show autarky and self-use beside the title",
+    },
+    stub: { shares: true },
+  };
+  const ENERGY_COLOURS = {
+    solar: "var(--sei-solar, #f5b83d)",
+    battery: "var(--sei-battery, #8be36a)",
+    grid: "var(--sei-grid, #b07cf0)",
+    house: "var(--sei-house, #4c7cf3)",
+  };
+  defineCard(
+    "solar-energy-insights-energy",
+    "Today's energy",
+    "Where the house's power came from and where the solar power went, today.",
+    function (states, hass) {
+      const el = this;
+      const cfg = el._config || {};
+      const SD = window.SolarDash;
+      const { W, C } = SD.ui(el, hass, states);
+      const d0 = new Date();
+      const day = `${d0.getFullYear()}-${String(d0.getMonth() + 1).padStart(
+        2,
+        "0",
+      )}-${String(d0.getDate()).padStart(2, "0")}`;
+      // The same cache as the Now card: one request for both.
+      if (
+        (!W.todayH ||
+          W.todayH.day !== day ||
+          Date.now() - W.todayH.t > 300e3) &&
+        !W.todayHP &&
+        hass?.callWS
+      ) {
+        // Today's hours keep coming: ask again rather than reuse the first answer.
+        delete G().hourlyP[day];
+        W.todayHP = SD.loadHourly(hass, day)
+          .then((r) => {
+            W.todayH = { day, t: Date.now(), r };
+          })
+          .finally(() => {
+            W.todayHP = null;
+            (W.listeners || []).forEach((f) => f());
+          });
+      }
+      const r = W.todayH?.day === day ? W.todayH.r : null;
+      const total = (k) =>
+        r && r[k] ? r[k].reduce((s, v) => s + (v || 0), 0) : null;
+      const title = `<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span style="font-size:17px;font-weight:600;color:${C.text}">${
+        cfg.title || "Today's energy"
+      }</span>`;
+      if (!r)
+        return `${title}</div><div style="font-size:12px;color:${C.muted};margin-top:10px">Reading today's counters…</div>`;
+      const house = total("house"),
+        imp = total("imp") || 0,
+        exp = total("exp") || 0,
+        solar = total("solar"),
+        bdis = total("bdis"),
+        bchg = total("bchg");
+      const pct = (v, of) =>
+        of > 0 ? Math.max(0, Math.min(100, Math.round((v / of) * 100))) : 0;
+      const n1 = (v) => (v >= 10 ? Math.round(v) : v.toFixed(1));
+      const bar = (label, sum, parts) => {
+        const shown = parts.filter((p) => p[1] > 0.005);
+        return `<div style="margin-top:16px">
+          <div style="display:flex;font-size:14px;color:${C.muted}"><span>${label}</span><b style="margin-left:auto;color:${C.text};font-weight:600">${n1(
+            sum,
+          )} kWh</b></div>
+          <div style="display:flex;gap:2px;height:12px;margin-top:8px;border-radius:6px;overflow:hidden;background:${C.track}">${shown
+            .map(
+              (p) =>
+                `<div style="flex:${p[1].toFixed(3)};background:${p[2]}"></div>`,
+            )
+            .join("")}</div>
+          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;margin-top:7px;font-size:12px;color:${C.muted}">${parts
+            .map(
+              (p) =>
+                `<span style="white-space:nowrap"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${
+                  p[2]
+                };margin-right:5px"></span>${p[0]} <b style="color:${C.text};font-weight:600">${n1(
+                  p[1],
+                )}</b> ${pct(p[1], sum)} %</span>`,
+            )
+            .join("")}</div></div>`;
+      };
+      let came = "",
+        went = "";
+      if (house !== null && house > 0.05) {
+        const fromBat = bdis === null ? null : Math.min(bdis, house);
+        const fromGrid = Math.min(imp, house - (fromBat || 0));
+        came = bar(
+          "House used",
+          house,
+          fromBat === null
+            ? [
+                [
+                  "Own power",
+                  Math.max(house - fromGrid, 0),
+                  ENERGY_COLOURS.solar,
+                ],
+                ["Grid", fromGrid, ENERGY_COLOURS.grid],
+              ]
+            : [
+                [
+                  "Solar",
+                  Math.max(house - fromBat - fromGrid, 0),
+                  ENERGY_COLOURS.solar,
+                ],
+                ["Battery", fromBat, ENERGY_COLOURS.battery],
+                ["Grid", fromGrid, ENERGY_COLOURS.grid],
+              ],
+        );
+        if (solar !== null && solar > 0.05) {
+          const direct =
+            fromBat === null ? null : Math.max(house - fromBat - fromGrid, 0);
+          const sent = Math.min(exp, solar);
+          went = bar(
+            "Solar made",
+            solar,
+            direct === null
+              ? [
+                  ["House and battery", solar - sent, ENERGY_COLOURS.house],
+                  ["Grid", sent, ENERGY_COLOURS.grid],
+                ]
+              : [
+                  [
+                    "House",
+                    Math.min(direct, solar - sent),
+                    ENERGY_COLOURS.house,
+                  ],
+                  [
+                    "Battery",
+                    Math.max(solar - sent - Math.min(direct, solar - sent), 0),
+                    ENERGY_COLOURS.battery,
+                  ],
+                  ["Grid", sent, ENERGY_COLOURS.grid],
+                ],
+          );
+        }
+      }
+      if (!came)
+        return `${title}</div><div style="font-size:12px;color:${C.muted};margin-top:10px">Nothing used yet today.</div>`;
+      const shares =
+        cfg.shares === false
+          ? ""
+          : `<span style="margin-left:auto;font-size:12px;color:${C.muted}"><b style="color:${C.text}">${pct(
+              house - imp,
+              house,
+            )} %</b> autarky${
+              solar
+                ? ` · <b style="color:${C.text}">${pct(
+                    solar - exp,
+                    solar,
+                  )} %</b> self-use`
+                : ""
+            }</span>`;
+      return `${title}${shares}</div>${came}${went}`;
+    },
+    FORMS.energy,
   );
 })();
 
