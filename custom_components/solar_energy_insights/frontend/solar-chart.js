@@ -985,7 +985,14 @@
     kWh: 1e3,
     MWh: 1e6,
   };
-  const KIND = { W: "power", kW: "power", MW: "power", Wh: "energy", kWh: "energy", MWh: "energy" };
+  const KIND = {
+    W: "power",
+    kW: "power",
+    MW: "power",
+    Wh: "energy",
+    kWh: "energy",
+    MWh: "energy",
+  };
   const convert = (from, units) => {
     const to = from && KIND[from] && (units || {})[KIND[from]];
     return to && FACTORS[to] ? FACTORS[from] / FACTORS[to] : 1;
@@ -1006,7 +1013,8 @@
       const groups = new Map();
       queue.forEach((q) => {
         const g = q.a + "|" + q.b;
-        if (!groups.has(g)) groups.set(g, { hass: q.hass, a: q.a, b: q.b, items: [] });
+        if (!groups.has(g))
+          groups.set(g, { hass: q.hass, a: q.a, b: q.b, items: [] });
         groups.get(g).items.push(q);
       });
       queue = [];
@@ -1139,17 +1147,19 @@
       ),
     );
     const k = se.scale === undefined ? 1 : +se.scale;
-    const each = lists.map((rows) => rows.map((r) => {
-      const t0 =
-        typeof r.start === "number" ? r.start : new Date(r.start).getTime();
-      const t1 = r.end
-        ? typeof r.end === "number"
-          ? r.end
-          : new Date(r.end).getTime()
-        : bucketEnd(t0, period);
-      const v = r[kind];
-      return [(t0 + t1) / 2, v === null || v === undefined ? null : v * k];
-    }));
+    const each = lists.map((rows) =>
+      rows.map((r) => {
+        const t0 =
+          typeof r.start === "number" ? r.start : new Date(r.start).getTime();
+        const t1 = r.end
+          ? typeof r.end === "number"
+            ? r.end
+            : new Date(r.end).getTime()
+          : bucketEnd(t0, period);
+        const v = r[kind];
+        return [(t0 + t1) / 2, v === null || v === undefined ? null : v * k];
+      }),
+    );
     return sumSteps(each);
   };
 
@@ -1176,7 +1186,10 @@
           st.attributes && st.attributes.unit_of_measurement,
           se.units === undefined ? DEFAULT_UNITS : se.units,
         );
-      t = Math.max(t, new Date(st.last_updated || st.last_changed).getTime() || 0);
+      t = Math.max(
+        t,
+        new Date(st.last_updated || st.last_changed).getTime() || 0,
+      );
     }
     const k = se.scale === undefined ? 1 : +se.scale;
     return [t, v * k];
@@ -1255,7 +1268,11 @@
         source,
         // A sensor holds its value until it changes: raw history is drawn in steps.
         step: s.step === undefined ? source === "history" && !s.data : !!s.step,
-        entities: s.entity ? (Array.isArray(s.entity) ? s.entity : [s.entity]) : [],
+        entities: s.entity
+          ? Array.isArray(s.entity)
+            ? s.entity
+            : [s.entity]
+          : [],
         type,
         name:
           s.name ||
