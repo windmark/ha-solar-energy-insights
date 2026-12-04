@@ -552,5 +552,237 @@ assert.equal(off._stale, true);
 assert.equal(off._pts, null);
 [card, bad, off].forEach((c) => c.disconnectedCallback());
 
+// ── raw history ──────────────────────────────────────────────────────────────
+// sums of sensors that each hold their value until it changes
+assert.deepEqual(
+  C.sumSteps([
+    [
+      [0, 1],
+      [10, 2],
+    ],
+    [
+      [5, 10],
+      [20, null],
+    ],
+  ]),
+  [
+    [5, 11],
+    [10, 12],
+    [20, null],
+  ],
+);
+assert.equal(
+  C.indexAt(
+    [
+      [0, 1],
+      [10, 2],
+      [20, 3],
+    ],
+    15,
+  ),
+  1,
+);
+assert.equal(C.indexAt([[0, 1]], -5), -1);
+const hcalls = [];
+const T0 = Date.now() - 2 * HOUR;
+let rawRows = (id, a, b) => {
+  const out = [];
+  for (let t = Math.ceil(a / 60e3) * 60e3; t <= b; t += 60e3)
+    out.push({
+      s:
+        id.includes("bad") && t > a + 5 * 60e3
+          ? "unavailable"
+          : id === "sensor.p2"
+            ? "2"
+            : "1500",
+      lu: t / 1000,
+    });
+  return out;
+};
+const hh = {
+  states: {
+    "sensor.p1": {
+      state: "1500",
+      attributes: { unit_of_measurement: "W" },
+      last_updated: new Date().toISOString(),
+    },
+    "sensor.p2": {
+      state: "2",
+      attributes: { unit_of_measurement: "kW" },
+      last_updated: new Date().toISOString(),
+    },
+    "sensor.bad": { state: "1500", attributes: { unit_of_measurement: "W" } },
+  },
+  callWS: async (m) => {
+    hcalls.push(m);
+    const out = {};
+    m.entity_ids.forEach(
+      (id) =>
+        (out[id] = rawRows(
+          id,
+          new Date(m.start_time).getTime(),
+          new Date(m.end_time).getTime(),
+        )),
+    );
+    return out;
+  },
+};
+const H = G.data.history;
+const [g1, g2] = await Promise.all([
+  H(hh, "sensor.p1", T0, T0 + HOUR),
+  H(hh, "sensor.p2", T0, T0 + HOUR),
+]);
+assert.equal(
+  hcalls.length,
+  1,
+  "history for several charts goes out as one request",
+);
+assert.deepEqual(hcalls[0].entity_ids, ["sensor.p1", "sensor.p2"]);
+assert.equal(
+  hcalls[0].significant_changes_only,
+  false,
+  "every state, not only big changes",
+);
+assert.equal(g1["sensor.p1"][0][1], 1.5, "W become kW");
+assert.equal(g2["sensor.p2"][0][1], 2, "a kW sensor stays in kW");
+assert.equal(
+  (await H(hh, "sensor.p1", T0, T0 + HOUR, { power: "W" }))["sensor.p1"][0][1],
+  1500,
+);
+assert.equal(hcalls.length, 1, "a window already kept isn't asked for again");
+// asking for more of the same window fetches only what's new
+await H(hh, "sensor.p1", T0, Date.now());
+assert.equal(hcalls.length, 2);
+assert.ok(
+  new Date(hcalls[1].start_time).getTime() >= T0 + HOUR - 2 * 60e3,
+  "only the new part is fetched",
+);
+const all = (await H(hh, "sensor.p1", T0, Date.now()))["sensor.p1"];
+for (let i = 1; i < all.length; i++)
+  assert.ok(all[i][0] > all[i - 1][0], "no point twice after a top-up");
+const gaps = (await H(hh, "sensor.bad", T0, T0 + HOUR))["sensor.bad"];
+assert.ok(
+  gaps.some((p) => p[1] === null),
+  "a state that isn't a number is a gap",
+);
+
+// a raw series: drawn in steps, added up, taking new states as they come
+const live = new G.Card();
+live.connectedCallback();
+live.setConfig({
+  span: "2h",
+  series: [
+    {
+      entity: ["sensor.p1", "sensor.p2"],
+      source: "history",
+      name: "Both",
+      type: "area",
+    },
+  ],
+});
+live.hass = hh;
+await tick();
+await tick();
+assert.ok(live._plotEl.innerHTML.startsWith("<svg"), "a raw series draws");
+assert.equal(live._config.series[0].step, true);
+const lp = live._pts[0].pts;
+assert.equal(lp[lp.length - 1][1], 3.5, "1.5 kW + 2 kW");
+const n0len = lp.length;
+const later = new Date(Date.now() + 1000).toISOString();
+live.hass = {
+  ...hh,
+  states: {
+    ...hh.states,
+    "sensor.p1": {
+      ...hh.states["sensor.p1"],
+      state: "500",
+      last_updated: later,
+    },
+  },
+};
+assert.equal(
+  live._pts[0].pts.length,
+  n0len + 1,
+  "a new state joins the line at once",
+);
+assert.equal(live._pts[0].pts[n0len][1], 2.5);
+live.hass = {
+  ...hh,
+  states: {
+    ...hh.states,
+    "sensor.p1": {
+      ...hh.states["sensor.p1"],
+      state: "500",
+      last_updated: later,
+    },
+  },
+};
+assert.equal(
+  live._pts[0].pts.length,
+  n0len + 1,
+  "the same state isn't added twice",
+);
+// a tap on a step line reads the value held there
+const Lr = C.layout(
+  {
+    window: [0, 100],
+    series: [
+      {
+        type: "line",
+        step: true,
+        pts: [
+          [0, 1],
+          [50, 2],
+        ],
+      },
+    ],
+  },
+  300,
+  200,
+);
+assert.equal(
+  C.readAt(
+    {
+      window: [0, 100],
+      series: [
+        {
+          type: "line",
+          step: true,
+          name: "s",
+          pts: [
+            [0, 1],
+            [50, 2],
+          ],
+        },
+      ],
+    },
+    Lr,
+    Lr.X(45),
+  ).rows[0].value,
+  1,
+);
+// old windows the recorder no longer has states for fall back to statistics
+const old = new G.Card();
+old.connectedCallback();
+old.setConfig({
+  span: "1d",
+  start: "day",
+  offset: "-30d",
+  series: [{ entity: "sensor.gone", source: "history" }],
+});
+old.hass = {
+  ...hass,
+  callWS: async (m) =>
+    m.type === "history/history_during_period" ? {} : hass.callWS(m),
+};
+await tick();
+await tick();
+assert.ok(old._pts[0].period, "statistics stand in for purged history");
+assert.throws(
+  () => G.normalise({ series: [{ entity: "s", source: "raw" }] }),
+  /source is statistics or history/,
+);
+[live, old].forEach((c) => c.disconnectedCallback());
+
 console.log("ok");
 process.exit(0);
