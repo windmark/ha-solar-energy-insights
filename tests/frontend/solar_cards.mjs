@@ -659,23 +659,33 @@ check(
   "the glance card is defined",
   registry.has("solar-energy-insights-glance"),
 );
-const glance = text(await html("glance", {}));
+window.__sei.todayH = null;
+const glanceRaw = await html("glance", {});
+const glance = text(glanceRaw);
 check(
-  "glance: three tiles, labelled for the daytime",
-  glance.includes("Now") &&
+  "glance: the battery, tonight and the solar, by day",
+  glance.includes("Battery") &&
     glance.includes("Tonight") &&
-    glance.includes("Today") &&
+    glance.includes("Solar today") &&
     !glance.includes("Tomorrow"),
 );
 check(
-  "glance: without the house's power, the battery and its headline",
-  glance.includes("68 %") && glance.includes("No more charging today"),
+  "glance: the battery's charge and when it fills",
+  glance.includes("68 %") && glance.includes("full ~"),
 );
 check(
   "glance: a borderline night counts the nights that last",
   glance.includes("7 /14") && glance.includes("recent nights last"),
 );
-check("glance: the day says when the battery fills", glance.includes("full ~"));
+check(
+  "glance: today's solar so far against the forecast",
+  glance.includes("5.0 / 16 kWh") && /\d+ % of the forecast/.test(glance),
+);
+check(
+  "glance: each tile draws its number as a bar, without pictures",
+  (glanceRaw.match(/class="b"/g) || []).length === 3 &&
+    !glanceRaw.includes("xMidYMax slice"),
+);
 const liveHass = {
   ...hass,
   states: {
@@ -703,10 +713,6 @@ const onBattery = await glanceLive({
   house_power: "sensor.house_power",
   battery_power: "sensor.battery_power",
 });
-check(
-  "glance: the house's power and that it runs on the battery",
-  onBattery.includes("724 W") && onBattery.includes("on battery"),
-);
 check(
   "glance: the live strip shows solar, battery and grid",
   onBattery.includes("Solar") &&
