@@ -21,6 +21,7 @@ settings in the visual editor; every setting is optional.
 | [Solar badges](#solar-badges)                          | Which badges are within reach?                            |
 | [Today's energy](#todays-energy)                       | Where the house's power came from, and the solar's        |
 | [Solar pages](#solar-pages)                            | Buttons between a dashboard's pages                       |
+| [Solar chart](#solar-chart)                            | Any statistic over time, as lines, areas or bars          |
 
 The pictures are drawn from a recorded morning by `scripts/screenshots.py`.
 
@@ -432,6 +433,73 @@ pages:
 ```
 
 </details>
+
+## Solar chart
+
+Lines, areas and bars over time from the recorder's long-term statistics, so any
+sensor with a state class works, or from a function of your own. It draws at
+the card's own width with text at its real size, so it reads the same on a
+phone and a wide screen; a tap or hover reads every series at that moment, and
+the legend hides and shows series. Charts on a page that ask for the same time
+share one request, closed periods are kept rather than fetched again, and a
+chart below the fold waits until it comes near.
+
+<details>
+<summary>YAML</summary>
+
+```yaml
+type: custom:solar-energy-insights-chart
+title: Yesterday
+span: 1d # how long: 30min, 24h, 7d, 2w, 1mo, 1y
+start: day # from the start of the hour, day, week, month or year…
+offset: -1d # …moved by this; without start, the chart ends now
+height: 220
+axes:
+  left: { unit: kW, min: 0, max: ~6 } # ~6: at least 6, more if needed
+  right: { unit: kWh, decimals: 1 }
+series:
+  - entity: sensor.solar_power
+    name: Solar
+    type: area # line, area or bar
+    show_value: true # the latest value next to the title
+    unit: kW
+  - entity: sensor.solar_energy
+    name: Made
+    type: bar # bars count the change per hour, day or month
+    axis: right
+    stack: energy # bars with the same stack go on top of each other
+  - name: Price
+    type: bar
+    entity: sensor.epex_spot_price
+    align: start # the points mark where each hour starts
+    thresholds: [{ below: 0, color: "#ff5c5c" }]
+    data: |
+      return entity.attributes.data.map((e) =>
+        [new Date(e.start_time).getTime(), e.price_per_kwh * 100]);
+```
+
+</details>
+
+| Option                                             | What it does                                                                                                                                                   |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `span`, `start`, `offset`                          | The time shown, as above. Calendar units follow your time zone and summer time.                                                                                |
+| `period`                                           | `5minute`, `hour`, `day`, `week` or `month`; by default from the span and type.                                                                                |
+| `height`, `font_size`                              | The plot's height and its labels' size, in pixels.                                                                                                             |
+| `axes.left`, `axes.right`                          | `unit`, `min`, `max` (a number, or `~n` for at least n), `decimals`, `show`.                                                                                   |
+| `legend`, `tooltip`, `now`                         | `false` hides the legend, the tap readout or the line at the current time.                                                                                     |
+| `update_interval`                                  | How often series from a function are asked again; 5 minutes by default.                                                                                        |
+| series `stat`                                      | `mean`, `min`, `max` or `change`; `change` for bars, `mean` for the rest.                                                                                      |
+| series `color`, `width`, `dash`, `fill`, `opacity` | How it's drawn; `dash` as in SVG, `"4 4"`.                                                                                                                     |
+| series `scale`                                     | Multiplies every value: `-1` to draw use below the line, `1000` for watts.                                                                                     |
+| series `data`                                      | A function body given `hass`, `start`, `end`, `entity` and `ctx`, returning `[[time, value], …]`. It may `await`, and `ctx` has `SolarPeriod` and `SolarDash`. |
+| series `align`, `bucket`                           | Where a function's points sit in their bar: `start`, `end` or the middle.                                                                                      |
+| series `hidden`, `legend`                          | Start hidden, or leave it out of the legend.                                                                                                                   |
+| series `show`                                      | `false` leaves the series out, for templates that switch series.                                                                                               |
+
+Theme variables `--sei-chart-axis`, `--sei-chart-grid`, `--sei-chart-now` and
+`--sei-chart-tip` change its colours. The chart is its own script,
+`solar-chart.js`, with its parts on `window.SolarGraph`: `core` lays out and
+draws without a page, and `data` asks the recorder for every chart at once.
 
 ## Tints and scenes
 

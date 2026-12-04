@@ -63,6 +63,9 @@ WORDS = (
 )
 URL_BASE = f"/{DOMAIN}_static"
 SCRIPT = "solar-energy-insights.js"
+# The chart card, a module of its own.
+CHART_SCRIPT = "solar-chart.js"
+SCRIPTS = (CHART_SCRIPT, SCRIPT)
 _REGISTERED = f"{DOMAIN}_frontend"
 
 
@@ -264,7 +267,7 @@ async def dashboard_config(c: InsightsCoordinator) -> dict[str, Any]:
 
 
 async def async_register_frontend(hass: HomeAssistant) -> None:
-    """Serve the script and load it on every page, once."""
+    """Serve the scripts and load them on every page, once."""
     loaded = hass.config.components
     if hass.data.get(_REGISTERED) or "frontend" not in loaded or "http" not in loaded:
         return
@@ -273,9 +276,11 @@ async def async_register_frontend(hass: HomeAssistant) -> None:
     hass.data[_REGISTERED] = True
     # Fingerprinted, not versioned: the integration's version doesn't change
     # between updates, so browsers would keep an old copy.
-    script = Path(__file__).parent / "frontend" / SCRIPT
-    content = await hass.async_add_executor_job(script.read_bytes)
-    version = hashlib.sha256(content).hexdigest()[:12]
+    folder = Path(__file__).parent / "frontend"
+    versions = {}
+    for name in SCRIPTS:
+        content = await hass.async_add_executor_job((folder / name).read_bytes)
+        versions[name] = hashlib.sha256(content).hexdigest()[:12]
     await hass.http.async_register_static_paths(
         [
             StaticPathConfig(
@@ -283,4 +288,5 @@ async def async_register_frontend(hass: HomeAssistant) -> None:
             )
         ]
     )
-    add_extra_js_url(hass, f"{URL_BASE}/{SCRIPT}?v={version}")
+    for name in SCRIPTS:
+        add_extra_js_url(hass, f"{URL_BASE}/{name}?v={versions[name]}")
