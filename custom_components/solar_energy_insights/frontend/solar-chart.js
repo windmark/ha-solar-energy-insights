@@ -568,11 +568,19 @@
     const axisC = theme.axis || "#8e8e93";
     let s = "";
     const clip = `c${model.id || 0}`;
-    s += `<defs><clipPath id="${clip}"><rect x="${plot.x}" y="${plot.y - 1}" width="${plot.w}" height="${plot.h + 2}"/></clipPath>`;
+    s += `<defs><clipPath id="${clip}"><rect x="${plot.x}" y="${
+      plot.y - 1
+    }" width="${plot.w}" height="${plot.h + 2}"/></clipPath>`;
     // gradients for areas
     model.series.forEach((se, i) => {
       if (se.type === "area" && !se.hidden)
-        s += `<linearGradient id="${clip}g${i}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${esc(se.color)}" stop-opacity="${se.fill === undefined ? 0.35 : se.fill}"/><stop offset="1" stop-color="${esc(se.color)}" stop-opacity="${se.fill === undefined ? 0.04 : se.fill / 8}"/></linearGradient>`;
+        s += `<linearGradient id="${clip}g${i}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${esc(
+          se.color,
+        )}" stop-opacity="${
+          se.fill === undefined ? 0.35 : se.fill
+        }"/><stop offset="1" stop-color="${esc(se.color)}" stop-opacity="${
+          se.fill === undefined ? 0.04 : se.fill / 8
+        }"/></linearGradient>`;
     });
     s += `</defs>`;
     // y grid and labels
@@ -581,7 +589,11 @@
       : "right";
     ys[yax].ticks.forEach((v) => {
       const y = r1(Y(yax, v));
-      s += `<line x1="${plot.x}" x2="${plot.x + plot.w}" y1="${y}" y2="${y}" stroke="${grid}" stroke-width="1"${v === 0 ? "" : ' stroke-dasharray="2 4"'}/>`;
+      s += `<line x1="${plot.x}" x2="${
+        plot.x + plot.w
+      }" y1="${y}" y2="${y}" stroke="${grid}" stroke-width="1"${
+        v === 0 ? "" : ' stroke-dasharray="2 4"'
+      }/>`;
     });
     const axes = model.axes || {};
     if (
@@ -589,14 +601,22 @@
       model.series.some((x) => x.axis !== "right" && !x.hidden)
     )
       ys.left.ticks.forEach((v) => {
-        s += `<text x="${plot.x - 6}" y="${r1(Y("left", v) + font * 0.35)}" text-anchor="end" font-size="${font}" fill="${axisC}">${esc(label("left", v))}</text>`;
+        s += `<text x="${plot.x - 6}" y="${r1(
+          Y("left", v) + font * 0.35,
+        )}" text-anchor="end" font-size="${font}" fill="${axisC}">${esc(
+          label("left", v),
+        )}</text>`;
       });
     if (
       !(axes.right && axes.right.show === false) &&
       model.series.some((x) => x.axis === "right" && !x.hidden)
     )
       ys.right.ticks.forEach((v) => {
-        s += `<text x="${plot.x + plot.w + 6}" y="${r1(Y("right", v) + font * 0.35)}" text-anchor="start" font-size="${font}" fill="${axisC}">${esc(label("right", v))}</text>`;
+        s += `<text x="${plot.x + plot.w + 6}" y="${r1(
+          Y("right", v) + font * 0.35,
+        )}" text-anchor="start" font-size="${font}" fill="${axisC}">${esc(
+          label("right", v),
+        )}</text>`;
       });
     // x labels
     const base = plot.y + plot.h;
@@ -605,7 +625,11 @@
       if (x < plot.x - 1 || x > plot.x + plot.w + 1) return;
       const anchor =
         x < plot.x + 20 ? "start" : x > plot.x + plot.w - 20 ? "end" : "middle";
-      s += `<text x="${r1(x)}" y="${r1(base + font + 6)}" text-anchor="${anchor}" font-size="${font}" fill="${axisC}">${esc(tickLabel(t, L.ticks.unit, k === 0, model.locale))}</text>`;
+      s += `<text x="${r1(x)}" y="${r1(
+        base + font + 6,
+      )}" text-anchor="${anchor}" font-size="${font}" fill="${axisC}">${esc(
+        tickLabel(t, L.ticks.unit, k === 0, model.locale),
+      )}</text>`;
     });
     s += `<g clip-path="url(#${clip})">`;
     // bars first, then areas and lines over them
@@ -637,7 +661,11 @@
           if (th.above !== undefined && v > th.above) col = th.color;
         });
         const rad = Math.min(3, w / 3, h / 2);
-        s += `<rect x="${r1(x)}" y="${r1(top)}" width="${r1(Math.max(w - (nSlots > 1 ? 1 : 0), 1))}" height="${r1(h)}" rx="${r1(rad)}" fill="${esc(col)}"${se.opacity !== undefined ? ` fill-opacity="${se.opacity}"` : ""}/>`;
+        s += `<rect x="${r1(x)}" y="${r1(top)}" width="${r1(
+          Math.max(w - (nSlots > 1 ? 1 : 0), 1),
+        )}" height="${r1(h)}" rx="${r1(rad)}" fill="${esc(col)}"${
+          se.opacity !== undefined ? ` fill-opacity="${se.opacity}"` : ""
+        }/>`;
       }
       void y0;
     });
@@ -650,21 +678,39 @@
         runs(pts).forEach((run) => {
           const d = linePath(run, X, Yv, se.step);
           const y0 = r1(Y(ax, Math.max(ys[ax].min, Math.min(0, ys[ax].max))));
-          s += `<path d="${d}V${y0}H${r1(X(run[0][0]))}Z" fill="url(#${clip}g${i})" stroke="none"/>`;
+          s += `<path d="${d}V${y0}H${r1(
+            X(run[0][0]),
+          )}Z" fill="url(#${clip}g${i})" stroke="none"/>`;
         });
       }
       const d = linePath(pts, X, Yv, se.step);
       if (d)
-        s += `<path d="${d}" fill="none" stroke="${esc(se.color)}" stroke-width="${se.width || 2}" stroke-linejoin="round" stroke-linecap="round"${se.dash ? ` stroke-dasharray="${esc(se.dash)}"` : ""}${se.opacity !== undefined ? ` stroke-opacity="${se.opacity}"` : ""}/>`;
+        s += `<path d="${d}" fill="none" stroke="${esc(
+          se.color,
+        )}" stroke-width="${
+          se.width || 2
+        }" stroke-linejoin="round" stroke-linecap="round"${
+          se.dash ? ` stroke-dasharray="${esc(se.dash)}"` : ""
+        }${
+          se.opacity !== undefined ? ` stroke-opacity="${se.opacity}"` : ""
+        }/>`;
     });
     s += `</g>`;
     // now
     const now = model.now;
     if (now && now > a && now < b) {
       const x = r1(X(now));
-      s += `<line x1="${x}" x2="${x}" y1="${plot.y}" y2="${base}" stroke="${theme.now || "#ffffff"}" stroke-opacity=".6" stroke-width="1"/>`;
+      s += `<line x1="${x}" x2="${x}" y1="${plot.y}" y2="${base}" stroke="${
+        theme.now || "#ffffff"
+      }" stroke-opacity=".6" stroke-width="1"/>`;
     }
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${L.width}" height="${L.height}" viewBox="0 0 ${L.width} ${L.height}" role="img" aria-label="${esc(model.label || "Chart")}" style="display:block;overflow:visible">${s}</svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${
+      L.width
+    }" height="${L.height}" viewBox="0 0 ${L.width} ${
+      L.height
+    }" role="img" aria-label="${esc(
+      model.label || "Chart",
+    )}" style="display:block;overflow:visible">${s}</svg>`;
   };
 
   /* What a tap or hover at x reads: the moment under it and each shown series'
@@ -966,7 +1012,9 @@
           );
         } catch (e) {
           throw new Error(
-            `Series ${i + 1}: its data function doesn't read as JavaScript (${e.message}).`,
+            `Series ${i + 1}: its data function doesn't read as JavaScript (${
+              e.message
+            }).`,
           );
         }
       }
@@ -1258,7 +1306,9 @@
         for (const q of pts)
           if (q[0] - lead(q) <= now + (bk === null ? 5 * MIN : 0)) p = q;
         if (p)
-          value = `<span class="value" style="color:${esc(se.color)}">${esc(fmtNum(p[1], se.decimals))}${se.unit ? " " + esc(se.unit) : ""}</span>`;
+          value = `<span class="value" style="color:${esc(se.color)}">${esc(
+            fmtNum(p[1], se.decimals),
+          )}${se.unit ? " " + esc(se.unit) : ""}</span>`;
       }
       this._header.innerHTML =
         (c.title ? `<span class="title">${esc(c.title)}</span>` : "") + value;
@@ -1275,7 +1325,9 @@
       const W = this._width || this._plotEl.clientWidth || 0;
       if (!W) return;
       if (this._error) {
-        this._plotEl.innerHTML = `<div class="msg" style="height:${H}px">${esc(this._error)}</div>`;
+        this._plotEl.innerHTML = `<div class="msg" style="height:${H}px">${esc(
+          this._error,
+        )}</div>`;
         return;
       }
       if (!this._pts) {
@@ -1288,7 +1340,9 @@
           s.pts.some((p) => p[1] !== null && p[1] !== undefined),
         )
       ) {
-        this._plotEl.innerHTML = `<div class="msg" style="height:${H}px">${esc(c.empty || "Nothing recorded for this time yet.")}</div>`;
+        this._plotEl.innerHTML = `<div class="msg" style="height:${H}px">${esc(
+          c.empty || "Nothing recorded for this time yet.",
+        )}</div>`;
       } else {
         const L = layout(model, W, H);
         this._L = L;
@@ -1303,7 +1357,13 @@
           .map((s, i) =>
             s.legend === false
               ? ""
-              : `<button type="button" data-i="${i}" aria-pressed="${!this._hidden.has(i)}"><i class="${s.type === "bar" || s.type === "area" ? "" : "l"}" style="background:${esc(s.color)}"></i>${esc(s.name)}</button>`,
+              : `<button type="button" data-i="${i}" aria-pressed="${!this._hidden.has(
+                  i,
+                )}"><i class="${
+                  s.type === "bar" || s.type === "area" ? "" : "l"
+                }" style="background:${esc(s.color)}"></i>${esc(
+                  s.name,
+                )}</button>`,
           )
           .join("");
     }
@@ -1355,7 +1415,11 @@
         r.rows
           .map(
             (w) =>
-              `<div><i style="background:${esc(w.color)}"></i>${esc(w.name)} <b>${esc(fmtNum(w.value, w.decimals))}${w.unit ? " " + esc(w.unit) : ""}</b></div>`,
+              `<div><i style="background:${esc(w.color)}"></i>${esc(
+                w.name,
+              )} <b>${esc(fmtNum(w.value, w.decimals))}${
+                w.unit ? " " + esc(w.unit) : ""
+              }</b></div>`,
           )
           .join("");
       tip.hidden = false;
