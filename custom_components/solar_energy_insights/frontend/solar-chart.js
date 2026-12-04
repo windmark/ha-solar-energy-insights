@@ -19,7 +19,7 @@
    screen. */
 (function (root) {
   "use strict";
-  const VER = 1;
+  const VER = 2;
   if (root.SolarGraph && root.SolarGraph.v >= VER) return;
 
   const MIN = 60e3,
@@ -739,21 +739,34 @@
           }
         }
       } else {
+        const k = indexAt(se.pts, t);
         let best = null,
           dist = Infinity;
-        for (const p of se.pts) {
-          const d = Math.abs(p[0] - t);
-          if (d < dist) {
-            dist = d;
-            best = p;
+        if (se.step) {
+          // A sensor holds its value until the next change.
+          if (k >= 0) {
+            best = se.pts[k];
+            dist = 0;
           }
-        }
+        } else
+          [k, k + 1].forEach((j) => {
+            const p = se.pts[j];
+            if (p && Math.abs(p[0] - t) < dist) {
+              dist = Math.abs(p[0] - t);
+              best = p;
+            }
+          });
         const spacing =
           se.pts.length > 1
             ? (se.pts[se.pts.length - 1][0] - se.pts[0][0]) /
               (se.pts.length - 1)
             : Infinity;
-        if (best && dist <= Math.max(spacing, ((b - a) / plot.w) * 8))
+        if (
+          best &&
+          (se.step
+            ? t <= se.pts[se.pts.length - 1][0] + 15 * MIN
+            : dist <= Math.max(spacing, ((b - a) / plot.w) * 8))
+        )
           hit = best;
       }
       if (hit && hit[1] !== null && hit[1] !== undefined) {
@@ -775,7 +788,47 @@
     };
   };
 
+  /* Several series added up, each holding its last value until it changes (as a
+     sensor's state does): a point wherever any of them changes, once all have
+     a value. A gap in any of them is a gap in the sum. */
+  const sumSteps = (lists) => {
+    if (lists.length === 1) return lists[0];
+    const ts = [...new Set(lists.flatMap((l) => l.map((p) => p[0])))].sort(
+      (x, y) => x - y,
+    );
+    const at = lists.map(() => 0),
+      cur = lists.map(() => undefined);
+    const out = [];
+    for (const t of ts) {
+      lists.forEach((l, k) => {
+        while (at[k] < l.length && l[at[k]][0] <= t) cur[k] = l[at[k]++][1];
+      });
+      if (cur.some((v) => v === undefined)) continue;
+      out.push([
+        t,
+        cur.some((v) => v === null) ? null : cur.reduce((x, v) => x + v, 0),
+      ]);
+    }
+    return out;
+  };
+  // The index of the last point at or before t, in points sorted by time.
+  const indexAt = (pts, t) => {
+    let lo = 0,
+      hi = pts.length - 1,
+      r = -1;
+    while (lo <= hi) {
+      const m = (lo + hi) >> 1;
+      if (pts[m][0] <= t) {
+        r = m;
+        lo = m + 1;
+      } else hi = m - 1;
+    }
+    return r;
+  };
+
   const core = {
+    sumSteps,
+    indexAt,
     parseSpan,
     addSpan,
     startOf,
@@ -923,6 +976,150 @@
     return { statistics, nextChange, forget, _kept: kept };
   })();
 
+  /* Converts a state's number to the unit asked for: W to kW, Wh to kWh, … */
+  const FACTORS = {
+    W: 1,
+    kW: 1e3,
+    MW: 1e6,
+    Wh: 1,
+    kWh: 1e3,
+    MWh: 1e6,
+  };
+  const KIND = { W: "power", kW: "power", MW: "power", Wh: "energy", kWh: "energy", MWh: "energy" };
+  const convert = (from, units) => {
+    const to = from && KIND[from] && (units || {})[KIND[from]];
+    return to && FACTORS[to] ? FACTORS[from] / FACTORS[to] : 1;
+  };
+  const DEFAULT_UNITS = { power: "kW", energy: "kWh" };
+
+  /* Every recorded state, unaveraged, from the recorder's history. Kept per
+     entity and topped up: a chart that asks again for a window it has asked for
+     before fetches only what came since. Requests in the same moment go out
+     together. Values come back as numbers in `units` (kW and kWh unless asked
+     otherwise); states that aren't numbers are gaps. */
+  const history = (() => {
+    const kept = new Map(); // id → { from, to, raw: [[t, value in its own unit]] }
+    let queue = [];
+    let scheduled = false;
+    const flush = () => {
+      scheduled = false;
+      const groups = new Map();
+      queue.forEach((q) => {
+        const g = q.a + "|" + q.b;
+        if (!groups.has(g)) groups.set(g, { hass: q.hass, a: q.a, b: q.b, items: [] });
+        groups.get(g).items.push(q);
+      });
+      queue = [];
+      groups.forEach((g) => {
+        const ids = [...new Set(g.items.map((q) => q.id))];
+        let call;
+        try {
+          call = Promise.resolve(
+            g.hass.callWS({
+              type: "history/history_during_period",
+              start_time: new Date(g.a).toISOString(),
+              end_time: new Date(g.b).toISOString(),
+              entity_ids: ids,
+              minimal_response: true,
+              no_attributes: true,
+              significant_changes_only: false,
+            }),
+          );
+        } catch (e) {
+          call = Promise.reject(e);
+        }
+        call.then(
+          (res) =>
+            g.items.forEach((q) => {
+              const rows = (res && res[q.id]) || [];
+              q.resolve(
+                rows
+                  .map((x) => {
+                    const t =
+                      x.lu !== undefined
+                        ? x.lu * 1000
+                        : new Date(x.last_updated || x.last_changed).getTime();
+                    const v = parseFloat(x.s !== undefined ? x.s : x.state);
+                    return [t, Number.isFinite(v) ? v : null];
+                  })
+                  .filter((p) => Number.isFinite(p[0])),
+              );
+            }),
+          (err) => g.items.forEach((q) => q.reject(err)),
+        );
+      });
+    };
+    const ask = (hass, id, a, b) =>
+      new Promise((resolve, reject) => {
+        queue.push({ hass, id, a, b, resolve, reject });
+        if (!scheduled) {
+          scheduled = true;
+          Promise.resolve().then(flush);
+        }
+      });
+    const waiting = new Map();
+    // One entity's raw points over [a, b], fetching only what isn't kept yet.
+    const one = (hass, id, a, b) => {
+      const k = kept.get(id);
+      const now = Date.now();
+      const end = Math.min(b, now);
+      if (k && k.from <= a && k.to >= end) return Promise.resolve(k.raw);
+      const key = id + "|" + a + "|" + end;
+      if (waiting.has(key)) return waiting.get(key);
+      let p;
+      if (k && k.from <= a && k.to >= a) {
+        // Top up: from a minute before what we have, so nothing falls between.
+        const from = k.to - MIN;
+        p = ask(hass, id, from, end).then((add) => {
+          const last = k.raw.length ? k.raw[k.raw.length - 1][0] : -Infinity;
+          // The first row is the state at `from`, already kept; keep only what's newer.
+          add.forEach((q) => {
+            if (q[0] > last) k.raw.push(q);
+          });
+          k.to = end;
+          return k.raw;
+        });
+      } else {
+        p = ask(hass, id, a, end).then((raw) => {
+          kept.set(id, { from: a, to: end, raw });
+          return raw;
+        });
+      }
+      p = p.finally(() => waiting.delete(key));
+      waiting.set(key, p);
+      return p;
+    };
+    /* { id: [[t, v], …] } for each id over [a, b], in `units`. The state's own
+       unit comes from hass.states. */
+    const get = async (hass, ids, a, b, units) => {
+      const list = Array.isArray(ids) ? ids : [ids];
+      const raws = await Promise.all(list.map((id) => one(hass, id, a, b)));
+      const out = {};
+      list.forEach((id, n) => {
+        const st = hass.states && hass.states[id];
+        const f = convert(
+          st && st.attributes && st.attributes.unit_of_measurement,
+          units === undefined ? DEFAULT_UNITS : units,
+        );
+        const raw = raws[n];
+        // The state held at a, then every change up to b.
+        let i = indexAt(raw, a);
+        if (i < 0) i = 0;
+        const pts = [];
+        for (; i < raw.length && raw[i][0] <= b; i++)
+          pts.push([
+            Math.max(raw[i][0], a),
+            raw[i][1] === null ? null : raw[i][1] * f,
+          ]);
+        out[id] = pts;
+      });
+      return out;
+    };
+    // Keeps memory bounded: forget what no chart has asked for lately.
+    const forget = (id) => (id ? kept.delete(id) : kept.clear());
+    return { get, forget, convert, _kept: kept };
+  })();
+
   /* One series' points [[t, v], …] from the recorder: the mean (lines, areas) or
      the change per bucket (bars), placed at the bucket's middle. */
   const statPoints = async (hass, se, a, b, period) => {
@@ -935,17 +1132,14 @@
             a,
             period === "month" ? "month" : period === "week" ? "week" : "day",
           );
-    const rows = await data.statistics(
-      hass,
-      se.entity,
-      a0,
-      b,
-      period,
-      [kind],
-      se.units,
+    const ids = se.entities || [se.entity];
+    const lists = await Promise.all(
+      ids.map((id) =>
+        data.statistics(hass, id, a0, b, period, [kind], se.units),
+      ),
     );
     const k = se.scale === undefined ? 1 : +se.scale;
-    return rows.map((r) => {
+    const each = lists.map((rows) => rows.map((r) => {
       const t0 =
         typeof r.start === "number" ? r.start : new Date(r.start).getTime();
       const t1 = r.end
@@ -955,7 +1149,37 @@
         : bucketEnd(t0, period);
       const v = r[kind];
       return [(t0 + t1) / 2, v === null || v === undefined ? null : v * k];
-    });
+    }));
+    return sumSteps(each);
+  };
+
+  /* One series' raw points from history: every state, its entities added up. */
+  const historyPoints = async (hass, se, a, b) => {
+    const ids = se.entities || [se.entity];
+    const got = await history.get(hass, ids, a, b, se.units);
+    const k = se.scale === undefined ? 1 : +se.scale;
+    const sum = sumSteps(ids.map((id) => got[id] || []));
+    return k === 1 ? sum : sum.map(([t, v]) => [t, v === null ? null : v * k]);
+  };
+  /* The value a series' entities hold right now, from hass.states, and when it
+     last changed; null if any isn't a number. */
+  const liveValue = (hass, se) => {
+    let v = 0,
+      t = 0;
+    for (const id of se.entities || []) {
+      const st = hass.states && hass.states[id];
+      const x = st ? parseFloat(st.state) : NaN;
+      if (!Number.isFinite(x)) return null;
+      v +=
+        x *
+        history.convert(
+          st.attributes && st.attributes.unit_of_measurement,
+          se.units === undefined ? DEFAULT_UNITS : se.units,
+        );
+      t = Math.max(t, new Date(st.last_updated || st.last_changed).getTime() || 0);
+    }
+    const k = se.scale === undefined ? 1 : +se.scale;
+    return [t, v * k];
   };
 
   /* ══ the card ═════════════════════════════════════════════════════════════════ */
@@ -990,7 +1214,10 @@
     const out = shown.map((s, i) => {
       if (!s || typeof s !== "object")
         throw new Error(`Series ${i + 1} is empty.`);
-      if (!s.entity && !s.data)
+      if (
+        (!s.entity || (Array.isArray(s.entity) && !s.entity.length)) &&
+        !s.data
+      )
         throw new Error(
           `Series ${i + 1} needs an entity (a statistic) or data.`,
         );
@@ -1018,10 +1245,22 @@
           );
         }
       }
+      const source = s.source || "statistics";
+      if (!["statistics", "history"].includes(source))
+        throw new Error(
+          `Series ${i + 1}: source is statistics or history, not "${source}".`,
+        );
       return {
         ...s,
+        source,
+        // A sensor holds its value until it changes: raw history is drawn in steps.
+        step: s.step === undefined ? source === "history" && !s.data : !!s.step,
+        entities: s.entity ? (Array.isArray(s.entity) ? s.entity : [s.entity]) : [],
         type,
-        name: s.name || s.entity || `Series ${i + 1}`,
+        name:
+          s.name ||
+          (Array.isArray(s.entity) ? s.entity.join(" + ") : s.entity) ||
+          `Series ${i + 1}`,
         color: s.color || PALETTE[i % PALETTE.length],
         axis: s.axis === "right" ? "right" : "left",
         fn,
@@ -1088,7 +1327,35 @@
       const first = !this._hass;
       this._hass = h;
       if (first) this._load();
-      else if (this._header) this._paintHead();
+      else if (!this._live(h) && this._header) this._paintHead();
+    }
+    /* Raw series that end now take each new state as it comes, and the chart
+       redraws at most every few seconds while on screen. */
+    _live(h) {
+      const c = this._config;
+      if (!c || !this._pts || !this._visible) return false;
+      let moved = false;
+      c.series.forEach((se, i) => {
+        const got = this._pts[i];
+        if (!got || !got.live || se.source !== "history") return;
+        const p = liveValue(h, se);
+        const last = got.pts[got.pts.length - 1];
+        if (p && p[0] && (!last || p[0] > last[0])) {
+          got.pts.push(p);
+          moved = true;
+        }
+      });
+      if (!moved) return false;
+      this._window = windowOf(c, Date.now());
+      if (!this._liveTimer) {
+        const wait = Math.max(0, (this._livePainted || 0) + 3000 - Date.now());
+        this._liveTimer = setTimeout(() => {
+          this._liveTimer = null;
+          this._livePainted = Date.now();
+          this._paint();
+        }, wait);
+      }
+      return true;
     }
     get hass() {
       return this._hass;
@@ -1138,6 +1405,8 @@
       if (this._io) this._io.disconnect();
       document.removeEventListener("visibilitychange", this._onVis);
       clearTimeout(this._timer);
+      clearTimeout(this._liveTimer);
+      this._liveTimer = null;
     }
     _build() {
       this.attachShadow({ mode: "open" });
@@ -1196,6 +1465,12 @@
       const [a, b] = windowOf(c, now);
       this._window = [a, b];
       let next = Infinity;
+      // Functions and history are asked again on this clock (history only for
+      // what's new); statistics when theirs change.
+      const every =
+        (parseSpan(c.update_interval) &&
+          addSpan(0, parseSpan(c.update_interval)) - 0) ||
+        5 * MIN;
       try {
         const pts = await Promise.all(
           c.series.map(async (se) => {
@@ -1208,7 +1483,9 @@
                 SolarDash: root.SolarDash,
                 core,
               };
-              const entity = se.entity ? h.states[se.entity] : undefined;
+              const entity = se.entities.length
+                ? h.states[se.entities[0]]
+                : undefined;
               const r = await se.fn(h, new Date(a), new Date(b), entity, ctx);
               const k = se.scale === undefined ? 1 : +se.scale;
               const got = Array.isArray(r)
@@ -1223,6 +1500,14 @@
                     .sort((x, y) => x[0] - y[0])
                 : [];
               return { pts: centre(got, se.align, se.bucket), period: null };
+            }
+            if (se.source === "history") {
+              const raw = await historyPoints(h, se, a, b);
+              // Older than the recorder keeps states for: its statistics instead.
+              if (raw.some((p) => p[1] !== null) || a > now - 2 * DAY) {
+                next = Math.min(next, now + every);
+                return { pts: raw, period: null, live: b >= now };
+              }
             }
             const period = this._period(se, a, b);
             next = Math.min(next, data.nextChange(a, b, period, now));
@@ -1239,10 +1524,6 @@
         next = Date.now() + 30e3;
       }
       // Functions are asked again on a clock; statistics when theirs change.
-      const every =
-        (parseSpan(c.update_interval) &&
-          addSpan(0, parseSpan(c.update_interval)) - 0) ||
-        5 * MIN;
       if (c.series.some((s) => s.fn)) next = Math.min(next, Date.now() + every);
       if (Number.isFinite(next))
         this._timer = setTimeout(
@@ -1442,6 +1723,8 @@
   }
   SolarChartCard.n = 0;
 
+  data.history = history.get;
+  data.forgetHistory = history.forget;
   root.SolarGraph = {
     v: VER,
     core,
