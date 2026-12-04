@@ -449,6 +449,15 @@ assert.throws(
   () => G.normalise({ series: [{ data: "return [[" }] }),
   /doesn't read as JavaScript/,
 );
+assert.equal(
+  G.normalise({ series: [{ entity: "a", show: false }, { entity: "b" }] })
+    .series.length,
+  1,
+);
+assert.throws(
+  () => G.normalise({ series: [{ entity: "a", show: "false" }] }),
+  /show: false/,
+);
 const norm = G.normalise({
   series: [{ entity: "a" }, { entity: "b", axis: "right" }],
 });

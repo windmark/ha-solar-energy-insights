@@ -936,7 +936,12 @@
       throw new Error(
         "Add at least one series: an entity, or data from a function.",
       );
-    const out = series.map((s, i) => {
+    // `show: false` leaves a series out, for settings that change with the page.
+    const shown = series.filter(
+      (s) => !s || (s.show !== false && s.show !== "false"),
+    );
+    if (!shown.length) throw new Error("Every series has show: false.");
+    const out = shown.map((s, i) => {
       if (!s || typeof s !== "object")
         throw new Error(`Series ${i + 1} is empty.`);
       if (!s.entity && !s.data)
