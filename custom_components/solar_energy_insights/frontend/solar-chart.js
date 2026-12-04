@@ -1865,7 +1865,9 @@
       const x0 = xL + nodeW,
         x1 = xR,
         cx = (x0 + x1) / 2;
-      b.d = `M${r1(x0)} ${r1(b.y0)}C${r1(cx)} ${r1(b.y0)} ${r1(cx)} ${r1(b.y1)} ${r1(x1)} ${r1(b.y1)}`;
+      b.d = `M${r1(x0)} ${r1(b.y0)}C${r1(cx)} ${r1(b.y0)} ${r1(cx)} ${r1(
+        b.y1,
+      )} ${r1(x1)} ${r1(b.y1)}`;
     });
     return { left: L, right: R, bands, k, nodeW, width, height };
   };
@@ -1885,19 +1887,47 @@
     const fmt = o.format || fmtKwh;
     let s = "";
     S.bands.forEach((b, i) => {
-      const op = o.hot === undefined || o.hot === null ? 0.4 : o.hot === i ? 0.75 : 0.12;
-      s += `<path data-i="${i}" d="${b.d}" fill="none" stroke="${esc(b.color)}" stroke-opacity="${op}" stroke-width="${r1(Math.max(1.5, b.w))}"><title>${esc(b.label || "")}: ${esc(fmt(b.value))} ${esc(unit)}</title></path>`;
+      const op =
+        o.hot === undefined || o.hot === null ? 0.4 : o.hot === i ? 0.75 : 0.12;
+      s += `<path data-i="${i}" d="${b.d}" fill="none" stroke="${esc(
+        b.color,
+      )}" stroke-opacity="${op}" stroke-width="${r1(
+        Math.max(1.5, b.w),
+      )}"><title>${esc(b.label || "")}: ${esc(fmt(b.value))} ${esc(
+        unit,
+      )}</title></path>`;
     });
     const label = (n, x, anchor) =>
-      `<text x="${r1(x)}" y="${r1(n.y + n.h / 2 - 2)}" text-anchor="${anchor}" font-size="${font}" fill="${o.text || "#e5e5e7"}">${esc(n.label)}</text>` +
-      `<text x="${r1(x)}" y="${r1(n.y + n.h / 2 + font)}" text-anchor="${anchor}" font-size="${font - 1}" fill="${o.sub || "#8e8e93"}">${esc(fmt(n.value))} ${esc(unit)}</text>`;
+      `<text x="${r1(x)}" y="${r1(
+        n.y + n.h / 2 - 2,
+      )}" text-anchor="${anchor}" font-size="${font}" fill="${
+        o.text || "#e5e5e7"
+      }">${esc(n.label)}</text>` +
+      `<text x="${r1(x)}" y="${r1(
+        n.y + n.h / 2 + font,
+      )}" text-anchor="${anchor}" font-size="${font - 1}" fill="${
+        o.sub || "#8e8e93"
+      }">${esc(fmt(n.value))} ${esc(unit)}</text>`;
     S.left.forEach((n) => {
-      s += `<rect x="${r1(n.x)}" y="${r1(n.y)}" width="${S.nodeW}" height="${r1(n.h)}" rx="2" fill="${esc(n.color)}"/>` + label(n, n.x - 8, "end");
+      s +=
+        `<rect x="${r1(n.x)}" y="${r1(n.y)}" width="${S.nodeW}" height="${r1(
+          n.h,
+        )}" rx="2" fill="${esc(n.color)}"/>` + label(n, n.x - 8, "end");
     });
     S.right.forEach((n) => {
-      s += `<rect x="${r1(n.x)}" y="${r1(n.y)}" width="${S.nodeW}" height="${r1(n.h)}" rx="2" fill="${esc(n.color)}"/>` + label(n, n.x + S.nodeW + 8, "start");
+      s +=
+        `<rect x="${r1(n.x)}" y="${r1(n.y)}" width="${S.nodeW}" height="${r1(
+          n.h,
+        )}" rx="2" fill="${esc(n.color)}"/>` +
+        label(n, n.x + S.nodeW + 8, "start");
     });
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${S.width}" height="${S.height}" viewBox="0 0 ${S.width} ${S.height}" role="img" aria-label="${esc(o.label || "Energy flow")}" style="display:block;overflow:visible">${s}</svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${
+      S.width
+    }" height="${S.height}" viewBox="0 0 ${S.width} ${
+      S.height
+    }" role="img" aria-label="${esc(
+      o.label || "Energy flow",
+    )}" style="display:block;overflow:visible">${s}</svg>`;
   };
 
   const FLOW_COLOURS = {
@@ -1919,7 +1949,13 @@
       { id: "battery", label: "Battery", color: C.battery },
       { id: "grid", label: "Sold", color: C.grid },
     ];
-    const band = (from, to, value, label) => ({ from, to, value, color: C[from], label });
+    const band = (from, to, value, label) => ({
+      from,
+      to,
+      value,
+      color: C[from],
+      label,
+    });
     const flows = [
       band("solar", "house", F.s2h, "Solar → home"),
       band("solar", "battery", F.s2b, "Solar → battery"),
@@ -2031,13 +2067,19 @@
         h = this._hass;
       const SP = root.SolarPeriod;
       if (c.fn) {
-        const r = await c.fn(h, { SolarPeriod: SP, SolarDash: root.SolarDash, core });
+        const r = await c.fn(h, {
+          SolarPeriod: SP,
+          SolarDash: root.SolarDash,
+          core,
+        });
         return { rows: r, when: c.when || "" };
       }
       if (!SP || !SP.ready || !SP.ready()) return null;
       const S = SP.sel(h.states);
       const L = SP.labels ? SP.labels(S) : {};
-      const host = { requestUpdate: () => ((this._key = null), this._update()) };
+      const host = {
+        requestUpdate: () => ((this._key = null), this._update()),
+      };
       const rows = SP.daysSync(h, S.start, S.upto, host);
       if (!rows) return null;
       return { rows: Object.values(rows), when: L.label || S.start };
@@ -2047,7 +2089,10 @@
         h = this._hass;
       if (!c || !h || !this._plotEl) return;
       // Ask again when the page's period or day changes, or every two minutes.
-      const key = ["input_select.solar_history_period", "input_datetime.solar_day"]
+      const key = [
+        "input_select.solar_history_period",
+        "input_datetime.solar_day",
+      ]
         .map((id) => h.states[id] && h.states[id].state)
         .join("|");
       if (key === this._key) return;
@@ -2065,7 +2110,10 @@
         } else {
           this._F = energyFlows(T.rows);
           this._when = T.when;
-          this._msg = this._F.solar + this._F.house > 0 ? null : "Nothing recorded for this time.";
+          this._msg =
+            this._F.solar + this._F.house > 0
+              ? null
+              : "Nothing recorded for this time.";
         }
       } catch (e) {
         if (gen !== this._gen) return;
@@ -2078,12 +2126,15 @@
     _paint() {
       const c = this._config;
       if (!this._plotEl || !c) return;
-      this._titleEl.textContent = c.title === undefined ? "Energy flow" : c.title;
+      this._titleEl.textContent =
+        c.title === undefined ? "Energy flow" : c.title;
       this._whenEl.textContent = this._when || "";
       const F = this._F;
       if (!F || this._msg) {
         this._statsEl.innerHTML = "";
-        this._plotEl.innerHTML = `<div class="msg">${esc(this._msg || "Loading…")}</div>`;
+        this._plotEl.innerHTML = `<div class="msg">${esc(
+          this._msg || "Loading…",
+        )}</div>`;
         this._noteEl.textContent = "";
         return;
       }
@@ -2091,11 +2142,15 @@
       this._statsEl.innerHTML =
         c.stats === false
           ? ""
-          : `<span>Self-sufficient <b>${pct(F.autarky)}</b></span><span>Solar kept <b>${pct(F.selfUse)}</b></span>`;
+          : `<span>Self-sufficient <b>${pct(
+              F.autarky,
+            )}</b></span><span>Solar kept <b>${pct(F.selfUse)}</b></span>`;
       const W = this._width || this._plotEl.clientWidth || 0;
       if (!W) return;
       const H = Math.max(140, +c.height || 220);
-      const S = energySankey(F, W, H, c.colors, { labelW: Math.min(96, Math.max(70, W * 0.24)) });
+      const S = energySankey(F, W, H, c.colors, {
+        labelW: Math.min(96, Math.max(70, W * 0.24)),
+      });
       this._S = S;
       let cs = null;
       try {
@@ -2110,7 +2165,9 @@
       });
       const b = this._hot !== null ? S.bands[this._hot] : null;
       this._noteEl.textContent = b
-        ? `${b.label}: ${fmtKwh(b.value)} kWh · ${Math.round((b.value / (b.from === "solar" ? F.solar : F.house || 1)) * 100)} % of ${b.from === "solar" ? "solar" : "home use"}`
+        ? `${b.label}: ${fmtKwh(b.value)} kWh · ${Math.round(
+            (b.value / (b.from === "solar" ? F.solar : F.house || 1)) * 100,
+          )} % of ${b.from === "solar" ? "solar" : "home use"}`
         : "Tap a flow for its share";
     }
   }
