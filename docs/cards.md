@@ -494,6 +494,7 @@ series:
 | series `data`                                      | A function body given `hass`, `start`, `end`, `entity` and `ctx`, returning `[[time, value], …]`. It may `await`, and `ctx` has `SolarPeriod` and `SolarDash`. |
 | series `align`, `bucket`                           | Where a function's points sit in their bar: `start`, `end` or the middle.                                                                                      |
 | series `hidden`, `legend`                          | Start hidden, or leave it out of the legend.                                                                                                                   |
+| series `show`                                      | `false` leaves the series out, for templates that switch series.                                                                                               |
 
 Theme variables `--sei-chart-axis`, `--sei-chart-grid`, `--sei-chart-now` and
 `--sei-chart-tip` change its colours. The chart is its own script,
