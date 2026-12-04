@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.32.0] - 2026-12-04
+
 ### Added
 
 - A Solar chart card: lines, areas and bars over time from the recorder's statistics or a function, drawn at the card's own width so it reads as well on a phone as on a desktop, with a readout on tap, a legend that hides series, two axes, stacked bars and colours below or above a threshold. Charts asking for the same time share one request, closed periods aren't fetched again, and charts off screen wait. It is its own script and replaces what dashboards used ApexCharts for. See [Solar chart](docs/cards.md#solar-chart).
