@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.33.0] - 2026-12-04
+
 ### Added
 
 - Solar charts can draw raw history (`source: history`): every recorded state instead of 5-minute means, updated as each new state arrives. Series can add up several entities, and `SolarGraph.data.history` gives dashboard templates the same shared, topped-up history.
