@@ -784,5 +784,127 @@ assert.throws(
 );
 [live, old].forEach((c) => c.disconnectedCallback());
 
+// ── energy flow ──────────────────────────────────────────────────────────────
+const close = (a, b) => Math.abs(a - b) < 1e-9;
+// a sunny day: export and charging come from solar first
+let F = C.energyFlows({ y: 38, h: 14.1, i: 0.4, e: 22.9, bc: 7, bd: 5.6 });
+assert.ok(close(F.s2e, 22.9) && close(F.s2b, 7) && close(F.s2h, 8.1));
+assert.ok(close(F.g2h, 0.4) && close(F.b2h, 5.6) && F.g2b === 0 && F.b2e === 0);
+assert.ok(close(F.house, 14.1), "what reached the house adds up to its use");
+assert.equal(Math.round(F.autarky * 100), 97);
+assert.equal(Math.round(F.selfUse * 100), 40);
+// charging beyond what solar made came from the grid; selling beyond it from the battery
+F = C.energyFlows({ y: 2, i: 9, e: 3, bc: 5, bd: 4 });
+assert.ok(
+  close(F.s2e, 2) &&
+    close(F.b2e, 1) &&
+    close(F.s2b, 0) &&
+    close(F.g2b, 5) &&
+    close(F.g2h, 4) &&
+    close(F.b2h, 3),
+);
+// a period is the sum of its days, split day by day
+const two = C.energyFlows([
+  { y: 10, e: 10 },
+  { y: 0, i: 10 },
+]);
+assert.ok(
+  close(two.s2e, 10) && close(two.g2h, 10) && two.s2h === 0,
+  "a sunny day doesn't cover a dark one",
+);
+assert.equal(C.energyFlows([]).autarky, null);
+// layout: nodes don't overlap, bands start and end inside their nodes
+for (const [w, h] of [
+  [340, 220],
+  [900, 260],
+]) {
+  const S = C.energySankey(
+    C.energyFlows({ y: 38, h: 14.1, i: 0.4, e: 22.9, bc: 7, bd: 5.6 }),
+    w,
+    h,
+  );
+  [S.left, S.right].forEach((ns) => {
+    for (let j = 1; j < ns.length; j++)
+      assert.ok(ns[j].y >= ns[j - 1].y + ns[j - 1].h, "nodes don't overlap");
+    ns.forEach((n) => assert.ok(n.y >= 0 && n.y + n.h <= h + 0.5, "nodes fit"));
+  });
+  S.bands.forEach((b) => {
+    const a = S.left.find((n) => n.id === b.from),
+      z = S.right.find((n) => n.id === b.to);
+    assert.ok(
+      b.y0 - b.w / 2 >= a.y - 0.01 && b.y0 + b.w / 2 <= a.y + a.h + 0.01,
+      `${b.label} leaves inside its source`,
+    );
+    assert.ok(
+      b.y1 - b.w / 2 >= z.y - 0.01 && b.y1 + b.w / 2 <= z.y + z.h + 0.01,
+      `${b.label} arrives inside its target`,
+    );
+  });
+  // a node of 0.4 kWh still has room for its label
+  const g = S.left.find((n) => n.id === "grid");
+  const next = S.left[S.left.indexOf(g) + 1];
+  assert.ok(!next || next.y - g.y >= 30, "room for a small node's label");
+  const svg = C.drawSankey(S, { hot: 0 });
+  assert.ok(svg.startsWith("<svg") && !/NaN|undefined/.test(svg));
+  assert.equal((svg.match(/<path /g) || []).length, S.bands.length);
+}
+// nothing to show: no nodes, no bands
+const none = C.energySankey(C.energyFlows([]), 300, 200);
+assert.equal(none.left.length + none.right.length + none.bands.length, 0);
+
+// the card follows the History page's period through SolarPeriod
+win.SolarPeriod = {
+  ready: () => true,
+  sel: (st) => ({
+    P: st["input_select.solar_history_period"].state,
+    start: "2026-11-01",
+    upto: "2026-11-03",
+  }),
+  labels: () => ({ label: "This month" }),
+  daysSync: (h, a, b, host) => ({
+    "2026-11-01": { y: 10, h: 8, i: 2, e: 4, bc: 2, bd: 1 },
+    "2026-11-02": { y: 4, h: 9, i: 5, e: 0, bc: 0, bd: 1 },
+  }),
+};
+const fc = new G.FlowCard();
+fc.setConfig({ title: "Energy flow" });
+fc.connectedCallback();
+fc._width = 360;
+fc.hass = {
+  states: {
+    "input_select.solar_history_period": { state: "Month" },
+    "input_datetime.solar_day": { state: "2026-11-02" },
+  },
+};
+await tick();
+assert.ok(
+  fc._plotEl.innerHTML.startsWith("<svg"),
+  `flow drawn: ${fc._plotEl.innerHTML.slice(0, 60)}`,
+);
+assert.equal(fc._whenEl.textContent, "This month");
+assert.ok(fc._statsEl.innerHTML.includes("Self-sufficient"));
+assert.ok(close(fc._F.g2h, 7) && close(fc._F.s2h, 8));
+fc._plotEl.listeners.click[0]({
+  target: { getAttribute: (k) => (k === "data-i" ? "0" : null) },
+});
+assert.equal(fc._hot, 0);
+assert.ok(fc._noteEl.textContent.startsWith("Solar → home"));
+fc.disconnectedCallback();
+const fd = new G.FlowCard();
+fd.setConfig({
+  data: "return { y: 5, h: 5, i: 0, e: 0, bc: 0, bd: 0 }",
+  when: "Custom",
+});
+fd.connectedCallback();
+fd._width = 300;
+fd.hass = { states: {} };
+await tick();
+assert.ok(close(fd._F.s2h, 5) && fd._whenEl.textContent === "Custom");
+fd.disconnectedCallback();
+assert.throws(
+  () => new G.FlowCard().setConfig({ data: "return {" }),
+  /doesn't read as JavaScript/,
+);
+
 console.log("ok");
 process.exit(0);
