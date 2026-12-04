@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.34.0] - 2026-12-04
+
 ### Added
 
 - An Energy flow card: where the energy came from and went to as a Sankey, with self-sufficiency and solar kept, for the History page's day, week, month or year. See [Energy flow](docs/cards.md#energy-flow).
