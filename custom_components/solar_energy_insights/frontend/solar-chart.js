@@ -1,0 +1,1400 @@
+/* ── Solar charts (window.SolarGraph) ─────────────────────────────────────────────
+   A small chart card for dashboards, `custom:solar-energy-insights-chart`: lines,
+   areas and bars over time from the recorder's long-term statistics, or from a
+   function. It is its own module, in three layers that can be tested apart:
+
+   - core: pure functions, no DOM and no Home Assistant. Time windows and the
+     calendar, scales and ticks, stacking, thinning long series, and drawing a
+     model as SVG markup at the exact size it will be shown.
+   - data: one place that asks the recorder. Requests made in the same moment by
+     any number of charts go out as one; answers are kept until the period they
+     cover can still change, and closed periods are kept for good.
+   - the card: reads its settings, asks for the data, draws at its own width
+     (redrawn when that changes), only while on screen, and answers taps and
+     hovers with a readout of every series at that moment.
+
+   SVG rather than canvas: crisp at any pixel density, styled by the theme, and
+   cheap for the hundreds of points a dashboard chart shows. Text is drawn at its
+   real size, never scaled with the picture, so it reads the same on every
+   screen. */
+(function (root) {
+  "use strict";
+  const VER = 1;
+  if (root.SolarGraph && root.SolarGraph.v >= VER) return;
+
+  const MIN = 60e3,
+    HOUR = 36e5,
+    DAY = 864e5;
+  // The recorder keeps five-minute statistics for 10 days by default.
+  const SHORT_TERM = 9.5 * DAY;
+
+  /* ══ core ═════════════════════════════════════════════════════════════════════ */
+
+  // "24h", "7d", "2w", "30min", "1mo", "1y", "-1d", "+6h" → { n, unit }
+  const UNITS = {
+    m: "min",
+    min: "min",
+    h: "h",
+    d: "d",
+    w: "w",
+    mo: "mo",
+    month: "mo",
+    y: "y",
+    year: "y",
+  };
+  const parseSpan = (s) => {
+    if (s === null || s === undefined || s === "") return null;
+    if (typeof s === "number") return { n: s / HOUR, unit: "h" };
+    const m = /^\s*([+-]?\d+(?:\.\d+)?)\s*([a-z]+)\s*$/i.exec(String(s));
+    if (!m || !UNITS[m[2].toLowerCase()]) return null;
+    return { n: +m[1], unit: UNITS[m[2].toLowerCase()] };
+  };
+  // Calendar units go by the local calendar, so DST and month lengths hold.
+  const addSpan = (t, sp, times) => {
+    const k = (times === undefined ? 1 : times) * sp.n;
+    const d = new Date(t);
+    switch (sp.unit) {
+      case "min":
+        return t + k * MIN;
+      case "h":
+        return t + k * HOUR;
+      case "d":
+        d.setDate(d.getDate() + k);
+        return d.getTime();
+      case "w":
+        d.setDate(d.getDate() + 7 * k);
+        return d.getTime();
+      case "mo":
+        d.setMonth(d.getMonth() + k);
+        return d.getTime();
+      case "y":
+        d.setFullYear(d.getFullYear() + k);
+        return d.getTime();
+    }
+    return t;
+  };
+  const startOf = (t, unit) => {
+    const d = new Date(t);
+    switch (unit) {
+      case "minute":
+        d.setSeconds(0, 0);
+        break;
+      case "hour":
+        d.setMinutes(0, 0, 0);
+        break;
+      case "day":
+        d.setHours(0, 0, 0, 0);
+        break;
+      case "week":
+        d.setHours(0, 0, 0, 0);
+        d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); // Monday
+        break;
+      case "month":
+        d.setHours(0, 0, 0, 0);
+        d.setDate(1);
+        break;
+      case "year":
+        d.setHours(0, 0, 0, 0);
+        d.setMonth(0, 1);
+        break;
+      default:
+        return t;
+    }
+    return d.getTime();
+  };
+
+  /* The window a chart shows: `span` long; from the start of the current `start`
+     unit (day, week, month, year, hour) moved by `offset`, or else ending now
+     moved by `offset`. */
+  const windowOf = (cfg, now) => {
+    const span = parseSpan(cfg.span || "24h") || { n: 24, unit: "h" };
+    const off = parseSpan(cfg.offset);
+    let a, b;
+    if (cfg.start && cfg.start !== "now") {
+      a = startOf(now, cfg.start);
+      if (off) a = addSpan(a, off);
+      b = addSpan(a, span);
+    } else {
+      b = off ? addSpan(now, off) : now;
+      a = addSpan(b, span, -1);
+    }
+    return [a, b];
+  };
+
+  const STEP = {
+    "5minute": 5 * MIN,
+    hour: HOUR,
+    day: DAY,
+    week: 7 * DAY,
+    month: 30 * DAY,
+  };
+  // A bucket's end: days, weeks and months by the calendar.
+  const bucketEnd = (t, period) =>
+    period === "month"
+      ? addSpan(t, { n: 1, unit: "mo" })
+      : period === "week"
+        ? addSpan(t, { n: 1, unit: "w" })
+        : period === "day"
+          ? addSpan(t, { n: 1, unit: "d" })
+          : t + (STEP[period] || HOUR);
+  /* The statistics period that suits a window: bars count energy per hour, day
+     or month; lines and areas show the mean at the finest detail the recorder
+     still holds for that window. */
+  const autoPeriod = (a, b, bars, now) => {
+    const span = b - a;
+    if (bars)
+      return span <= 2 * DAY ? "hour" : span <= 92 * DAY ? "day" : "month";
+    if (span <= 2 * DAY && a >= (now || Date.now()) - SHORT_TERM)
+      return "5minute";
+    return span <= 31 * DAY ? "hour" : span <= 400 * DAY ? "day" : "month";
+  };
+
+  // Nice steps: 1, 2, 2.5, 5 × a power of ten.
+  const niceStep = (span, n) => {
+    const raw = Math.max(span, 1e-9) / Math.max(n, 1),
+      p = Math.pow(10, Math.floor(Math.log10(raw)));
+    return (
+      [1, 2, 2.5, 5, 10].map((k) => k * p).find((s) => s >= raw * 0.999) ||
+      10 * p
+    );
+  };
+  // A bound: a number is fixed; "~6" is at least 6 (more if the data needs it).
+  const bound = (v) => {
+    if (v === null || v === undefined || v === "") return null;
+    const s = String(v).trim();
+    const soft = s.startsWith("~");
+    const n = parseFloat(soft ? s.slice(1) : s);
+    return Number.isFinite(n) ? { n, soft } : null;
+  };
+  /* The scale of one y axis: from the data's range, the bounds asked for and
+     zero for bars and areas; `ticks` is how many lines fit the height. */
+  const yScale = (lo, hi, opts) => {
+    const o = opts || {};
+    const bmin = bound(o.min),
+      bmax = bound(o.max);
+    let a = Number.isFinite(lo) ? lo : 0,
+      b = Number.isFinite(hi) ? hi : 1;
+    if (o.zero) {
+      a = Math.min(a, 0);
+      b = Math.max(b, 0);
+    }
+    if (bmin) a = bmin.soft ? Math.min(a, bmin.n) : bmin.n;
+    if (bmax) b = bmax.soft ? Math.max(b, bmax.n) : bmax.n;
+    if (!(b > a)) {
+      const c = a;
+      a = c - (Math.abs(c) || 1) * 0.5;
+      b = c + (Math.abs(c) || 1) * 0.5;
+      if (o.zero && c >= 0) a = 0;
+    }
+    const step = niceStep(b - a, Math.max(2, o.ticks || 4));
+    const lo2 = bmin && !bmin.soft ? a : Math.floor(a / step + 1e-9) * step;
+    const hi2 = bmax && !bmax.soft ? b : Math.ceil(b / step - 1e-9) * step;
+    const ticks = [];
+    for (
+      let v = Math.ceil(lo2 / step - 1e-9) * step;
+      v <= hi2 + step * 1e-6;
+      v += step
+    )
+      ticks.push(Math.abs(v) < step * 1e-9 ? 0 : +v.toPrecision(12));
+    return { min: lo2, max: hi2, step, ticks };
+  };
+
+  /* Time ticks that fit the width: the smallest step that leaves room for each
+     label, on round local times (whole hours, days, Mondays, months). */
+  const TIME_STEPS = [
+    [5, "min"],
+    [15, "min"],
+    [30, "min"],
+    [1, "h"],
+    [2, "h"],
+    [3, "h"],
+    [4, "h"],
+    [6, "h"],
+    [12, "h"],
+    [1, "d"],
+    [2, "d"],
+    [7, "w"],
+    [14, "w"],
+    [1, "mo"],
+    [2, "mo"],
+    [3, "mo"],
+    [6, "mo"],
+    [1, "y"],
+  ];
+  const approx = (n, unit) =>
+    n *
+    { min: MIN, h: HOUR, d: DAY, w: DAY, mo: 30.4 * DAY, y: 365 * DAY }[unit];
+  const timeTicks = (a, b, width, labelPx) => {
+    const room = Math.max(1, Math.floor(width / (labelPx || 56)));
+    const span = b - a;
+    const pick =
+      TIME_STEPS.find(([n, u]) => span / approx(n, u) <= room) ||
+      TIME_STEPS[TIME_STEPS.length - 1];
+    const [n, u] = pick;
+    const ticks = [];
+    let t;
+    if (u === "min" || u === "h") {
+      const ms = approx(n, u);
+      // Round to the step in local time: whole hours from local midnight.
+      const day0 = startOf(a, "day");
+      t = day0 + Math.ceil((a - day0) / ms - 1e-9) * ms;
+      for (; t <= b; t += ms) ticks.push(t);
+    } else if (u === "d") {
+      t = startOf(a, "day");
+      if (t < a) t = addSpan(t, { n: 1, unit: "d" });
+      for (; t <= b; t = addSpan(t, { n, unit: "d" })) ticks.push(t);
+    } else if (u === "w") {
+      t = startOf(a, "week");
+      if (t < a) t = addSpan(t, { n: 1, unit: "w" });
+      for (; t <= b; t = addSpan(t, { n: n / 7, unit: "w" })) ticks.push(t);
+    } else {
+      const months = u === "y" ? 12 * n : n;
+      t = startOf(a, "month");
+      if (t < a) t = addSpan(t, { n: 1, unit: "mo" });
+      // Months on multiples of the step from January, so labels line up.
+      while (new Date(t).getMonth() % months)
+        t = addSpan(t, { n: 1, unit: "mo" });
+      for (; t <= b; t = addSpan(t, { n: months, unit: "mo" })) ticks.push(t);
+    }
+    return { ticks, unit: u, n };
+  };
+  // A tick's label in the locale: times of day (the weekday at midnight), days
+  // with the month on the 1st and at the first tick, months with the year in
+  // January and at the first tick.
+  const tickLabel = (t, unit, first, locale) => {
+    const d = new Date(t);
+    const fmt = (o) => {
+      try {
+        return new Intl.DateTimeFormat(locale || undefined, o).format(d);
+      } catch (x) {
+        return new Intl.DateTimeFormat(undefined, o).format(d);
+      }
+    };
+    if (unit === "min" || unit === "h") {
+      if (d.getHours() === 0 && d.getMinutes() === 0)
+        return fmt({ weekday: "short" });
+      return fmt({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    }
+    if (unit === "d" || unit === "w")
+      return d.getDate() === 1 || first
+        ? fmt({ day: "numeric", month: "short" })
+        : fmt({ day: "numeric" });
+    return d.getMonth() === 0 || first
+      ? fmt({ month: "short", year: "2-digit" })
+      : fmt({ month: "short" });
+  };
+
+  /* Long lines thinned to what the width can show: per pixel column the first,
+     lowest, highest and last point, in time order, so peaks stay and the shape
+     doesn't change. Gaps (null) are kept. */
+  const thin = (pts, a, b, width) => {
+    if (pts.length <= width * 2) return pts;
+    const out = [];
+    let col = null,
+      bucket = [];
+    const flush = () => {
+      if (!bucket.length) return;
+      if (bucket.length <= 4) {
+        out.push(...bucket);
+      } else {
+        let lo = bucket[0],
+          hi = bucket[0];
+        for (const p of bucket) {
+          if (p[1] < lo[1]) lo = p;
+          if (p[1] > hi[1]) hi = p;
+        }
+        const keep = [bucket[0], lo, hi, bucket[bucket.length - 1]];
+        const seen = new Set();
+        keep
+          .sort((x, y) => x[0] - y[0])
+          .forEach((p) => {
+            if (!seen.has(p)) {
+              seen.add(p);
+              out.push(p);
+            }
+          });
+      }
+      bucket = [];
+    };
+    for (const p of pts) {
+      if (p[1] === null || p[1] === undefined) {
+        flush();
+        out.push(p);
+        col = null;
+        continue;
+      }
+      const c = Math.floor(((p[0] - a) / (b - a)) * width);
+      if (c !== col) {
+        flush();
+        col = c;
+      }
+      bucket.push(p);
+    }
+    flush();
+    return out;
+  };
+
+  /* Bars on top of each other: per stack, positive values build up from zero and
+     negative ones down, each bar keeping its base. Returns, per series index,
+     [t, v, base] points. */
+  const stackBars = (series) => {
+    const out = series.map(() => null);
+    const groups = {};
+    series.forEach((s, i) => {
+      if (s.type !== "bar" || s.hidden) return;
+      const g =
+        s.stack === undefined || s.stack === null ? "#" + i : String(s.stack);
+      (groups[g] = groups[g] || []).push(i);
+    });
+    Object.values(groups).forEach((idx) => {
+      const up = new Map(),
+        down = new Map();
+      idx.forEach((i) => {
+        out[i] = series[i].pts.map(([t, v]) => {
+          if (v === null || v === undefined || !Number.isFinite(v))
+            return [t, null, 0];
+          const m = v >= 0 ? up : down;
+          const base = m.get(t) || 0;
+          m.set(t, base + v);
+          return [t, v, base];
+        });
+      });
+    });
+    return { bars: out, groups: Object.keys(groups) };
+  };
+
+  // How long one bar's bucket is, from its period or, for points from a
+  // function, from the gaps between them (a month when they're a month apart).
+  const bucketOf = (s) => {
+    if (s.period) return s.period;
+    const ts = s.pts.map((p) => p[0]).sort((x, y) => x - y);
+    const gaps = [];
+    for (let i = 1; i < ts.length; i++)
+      if (ts[i] > ts[i - 1]) gaps.push(ts[i] - ts[i - 1]);
+    if (!gaps.length) return "hour";
+    gaps.sort((x, y) => x - y);
+    const g = gaps[Math.floor(gaps.length / 2)];
+    return g >= 27 * DAY
+      ? "month"
+      : g >= 6.5 * DAY
+        ? "week"
+        : g >= 0.9 * DAY
+          ? "day"
+          : g;
+  };
+  const bucketMs = (b) => (typeof b === "number" ? b : STEP[b] || HOUR);
+  /* Points from a function at the start (or end) of their bucket, moved to its
+     middle, where bars and readouts expect them. */
+  const centre = (pts, align, bucket) => {
+    if (align !== "start" && align !== "end") return pts;
+    const bk = bucket || bucketOf({ pts });
+    return pts.map(([t, v]) => {
+      const t0 =
+        align === "start"
+          ? t
+          : typeof bk === "string"
+            ? addSpan(t, {
+                n: -1,
+                unit: { month: "mo", week: "w", day: "d" }[bk] || "h",
+              })
+            : t - bk;
+      const t1 = typeof bk === "string" ? bucketEnd(t0, bk) : t0 + bk;
+      return [(t0 + t1) / 2, v];
+    });
+  };
+
+  const esc = (s) =>
+    String(s === null || s === undefined ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  const fmtNum = (v, decimals) => {
+    if (v === null || v === undefined || !Number.isFinite(v)) return "–";
+    if (decimals !== undefined && decimals !== null) return v.toFixed(decimals);
+    const a = Math.abs(v);
+    return a >= 100 || a === 0
+      ? v.toFixed(0)
+      : a >= 10
+        ? v.toFixed(1)
+        : v.toFixed(2);
+  };
+  const r1 = (v) => Math.round(v * 10) / 10;
+
+  /* Everything a chart needs to be drawn, laid out for a width and height: the
+     scales, where each series' points and bars go, the ticks. Kept apart from
+     the drawing so a tap can be read against the same layout. */
+  const layout = (model, width, height) => {
+    const theme = model.theme || {};
+    const font = theme.font || 11;
+    const charW = font * 0.6;
+    const axes = model.axes || {};
+    const series = model.series.filter((s) => !s.hidden);
+    const [a, b] = model.window;
+    const hasRight = series.some((s) => s.axis === "right");
+    // y ranges per axis, with stacked bars counted as they stand
+    const { bars } = stackBars(model.series);
+    const range = { left: [Infinity, -Infinity], right: [Infinity, -Infinity] };
+    const zero = { left: false, right: false };
+    model.series.forEach((s, i) => {
+      if (s.hidden) return;
+      const ax = s.axis === "right" ? "right" : "left";
+      const r = range[ax];
+      if (s.type === "bar" || s.type === "area") zero[ax] = true;
+      const pts =
+        s.type === "bar" ? bars[i] : s.pts.map((p) => [p[0], p[1], 0]);
+      for (const p of pts) {
+        if (p[1] === null || p[1] === undefined || !Number.isFinite(p[1]))
+          continue;
+        if (s.type !== "bar" && (p[0] < a || p[0] > b)) continue;
+        const top = p[2] + p[1];
+        r[0] = Math.min(r[0], top, p[2]);
+        r[1] = Math.max(r[1], top, p[2]);
+      }
+    });
+    const head = Math.max(font + 4, 14);
+    const plotH = Math.max(40, height - head - (font + 10));
+    const nTicks = Math.max(2, Math.min(6, Math.floor(plotH / 36)));
+    const ys = {};
+    ["left", "right"].forEach((ax) => {
+      const o = axes[ax] || {};
+      ys[ax] = yScale(range[ax][0], range[ax][1], {
+        min: o.min,
+        max: o.max,
+        zero: zero[ax],
+        ticks: nTicks,
+      });
+    });
+    // One number of decimals per axis, as many as its step needs: 0, 2, 4, not 0.00, 2.00.
+    const stepDecimals = (step) => {
+      for (let d = 0; d < 6; d++)
+        if (Math.abs(Math.round(step * 10 ** d) - step * 10 ** d) < 1e-6)
+          return d;
+      return 6;
+    };
+    const label = (ax, v) => {
+      const o = axes[ax] || {};
+      const d =
+        o.decimals === undefined || o.decimals === null
+          ? stepDecimals(ys[ax].step)
+          : o.decimals;
+      return fmtNum(v, d) + (o.unit ? " " + o.unit : "");
+    };
+    const wOf = (ax) =>
+      Math.max(...ys[ax].ticks.map((v) => label(ax, v).length)) * charW + 8;
+    const left = Math.ceil(
+      axes.left && axes.left.show === false ? 4 : wOf("left"),
+    );
+    const right = Math.ceil(
+      hasRight && !(axes.right && axes.right.show === false) ? wOf("right") : 6,
+    );
+    const plot = {
+      x: left,
+      y: head / 2,
+      w: Math.max(20, width - left - right),
+      h: plotH,
+    };
+    const X = (t) => plot.x + ((t - a) / (b - a)) * plot.w;
+    const Y = (ax, v) => {
+      const s = ys[ax];
+      return plot.y + plot.h - ((v - s.min) / (s.max - s.min || 1)) * plot.h;
+    };
+    const tt = timeTicks(a, b, plot.w, Math.max(48, charW * 9));
+    // bars: side by side per bucket unless stacked
+    const barSeries = model.series
+      .map((s, i) => ({ s, i }))
+      .filter(({ s }) => s.type === "bar" && !s.hidden);
+    const stackKey = (s, i) =>
+      s.stack === undefined || s.stack === null ? "#" + i : String(s.stack);
+    const slots = [...new Set(barSeries.map(({ s, i }) => stackKey(s, i)))];
+    return {
+      width,
+      height,
+      plot,
+      X,
+      Y,
+      ys,
+      label,
+      window: [a, b],
+      ticks: tt,
+      bars,
+      slots,
+      stackKey,
+      series: model.series,
+    };
+  };
+
+  // A path through points, broken at gaps; areas close down to their base.
+  const linePath = (pts, X, Yv, step) => {
+    let d = "",
+      pen = false,
+      prev = null;
+    for (const p of pts) {
+      if (p[1] === null || p[1] === undefined || !Number.isFinite(p[1])) {
+        pen = false;
+        prev = null;
+        continue;
+      }
+      const x = r1(X(p[0])),
+        y = r1(Yv(p[1]));
+      if (!pen) d += `M${x} ${y}`;
+      else if (step && prev) d += `H${x}V${y}`;
+      else d += `L${x} ${y}`;
+      pen = true;
+      prev = [x, y];
+    }
+    return d;
+  };
+  const runs = (pts) => {
+    const out = [];
+    let cur = [];
+    for (const p of pts) {
+      if (p[1] === null || p[1] === undefined || !Number.isFinite(p[1])) {
+        if (cur.length) out.push(cur);
+        cur = [];
+      } else cur.push(p);
+    }
+    if (cur.length) out.push(cur);
+    return out;
+  };
+
+  /* The chart as SVG markup, at exactly width × height. */
+  const draw = (model, L) => {
+    const theme = model.theme || {};
+    const font = theme.font || 11;
+    const { plot, X, Y, ys, label } = L;
+    const [a, b] = L.window;
+    const grid = theme.grid || "rgba(142,142,147,.25)";
+    const axisC = theme.axis || "#8e8e93";
+    let s = "";
+    const clip = `c${model.id || 0}`;
+    s += `<defs><clipPath id="${clip}"><rect x="${plot.x}" y="${plot.y - 1}" width="${plot.w}" height="${plot.h + 2}"/></clipPath>`;
+    // gradients for areas
+    model.series.forEach((se, i) => {
+      if (se.type === "area" && !se.hidden)
+        s += `<linearGradient id="${clip}g${i}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${esc(se.color)}" stop-opacity="${se.fill === undefined ? 0.35 : se.fill}"/><stop offset="1" stop-color="${esc(se.color)}" stop-opacity="${se.fill === undefined ? 0.04 : se.fill / 8}"/></linearGradient>`;
+    });
+    s += `</defs>`;
+    // y grid and labels
+    const yax = model.series.some((x) => x.axis !== "right" && !x.hidden)
+      ? "left"
+      : "right";
+    ys[yax].ticks.forEach((v) => {
+      const y = r1(Y(yax, v));
+      s += `<line x1="${plot.x}" x2="${plot.x + plot.w}" y1="${y}" y2="${y}" stroke="${grid}" stroke-width="1"${v === 0 ? "" : ' stroke-dasharray="2 4"'}/>`;
+    });
+    const axes = model.axes || {};
+    if (
+      !(axes.left && axes.left.show === false) &&
+      model.series.some((x) => x.axis !== "right" && !x.hidden)
+    )
+      ys.left.ticks.forEach((v) => {
+        s += `<text x="${plot.x - 6}" y="${r1(Y("left", v) + font * 0.35)}" text-anchor="end" font-size="${font}" fill="${axisC}">${esc(label("left", v))}</text>`;
+      });
+    if (
+      !(axes.right && axes.right.show === false) &&
+      model.series.some((x) => x.axis === "right" && !x.hidden)
+    )
+      ys.right.ticks.forEach((v) => {
+        s += `<text x="${plot.x + plot.w + 6}" y="${r1(Y("right", v) + font * 0.35)}" text-anchor="start" font-size="${font}" fill="${axisC}">${esc(label("right", v))}</text>`;
+      });
+    // x labels
+    const base = plot.y + plot.h;
+    L.ticks.ticks.forEach((t, k) => {
+      const x = X(t);
+      if (x < plot.x - 1 || x > plot.x + plot.w + 1) return;
+      const anchor =
+        x < plot.x + 20 ? "start" : x > plot.x + plot.w - 20 ? "end" : "middle";
+      s += `<text x="${r1(x)}" y="${r1(base + font + 6)}" text-anchor="${anchor}" font-size="${font}" fill="${axisC}">${esc(tickLabel(t, L.ticks.unit, k === 0, model.locale))}</text>`;
+    });
+    s += `<g clip-path="url(#${clip})">`;
+    // bars first, then areas and lines over them
+    const nSlots = L.slots.length;
+    model.series.forEach((se, i) => {
+      if (se.type !== "bar" || se.hidden) return;
+      const ax = se.axis === "right" ? "right" : "left";
+      const bk = bucketOf(se);
+      const slot = L.slots.indexOf(L.stackKey(se, i));
+      const pts = L.bars[i] || [];
+      const y0 = Y(ax, 0);
+      for (const [t, v, base0] of pts) {
+        if (v === null || !Number.isFinite(v)) continue;
+        // centred on its bucket (points from statistics are moved to the middle)
+        const half = (typeof bk === "string" ? bucketEnd(t, bk) - t : bk) / 2;
+        const x0 = X(t - half),
+          x1 = X(t + half);
+        const full = Math.max(1, x1 - x0);
+        const gap = Math.min(full * 0.25, 6);
+        const w = Math.max(1, (full - gap) / nSlots);
+        const x = x0 + gap / 2 + slot * w;
+        const ya = Y(ax, base0),
+          yb = Y(ax, base0 + v);
+        const top = Math.min(ya, yb),
+          h = Math.max(Math.abs(yb - ya), v === 0 ? 0 : 1);
+        let col = se.color;
+        (se.thresholds || []).forEach((th) => {
+          if (th.below !== undefined && v < th.below) col = th.color;
+          if (th.above !== undefined && v > th.above) col = th.color;
+        });
+        const rad = Math.min(3, w / 3, h / 2);
+        s += `<rect x="${r1(x)}" y="${r1(top)}" width="${r1(Math.max(w - (nSlots > 1 ? 1 : 0), 1))}" height="${r1(h)}" rx="${r1(rad)}" fill="${esc(col)}"${se.opacity !== undefined ? ` fill-opacity="${se.opacity}"` : ""}/>`;
+      }
+      void y0;
+    });
+    model.series.forEach((se, i) => {
+      if (se.type === "bar" || se.hidden) return;
+      const ax = se.axis === "right" ? "right" : "left";
+      const pts = thin(se.pts, a, b, plot.w);
+      const Yv = (v) => Y(ax, v);
+      if (se.type === "area") {
+        runs(pts).forEach((run) => {
+          const d = linePath(run, X, Yv, se.step);
+          const y0 = r1(Y(ax, Math.max(ys[ax].min, Math.min(0, ys[ax].max))));
+          s += `<path d="${d}V${y0}H${r1(X(run[0][0]))}Z" fill="url(#${clip}g${i})" stroke="none"/>`;
+        });
+      }
+      const d = linePath(pts, X, Yv, se.step);
+      if (d)
+        s += `<path d="${d}" fill="none" stroke="${esc(se.color)}" stroke-width="${se.width || 2}" stroke-linejoin="round" stroke-linecap="round"${se.dash ? ` stroke-dasharray="${esc(se.dash)}"` : ""}${se.opacity !== undefined ? ` stroke-opacity="${se.opacity}"` : ""}/>`;
+    });
+    s += `</g>`;
+    // now
+    const now = model.now;
+    if (now && now > a && now < b) {
+      const x = r1(X(now));
+      s += `<line x1="${x}" x2="${x}" y1="${plot.y}" y2="${base}" stroke="${theme.now || "#ffffff"}" stroke-opacity=".6" stroke-width="1"/>`;
+    }
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${L.width}" height="${L.height}" viewBox="0 0 ${L.width} ${L.height}" role="img" aria-label="${esc(model.label || "Chart")}" style="display:block;overflow:visible">${s}</svg>`;
+  };
+
+  /* What a tap or hover at x reads: the moment under it and each shown series'
+     value there (the bar whose bucket holds it, or the nearest point of a line
+     within half its spacing). */
+  const readAt = (model, L, x) => {
+    const { plot } = L;
+    const [a, b] = L.window;
+    const t = a + ((x - plot.x) / plot.w) * (b - a);
+    if (t < a || t > b) return null;
+    const rows = [];
+    let at = null,
+      from = null;
+    model.series.forEach((se) => {
+      if (se.hidden || se.tooltip === false || !se.pts.length) return;
+      let hit = null;
+      if (se.type === "bar") {
+        const bk = bucketOf(se);
+        for (const p of se.pts) {
+          const half =
+            (typeof bk === "string" ? bucketEnd(p[0], bk) - p[0] : bk) / 2;
+          if (t >= p[0] - half && t < p[0] + half) {
+            hit = p;
+            if (from === null) from = [p[0] - half, p[0] + half];
+            break;
+          }
+        }
+      } else {
+        let best = null,
+          dist = Infinity;
+        for (const p of se.pts) {
+          const d = Math.abs(p[0] - t);
+          if (d < dist) {
+            dist = d;
+            best = p;
+          }
+        }
+        const spacing =
+          se.pts.length > 1
+            ? (se.pts[se.pts.length - 1][0] - se.pts[0][0]) /
+              (se.pts.length - 1)
+            : Infinity;
+        if (best && dist <= Math.max(spacing, ((b - a) / plot.w) * 8))
+          hit = best;
+      }
+      if (hit && hit[1] !== null && hit[1] !== undefined) {
+        rows.push({
+          name: se.name,
+          color: se.color,
+          value: hit[1],
+          unit: se.unit,
+          decimals: se.decimals,
+        });
+        if (at === null) at = hit[0];
+      }
+    });
+    return {
+      t: at === null ? t : at,
+      x: L.X(at === null ? t : at),
+      rows,
+      from,
+    };
+  };
+
+  const core = {
+    parseSpan,
+    addSpan,
+    startOf,
+    windowOf,
+    bucketEnd,
+    autoPeriod,
+    niceStep,
+    bound,
+    yScale,
+    timeTicks,
+    tickLabel,
+    thin,
+    stackBars,
+    bucketOf,
+    bucketMs,
+    centre,
+    layout,
+    draw,
+    readAt,
+    fmtNum,
+    esc,
+    SHORT_TERM,
+  };
+
+  /* ══ data ═════════════════════════════════════════════════════════════════════ */
+
+  /* Statistics from the recorder, shared by every chart on the page. A request
+     waits one moment for others that cover the same window, period and kinds,
+     then goes out with all their ids at once. Answers are kept per id: until the
+     window's last bucket can no longer change for windows in the past, else
+     until the next bucket closes (and at most a few minutes). */
+  const data = (() => {
+    const kept = new Map(); // key → { until, rows }
+    const waiting = new Map(); // key → promise of rows
+    let queue = [];
+    let scheduled = false;
+    const MAX_KEPT = 400;
+    const unitsKey = (u) => JSON.stringify(u || {});
+    const keyOf = (id, a, b, period, types, units) =>
+      [id, a, b, period, types.join(","), unitsKey(units)].join("|");
+    const freshness = (b, period, now) => {
+      const step = STEP[period] || HOUR;
+      // Closed: the last bucket ended a while ago, and the recorder has written it.
+      if (b <= now - step - 15 * MIN) return Infinity;
+      const next = Math.ceil(now / step) * step;
+      const soon =
+        period === "5minute" ? 5 * MIN : period === "hour" ? 15 * MIN : HOUR;
+      return Math.min(now + soon, next + 2 * MIN);
+    };
+    const trim = () => {
+      if (kept.size <= MAX_KEPT) return;
+      // Forget the oldest answers first (a Map keeps the order they came in).
+      for (const k of kept.keys()) {
+        kept.delete(k);
+        if (kept.size <= MAX_KEPT * 0.8) break;
+      }
+    };
+    const flush = () => {
+      scheduled = false;
+      const groups = new Map();
+      for (const q of queue) {
+        const g = [
+          q.a,
+          q.b,
+          q.period,
+          q.types.join(","),
+          unitsKey(q.units),
+        ].join("|");
+        if (!groups.has(g))
+          groups.set(g, {
+            hass: q.hass,
+            a: q.a,
+            b: q.b,
+            period: q.period,
+            types: q.types,
+            units: q.units,
+            items: [],
+          });
+        groups.get(g).items.push(q);
+      }
+      queue = [];
+      groups.forEach((g) => {
+        const ids = [...new Set(g.items.map((q) => q.id))];
+        let call;
+        try {
+          call = Promise.resolve(
+            g.hass.callWS({
+              type: "recorder/statistics_during_period",
+              start_time: new Date(g.a).toISOString(),
+              end_time: new Date(g.b).toISOString(),
+              statistic_ids: ids,
+              period: g.period,
+              types: g.types,
+              units: g.units || { energy: "kWh", power: "kW" },
+            }),
+          );
+        } catch (e) {
+          call = Promise.reject(e);
+        }
+        call.then(
+          (res) => {
+            const now = Date.now();
+            g.items.forEach((q) => {
+              const rows = (res && res[q.id]) || [];
+              kept.delete(q.key);
+              kept.set(q.key, { until: freshness(g.b, g.period, now), rows });
+              q.resolve(rows);
+            });
+            trim();
+          },
+          (err) => g.items.forEach((q) => q.reject(err)),
+        );
+      });
+    };
+    const statistics = (hass, id, a, b, period, types, units) => {
+      const key = keyOf(id, a, b, period, types, units);
+      const k = kept.get(key);
+      if (k && k.until > Date.now()) return Promise.resolve(k.rows);
+      if (waiting.has(key)) return waiting.get(key);
+      const p = new Promise((resolve, reject) => {
+        queue.push({
+          hass,
+          id,
+          a,
+          b,
+          period,
+          types,
+          units,
+          key,
+          resolve,
+          reject,
+        });
+        if (!scheduled) {
+          scheduled = true;
+          Promise.resolve().then(flush);
+        }
+      }).finally(() => waiting.delete(key));
+      waiting.set(key, p);
+      return p;
+    };
+    // When kept answers for a window go stale, so a chart can ask again then.
+    const nextChange = (a, b, period, now) =>
+      freshness(b, period, now || Date.now());
+    const forget = () => kept.clear();
+    return { statistics, nextChange, forget, _kept: kept };
+  })();
+
+  /* One series' points [[t, v], …] from the recorder: the mean (lines, areas) or
+     the change per bucket (bars), placed at the bucket's middle. */
+  const statPoints = async (hass, se, a, b, period) => {
+    const kind = se.stat || (se.type === "bar" ? "change" : "mean");
+    // Ask from the bucket the window starts in, so the first bar is whole.
+    const a0 =
+      period === "5minute" || period === "hour"
+        ? Math.floor(a / STEP[period]) * STEP[period]
+        : startOf(
+            a,
+            period === "month" ? "month" : period === "week" ? "week" : "day",
+          );
+    const rows = await data.statistics(
+      hass,
+      se.entity,
+      a0,
+      b,
+      period,
+      [kind],
+      se.units,
+    );
+    const k = se.scale === undefined ? 1 : +se.scale;
+    return rows.map((r) => {
+      const t0 =
+        typeof r.start === "number" ? r.start : new Date(r.start).getTime();
+      const t1 = r.end
+        ? typeof r.end === "number"
+          ? r.end
+          : new Date(r.end).getTime()
+        : bucketEnd(t0, period);
+      const v = r[kind];
+      return [(t0 + t1) / 2, v === null || v === undefined ? null : v * k];
+    });
+  };
+
+  /* ══ the card ═════════════════════════════════════════════════════════════════ */
+
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const TYPES = ["line", "area", "bar"];
+  const PALETTE = [
+    "#f5b83d",
+    "#4c7cf3",
+    "#8be36a",
+    "#b07cf0",
+    "#5ac8fa",
+    "#f0742e",
+    "#ff8a80",
+    "#8e8e93",
+  ];
+
+  /* Settings checked once, with errors in words the card editor shows. */
+  const normalise = (config) => {
+    if (!config || typeof config !== "object")
+      throw new Error("The chart needs settings.");
+    const series = config.series;
+    if (!Array.isArray(series) || !series.length)
+      throw new Error(
+        "Add at least one series: an entity, or data from a function.",
+      );
+    const out = series.map((s, i) => {
+      if (!s || typeof s !== "object")
+        throw new Error(`Series ${i + 1} is empty.`);
+      if (!s.entity && !s.data)
+        throw new Error(
+          `Series ${i + 1} needs an entity (a statistic) or data.`,
+        );
+      const type = s.type || "line";
+      if (!TYPES.includes(type))
+        throw new Error(
+          `Series ${i + 1}: type is one of ${TYPES.join(", ")}, not "${type}".`,
+        );
+      let fn = null;
+      if (s.data) {
+        try {
+          fn = new AsyncFunction(
+            "hass",
+            "start",
+            "end",
+            "entity",
+            "ctx",
+            String(s.data),
+          );
+        } catch (e) {
+          throw new Error(
+            `Series ${i + 1}: its data function doesn't read as JavaScript (${e.message}).`,
+          );
+        }
+      }
+      return {
+        ...s,
+        type,
+        name: s.name || s.entity || `Series ${i + 1}`,
+        color: s.color || PALETTE[i % PALETTE.length],
+        axis: s.axis === "right" ? "right" : "left",
+        fn,
+      };
+    });
+    if (config.span && !parseSpan(config.span))
+      throw new Error(
+        `span "${config.span}" isn't a length of time like 24h, 7d or 1y.`,
+      );
+    if (config.offset && !parseSpan(config.offset))
+      throw new Error(
+        `offset "${config.offset}" isn't a length of time like -1d or +6h.`,
+      );
+    return { ...config, series: out };
+  };
+
+  const STYLE = `
+    :host{display:block}
+    ha-card{display:block;background:var(--ha-card-background,var(--card-background-color,#1c1c1e));border-radius:var(--ha-card-border-radius,18px);border:none;box-shadow:none;padding:14px 16px 12px;color:var(--primary-text-color,#e5e5e7);font-family:var(--ha-font-family-body,Roboto,sans-serif);overflow:hidden}
+    .head{display:flex;align-items:baseline;gap:8px;min-height:0;margin-bottom:6px}
+    .head:empty{display:none}
+    .title{font-size:15px;font-weight:600}
+    .value{margin-left:auto;font-size:15px;font-weight:600;white-space:nowrap}
+    .plot{position:relative;touch-action:pan-y;-webkit-tap-highlight-color:transparent;user-select:none}
+    .msg{display:flex;align-items:center;justify-content:center;font-size:13px;color:var(--secondary-text-color,#8e8e93);text-align:center;padding:0 12px}
+    .tip{position:absolute;top:0;pointer-events:none;background:var(--sei-chart-tip,rgba(44,44,46,.96));color:var(--primary-text-color,#fff);border-radius:10px;padding:7px 9px;font-size:12px;line-height:1.45;white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,.35);z-index:2}
+    .tip b{font-weight:600}
+    .tip i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+    .cross{position:absolute;top:0;width:1px;pointer-events:none;background:var(--secondary-text-color,#8e8e93);opacity:.7}
+    .legend{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:6px;font-size:12px;color:var(--secondary-text-color,#c7c7cc)}
+    .legend button{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:5px;min-height:24px}
+    .legend button[aria-pressed=false]{opacity:.4}
+    .legend i{display:inline-block;width:10px;height:10px;border-radius:3px}
+    .legend i.l{height:3px;border-radius:2px;width:14px}
+  `;
+
+  class SolarChartCard extends HTMLElement {
+    constructor() {
+      super();
+      this._hidden = new Set();
+      this._pts = null;
+      this._width = 0;
+      this._visible = true;
+      this._gen = 0;
+    }
+    static getStubConfig() {
+      return { span: "24h", series: [{ entity: "", type: "area" }] };
+    }
+    setConfig(config) {
+      const c = normalise(config);
+      const changed = JSON.stringify(config) !== JSON.stringify(this._raw);
+      this._raw = config;
+      this._config = c;
+      if (changed) {
+        this._pts = null;
+        this._error = null;
+        this._hidden = new Set(
+          c.series.map((s, i) => (s.hidden ? i : -1)).filter((i) => i >= 0),
+        );
+        this._load();
+      }
+    }
+    set hass(h) {
+      const first = !this._hass;
+      this._hass = h;
+      if (first) this._load();
+      else if (this._header) this._paintHead();
+    }
+    get hass() {
+      return this._hass;
+    }
+    getCardSize() {
+      return Math.ceil(((this._config && this._config.height) || 200) / 50) + 1;
+    }
+    getGridOptions() {
+      return { columns: 12, min_columns: 4 };
+    }
+    connectedCallback() {
+      if (!this.shadowRoot) this._build();
+      try {
+        this._ro = new ResizeObserver((entries) => {
+          const w = Math.floor(entries[0].contentRect.width);
+          if (w && w !== this._width) {
+            this._width = w;
+            this._paint();
+          }
+        });
+        this._ro.observe(this._plotEl);
+      } catch (x) {}
+      try {
+        // Charts below the fold ask for their data as they come near.
+        this._io = new IntersectionObserver(
+          (entries) => {
+            const v = entries.some((e) => e.isIntersecting);
+            if (v && !this._visible) {
+              this._visible = true;
+              if (this._stale) this._load();
+            } else this._visible = v;
+          },
+          { rootMargin: "300px 0px" },
+        );
+        this._io.observe(this);
+        this._visible = false;
+        this._stale = true;
+      } catch (x) {}
+      this._onVis = () => {
+        if (!document.hidden && this._stale) this._load();
+      };
+      document.addEventListener("visibilitychange", this._onVis);
+      if (this._config && this._hass && !this._pts) this._load();
+    }
+    disconnectedCallback() {
+      if (this._ro) this._ro.disconnect();
+      if (this._io) this._io.disconnect();
+      document.removeEventListener("visibilitychange", this._onVis);
+      clearTimeout(this._timer);
+    }
+    _build() {
+      this.attachShadow({ mode: "open" });
+      this.shadowRoot.innerHTML = `<style>${STYLE}</style><ha-card><div class="head"></div><div class="plot"></div><div class="legend"></div></ha-card>`;
+      this._header = this.shadowRoot.querySelector(".head");
+      this._plotEl = this.shadowRoot.querySelector(".plot");
+      this._legendEl = this.shadowRoot.querySelector(".legend");
+      const read = (ev) => this._read(ev);
+      this._plotEl.addEventListener("pointermove", (ev) => {
+        if (ev.pointerType === "mouse") read(ev);
+      });
+      this._plotEl.addEventListener("pointerdown", (ev) => {
+        if (ev.pointerType !== "mouse") read(ev);
+      });
+      this._plotEl.addEventListener("pointerleave", (ev) => {
+        if (ev.pointerType === "mouse") this._hideTip();
+      });
+      this._legendEl.addEventListener("click", (ev) => {
+        const btn = (ev.composedPath ? ev.composedPath() : [ev.target]).find(
+          (n) => n && n.dataset && n.dataset.i !== undefined,
+        );
+        if (!btn) return;
+        const i = +btn.dataset.i;
+        if (this._hidden.has(i)) this._hidden.delete(i);
+        else this._hidden.add(i);
+        this._paint();
+      });
+    }
+    _height() {
+      return Math.max(80, +((this._config && this._config.height) || 200));
+    }
+    _period(se, a, b) {
+      const c = this._config;
+      const asked = se.period || c.period;
+      return asked && asked !== "auto"
+        ? asked
+        : autoPeriod(a, b, se.type === "bar");
+    }
+    /* Ask for every series' points; draw when they're in. Only while on screen
+       and the page is shown: otherwise it waits and asks on return. */
+    async _load() {
+      const c = this._config,
+        h = this._hass;
+      if (!c || !h || !this.isConnected) return;
+      if (
+        !this._visible ||
+        (typeof document !== "undefined" && document.hidden)
+      ) {
+        this._stale = true;
+        return;
+      }
+      this._stale = false;
+      clearTimeout(this._timer);
+      const gen = ++this._gen;
+      const now = Date.now();
+      const [a, b] = windowOf(c, now);
+      this._window = [a, b];
+      let next = Infinity;
+      try {
+        const pts = await Promise.all(
+          c.series.map(async (se) => {
+            if (se.fn) {
+              const ctx = {
+                hass: h,
+                start: a,
+                end: b,
+                SolarPeriod: root.SolarPeriod,
+                SolarDash: root.SolarDash,
+                core,
+              };
+              const entity = se.entity ? h.states[se.entity] : undefined;
+              const r = await se.fn(h, new Date(a), new Date(b), entity, ctx);
+              const k = se.scale === undefined ? 1 : +se.scale;
+              const got = Array.isArray(r)
+                ? r
+                    .filter((p) => Array.isArray(p) && Number.isFinite(+p[0]))
+                    .map((p) => [
+                      +p[0],
+                      p[1] === null || p[1] === undefined || p[1] === ""
+                        ? null
+                        : +p[1] * k,
+                    ])
+                    .sort((x, y) => x[0] - y[0])
+                : [];
+              return { pts: centre(got, se.align, se.bucket), period: null };
+            }
+            const period = this._period(se, a, b);
+            next = Math.min(next, data.nextChange(a, b, period, now));
+            return { pts: await statPoints(h, se, a, b, period), period };
+          }),
+        );
+        if (gen !== this._gen) return;
+        this._pts = pts;
+        this._error = null;
+      } catch (e) {
+        if (gen !== this._gen) return;
+        this._error =
+          (e && (e.message || e.code)) || "The recorder didn't answer.";
+        next = Date.now() + 30e3;
+      }
+      // Functions are asked again on a clock; statistics when theirs change.
+      const every =
+        (parseSpan(c.update_interval) &&
+          addSpan(0, parseSpan(c.update_interval)) - 0) ||
+        5 * MIN;
+      if (c.series.some((s) => s.fn)) next = Math.min(next, Date.now() + every);
+      if (Number.isFinite(next))
+        this._timer = setTimeout(
+          () => this._load(),
+          Math.max(10e3, next - Date.now()),
+        );
+      this._paint();
+    }
+    _model() {
+      const c = this._config;
+      const cs = (() => {
+        try {
+          return getComputedStyle(this);
+        } catch (x) {
+          return null;
+        }
+      })();
+      const v = (n, f) => (cs && cs.getPropertyValue(n).trim()) || f;
+      return {
+        id: this._uid || (this._uid = ++SolarChartCard.n),
+        window: this._window,
+        now: c.now === false ? null : Date.now(),
+        axes: c.axes || {},
+        locale:
+          (this._hass && this._hass.locale && this._hass.locale.language) ||
+          undefined,
+        label: c.title || "Chart",
+        theme: {
+          font: +c.font_size || 11,
+          axis: v("--sei-chart-axis", "#8e8e93"),
+          grid: v("--sei-chart-grid", "rgba(142,142,147,.25)"),
+          now: v("--sei-chart-now", v("--primary-text-color", "#ffffff")),
+        },
+        series: c.series.map((se, i) => ({
+          ...se,
+          pts: (this._pts && this._pts[i] && this._pts[i].pts) || [],
+          period: (this._pts && this._pts[i] && this._pts[i].period) || null,
+          hidden: this._hidden.has(i),
+        })),
+      };
+    }
+    _paintHead() {
+      const c = this._config;
+      if (!c || !this._header) return;
+      let value = "";
+      const vi = c.series.findIndex((s) => s.show_value);
+      if (vi >= 0 && this._pts && this._pts[vi]) {
+        const se = c.series[vi];
+        const now = Date.now();
+        const pts = this._pts[vi].pts.filter((p) => p[1] !== null);
+        // The bar whose bucket has begun, or the last point of a line so far.
+        const bk =
+          se.type === "bar"
+            ? bucketOf({ period: this._pts[vi].period, pts })
+            : null;
+        const lead = (q) =>
+          bk === null
+            ? 0
+            : (typeof bk === "string" ? bucketEnd(q[0], bk) - q[0] : bk) / 2;
+        let p = null;
+        for (const q of pts)
+          if (q[0] - lead(q) <= now + (bk === null ? 5 * MIN : 0)) p = q;
+        if (p)
+          value = `<span class="value" style="color:${esc(se.color)}">${esc(fmtNum(p[1], se.decimals))}${se.unit ? " " + esc(se.unit) : ""}</span>`;
+      }
+      this._header.innerHTML =
+        (c.title ? `<span class="title">${esc(c.title)}</span>` : "") + value;
+    }
+    _paint() {
+      if (!this._plotEl || !this._config) return;
+      cancelAnimationFrame(this._raf);
+      this._raf = requestAnimationFrame(() => this._paintNow());
+    }
+    _paintNow() {
+      const c = this._config;
+      const H = this._height();
+      this._paintHead();
+      const W = this._width || this._plotEl.clientWidth || 0;
+      if (!W) return;
+      if (this._error) {
+        this._plotEl.innerHTML = `<div class="msg" style="height:${H}px">${esc(this._error)}</div>`;
+        return;
+      }
+      if (!this._pts) {
+        this._plotEl.innerHTML = `<div class="msg" style="height:${H}px">Loading…</div>`;
+        return;
+      }
+      const model = this._model();
+      if (
+        !model.series.some((s) =>
+          s.pts.some((p) => p[1] !== null && p[1] !== undefined),
+        )
+      ) {
+        this._plotEl.innerHTML = `<div class="msg" style="height:${H}px">${esc(c.empty || "Nothing recorded for this time yet.")}</div>`;
+      } else {
+        const L = layout(model, W, H);
+        this._L = L;
+        this._M = model;
+        this._plotEl.innerHTML =
+          draw(model, L) +
+          `<div class="cross" hidden></div><div class="tip" hidden></div>`;
+      }
+      if (c.legend === false) this._legendEl.innerHTML = "";
+      else
+        this._legendEl.innerHTML = c.series
+          .map((s, i) =>
+            s.legend === false
+              ? ""
+              : `<button type="button" data-i="${i}" aria-pressed="${!this._hidden.has(i)}"><i class="${s.type === "bar" || s.type === "area" ? "" : "l"}" style="background:${esc(s.color)}"></i>${esc(s.name)}</button>`,
+          )
+          .join("");
+    }
+    _read(ev) {
+      if (!this._L || this._config.tooltip === false) return;
+      const box = this._plotEl.getBoundingClientRect();
+      const x = ev.clientX - box.left;
+      const r = readAt(this._M, this._L, x);
+      const tip = this._plotEl.querySelector(".tip"),
+        cross = this._plotEl.querySelector(".cross");
+      if (!tip || !cross) return;
+      if (!r || !r.rows.length) return this._hideTip();
+      const when = new Date(r.t);
+      const span = this._window[1] - this._window[0];
+      const fmtT = (o, t) => {
+        const d = t === undefined ? when : new Date(t);
+        try {
+          return new Intl.DateTimeFormat(this._M.locale, o).format(d);
+        } catch (x) {
+          return d.toLocaleString();
+        }
+      };
+      const hm = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+      // A bar's whole bucket (10:00–11:00, a day, a month); a line's moment.
+      const width = r.from ? r.from[1] - r.from[0] : 0;
+      let head;
+      if (r.from && width >= 27 * DAY)
+        head = fmtT({ month: "long", year: "numeric" }, r.from[0]);
+      else if (r.from && width >= 0.9 * DAY)
+        head = fmtT(
+          { weekday: "short", day: "numeric", month: "short" },
+          r.from[0],
+        );
+      else if (r.from) head = `${fmtT(hm, r.from[0])}–${fmtT(hm, r.from[1])}`;
+      else
+        head =
+          span > 92 * DAY
+            ? fmtT({ day: "numeric", month: "short", year: "numeric" })
+            : span > 2 * DAY
+              ? fmtT({
+                  weekday: "short",
+                  day: "numeric",
+                  month: "short",
+                  ...hm,
+                })
+              : fmtT(hm);
+      tip.innerHTML =
+        `<div style="opacity:.7">${esc(head)}</div>` +
+        r.rows
+          .map(
+            (w) =>
+              `<div><i style="background:${esc(w.color)}"></i>${esc(w.name)} <b>${esc(fmtNum(w.value, w.decimals))}${w.unit ? " " + esc(w.unit) : ""}</b></div>`,
+          )
+          .join("");
+      tip.hidden = false;
+      cross.hidden = false;
+      cross.style.left = `${Math.round(r.x)}px`;
+      cross.style.top = `${this._L.plot.y}px`;
+      cross.style.height = `${this._L.plot.h}px`;
+      // beside the line, on whichever side has room
+      const tw = tip.offsetWidth || 120;
+      const left = r.x + 12 + tw > this._L.width ? r.x - 12 - tw : r.x + 12;
+      tip.style.left = `${Math.max(0, Math.round(left))}px`;
+      tip.style.top = `${Math.round(this._L.plot.y)}px`;
+    }
+    _hideTip() {
+      const tip = this._plotEl && this._plotEl.querySelector(".tip"),
+        cross = this._plotEl && this._plotEl.querySelector(".cross");
+      if (tip) tip.hidden = true;
+      if (cross) cross.hidden = true;
+    }
+  }
+  SolarChartCard.n = 0;
+
+  root.SolarGraph = {
+    v: VER,
+    core,
+    data,
+    statPoints,
+    normalise,
+    Card: SolarChartCard,
+  };
+  try {
+    if (
+      root.customElements &&
+      !root.customElements.get("solar-energy-insights-chart")
+    ) {
+      root.customElements.define("solar-energy-insights-chart", SolarChartCard);
+      root.customCards = root.customCards || [];
+      root.customCards.push({
+        type: "solar-energy-insights-chart",
+        name: "Solar chart",
+        description:
+          "Lines, areas and bars over time, from the recorder's statistics or a function.",
+        preview: false,
+      });
+    }
+  } catch (x) {}
+})(typeof window !== "undefined" ? window : globalThis);
