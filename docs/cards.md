@@ -442,7 +442,8 @@ the card's own width with text at its real size, so it reads the same on a
 phone and a wide screen; a tap or hover reads every series at that moment, and
 the legend hides and shows series. Charts on a page that ask for the same time
 share one request, closed periods are kept rather than fetched again, and a
-chart below the fold waits until it comes near.
+chart below the fold waits until it comes near. Raw history is fetched once and
+then only what is new.
 
 <details>
 <summary>YAML</summary>
@@ -480,21 +481,24 @@ series:
 
 </details>
 
-| Option                                             | What it does                                                                                                                                                   |
-| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `span`, `start`, `offset`                          | The time shown, as above. Calendar units follow your time zone and summer time.                                                                                |
-| `period`                                           | `5minute`, `hour`, `day`, `week` or `month`; by default from the span and type.                                                                                |
-| `height`, `font_size`                              | The plot's height and its labels' size, in pixels.                                                                                                             |
-| `axes.left`, `axes.right`                          | `unit`, `min`, `max` (a number, or `~n` for at least n), `decimals`, `show`.                                                                                   |
-| `legend`, `tooltip`, `now`                         | `false` hides the legend, the tap readout or the line at the current time.                                                                                     |
-| `update_interval`                                  | How often series from a function are asked again; 5 minutes by default.                                                                                        |
-| series `stat`                                      | `mean`, `min`, `max` or `change`; `change` for bars, `mean` for the rest.                                                                                      |
-| series `color`, `width`, `dash`, `fill`, `opacity` | How it's drawn; `dash` as in SVG, `"4 4"`.                                                                                                                     |
-| series `scale`                                     | Multiplies every value: `-1` to draw use below the line, `1000` for watts.                                                                                     |
-| series `data`                                      | A function body given `hass`, `start`, `end`, `entity` and `ctx`, returning `[[time, value], …]`. It may `await`, and `ctx` has `SolarPeriod` and `SolarDash`. |
-| series `align`, `bucket`                           | Where a function's points sit in their bar: `start`, `end` or the middle.                                                                                      |
-| series `hidden`, `legend`                          | Start hidden, or leave it out of the legend.                                                                                                                   |
-| series `show`                                      | `false` leaves the series out, for templates that switch series.                                                                                               |
+| Option                                             | What it does                                                                                                                                                                           |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `span`, `start`, `offset`                          | The time shown, as above. Calendar units follow your time zone and summer time.                                                                                                        |
+| `period`                                           | `5minute`, `hour`, `day`, `week` or `month`; by default from the span and type.                                                                                                        |
+| `height`, `font_size`                              | The plot's height and its labels' size, in pixels.                                                                                                                                     |
+| `axes.left`, `axes.right`                          | `unit`, `min`, `max` (a number, or `~n` for at least n), `decimals`, `show`.                                                                                                           |
+| `legend`, `tooltip`, `now`                         | `false` hides the legend, the tap readout or the line at the current time.                                                                                                             |
+| `update_interval`                                  | How often series from a function are asked again; 5 minutes by default.                                                                                                                |
+| series `stat`                                      | `mean`, `min`, `max` or `change`; `change` for bars, `mean` for the rest.                                                                                                              |
+| series `source`                                    | `statistics` (the default) or `history`: every recorded state, not averaged, as steps that take each new state as it comes. Older than the recorder keeps states, it shows statistics. |
+| series `entity` as a list                          | Adds the entities up, e.g. two strings as one roof.                                                                                                                                    |
+| series `units`                                     | What power and energy are shown in: `{ power: W }`; kW and kWh by default.                                                                                                             |
+| series `color`, `width`, `dash`, `fill`, `opacity` | How it's drawn; `dash` as in SVG, `"4 4"`.                                                                                                                                             |
+| series `scale`                                     | Multiplies every value: `-1` to draw use below the line, `1000` for watts.                                                                                                             |
+| series `data`                                      | A function body given `hass`, `start`, `end`, `entity` and `ctx`, returning `[[time, value], …]`. It may `await`, and `ctx` has `SolarPeriod` and `SolarDash`.                         |
+| series `align`, `bucket`                           | Where a function's points sit in their bar: `start`, `end` or the middle.                                                                                                              |
+| series `hidden`, `legend`                          | Start hidden, or leave it out of the legend.                                                                                                                                           |
+| series `show`                                      | `false` leaves the series out, for templates that switch series.                                                                                                                       |
 
 Theme variables `--sei-chart-axis`, `--sei-chart-grid`, `--sei-chart-now` and
 `--sei-chart-tip` change its colours. The chart is its own script,
