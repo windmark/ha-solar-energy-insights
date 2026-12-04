@@ -3960,7 +3960,6 @@
 
   FORMS.glance = {
     schema: [
-      { name: "house_power", selector: { entity: { domain: "sensor" } } },
       { name: "battery_power", selector: { entity: { domain: "sensor" } } },
       { name: "invert_battery", selector: { boolean: {} } },
       { name: "live", selector: { boolean: {} } },
@@ -3978,7 +3977,6 @@
       },
     ],
     labels: {
-      house_power: "The house's power, for the Now tile",
       battery_power: "The battery's power, positive while charging",
       invert_battery: "The battery's power is positive while discharging",
       live: "Show the live power under the tiles",
@@ -4008,7 +4006,7 @@
   defineCard(
     "solar-energy-insights-glance",
     "Solar at a glance",
-    "Now, tonight and the next day as three tiles in one row, with the live power under them.",
+    "The battery, tonight and the solar as three tiles in one row, with the live power under them.",
     function (states, hass) {
       const el = this;
       const cfg = el._config || {};
@@ -4046,109 +4044,209 @@
       const soc = num(summary?.attributes?.soc ?? val(ENT.soc || ""));
       const solarW = watts(ENT.solar_power);
       const gridW = watts(ENT.grid_power);
-      const houseW = watts(cfg.house_power);
       const batW0 = watts(cfg.battery_power);
       // Charging is positive unless the sensor says otherwise.
       const batW = batW0 === null ? null : cfg.invert_battery ? -batW0 : batW0;
       const LIVE = 50;
 
-      // Now: the house's power and where it comes from, or the battery.
-      const battery = row("Battery");
-      let nowValue, nowNote;
-      if (houseW !== null) {
-        const sun = (solarW || 0) > LIVE,
-          imp = (gridW || 0) > LIVE,
-          out = batW !== null && batW < -LIVE;
-        nowValue = glanceWatts(houseW);
-        nowNote = imp
-          ? sun
-            ? "solar + grid"
-            : "on the grid"
-          : out
-            ? sun
-              ? "solar + battery"
-              : "on battery"
-            : sun
-              ? (gridW || 0) < -LIVE
-                ? "on solar, exporting"
-                : batW !== null && batW > LIVE
-                  ? "on solar, charging"
-                  : "on solar"
-              : "house";
-      } else {
-        nowValue =
-          soc === null ? "–" : Math.round(soc) + '<span class="u"> %</span>';
-        nowNote = battery?.main || "battery";
-      }
-
-      // Tonight: the grid it will need, or what is left at sunrise.
+      // Three tiles that follow the battery through the day: what it holds,
+      // how far it carries the house tonight, and the sun that fills it.
+      // A thin bar along each tile's bottom draws its number.
       const night = plan.night;
+      const charge = plan.charge || {};
+      const now = Date.now();
+      const at = (iso) => (iso ? new Date(iso).getTime() : null);
+      const pctBar = (v) => Math.max(0, Math.min(100, Math.round(v || 0)));
+      const sym =
+        { EUR: "€", GBP: "£", USD: "$" }[hass?.config?.currency] || "€";
+      const hour = new Date().getHours();
+      const tomorrow = phase !== "day" && hour >= 12;
+      const daytime = phase === "day";
+
+      // Battery: its charge, and where today's sun takes it.
+      const battery = row("Battery");
+      const peak =
+        daytime && charge.peak_pct !== null && charge.peak_pct !== undefined
+          ? pctBar(charge.peak_pct)
+          : null;
+      const bValue =
+        soc === null ? "–" : Math.round(soc) + '<span class="u"> %</span>';
+      const bNote =
+        daytime && charge.full_at
+          ? `full ~${hm(charge.full_at)}`
+          : peak !== null && soc !== null && peak > soc + 1
+            ? `peaks at ${peak} % today`
+            : battery?.main || "";
+      const bBar = { fill: [[pctBar(soc), C.ok]], ghost: peak };
+
+      // Tonight: when the battery runs out, and the grid after it.
       const tonightRow = row("Tonight");
       let tValue = "–",
-        tNote = "learning your nights";
+        tNote = "learning your nights",
+        tBar = { fill: [] };
       if (night) {
         const typ = night.typical || {};
+        const start = Math.max(now, at(plan.sunset) || now);
+        const end = at(plan.sunrise) || start;
+        const span = Math.max(end - start, 1);
+        const cost = plan.costs?.night_grid;
+        const grid = `${(+(typ.grid_kwh || 0)).toFixed(1)} kWh grid${
+          cost ? ` · ${sym}${(+cost).toFixed(2)}` : ""
+        }`;
         if (night.outlook === "grid") {
-          tValue = kwhText(typ.grid_kwh);
-          const cost = plan.costs?.night_grid;
-          const already =
-            typ.reserve_at && new Date(typ.reserve_at).getTime() <= Date.now();
-          const sym =
-            { EUR: "€", GBP: "£", USD: "$" }[hass?.config?.currency] || "€";
-          tNote = already
-            ? "on the grid now"
-            : `grid from ${hm(typ.reserve_at)}${
-                cost ? ` · ${sym}${(+cost).toFixed(2)}` : ""
-              }`;
+          const out = at(typ.reserve_at);
+          if (out !== null && out <= now) {
+            tValue = "Grid";
+            tNote = `${grid} until sunrise`;
+            tBar = { fill: [[100, ENERGY_COLOURS.grid]] };
+          } else {
+            const covered = pctBar(((out - start) / span) * 100);
+            tValue = hm(typ.reserve_at);
+            tNote = `then ${grid}`;
+            tBar = {
+              fill: [
+                [covered, C.ok],
+                [100 - covered, ENERGY_COLOURS.grid],
+              ],
+            };
+          }
         } else if (night.outlook === "borderline") {
           tValue = `${night.lasting}<span class="u">/${night.nights}</span>`;
           tNote = "recent nights last";
+          tBar = {
+            fill: [[pctBar((night.lasting / (night.nights || 1)) * 100), C.ok]],
+          };
         } else {
-          tValue = kwhText(typ.spare_kwh);
-          tNote = "spare at sunrise";
+          tValue = hm(plan.sunrise);
+          tNote = `till sunrise · ${(+(typ.spare_kwh || 0)).toFixed(
+            1,
+          )} kWh spare`;
+          tBar = { fill: [[100, C.ok]] };
         }
       }
 
-      // The next day: Solcast's total and when the battery fills.
-      const hour = new Date().getHours();
-      const tomorrow = phase !== "day" && hour >= 12;
-      const nextRow =
-        row("Today", "Tomorrow") || (phase === "day" ? battery : null);
+      // Solar: today's so far against Solcast, or tomorrow's forecast.
       const fc = num(
         val((tomorrow ? ENT.solcast_tomorrow : ENT.solcast_today) || ""),
       );
-      const charge = plan.charge || {};
-      const nValue = kwhText(
-        fc ?? (tomorrow ? null : plan.day?.pv_kwh ?? null),
-      );
-      const nNote = charge.full_at
-        ? `full ~${hm(charge.full_at)}`
-        : charge.peak_pct !== undefined && charge.peak_pct !== null
-          ? `peaks at ${Math.round(charge.peak_pct)} %`
-          : "";
+      const forecast = fc ?? (tomorrow ? null : plan.day?.pv_kwh ?? null);
+      const hours = (window.__sei || {}).todayH;
+      const madeToday =
+        hours && hours.r && hours.r.solar
+          ? hours.r.solar.reduce((s, v) => s + (v || 0), 0)
+          : null;
+      const n1 = (v) => (v >= 10 ? Math.round(v) : (+v).toFixed(1));
+      let sLabel, sValue, sNote, sBar;
+      if (!tomorrow && madeToday !== null) {
+        sLabel = "Solar today";
+        sValue = `${n1(madeToday)}<span class="u">${
+          forecast ? ` / ${n1(forecast)}` : ""
+        } kWh</span>`;
+        sNote = forecast
+          ? `${pctBar((madeToday / forecast) * 100)} % of the forecast`
+          : "made so far";
+        sBar = {
+          fill: [
+            [
+              forecast ? pctBar((madeToday / forecast) * 100) : 0,
+              ENERGY_COLOURS.solar,
+            ],
+          ],
+          ghost: forecast ? 100 : null,
+        };
+      } else {
+        sLabel = tomorrow ? "Tomorrow" : "Today";
+        sValue = kwhText(forecast);
+        sNote = charge.full_at
+          ? `battery full ~${hm(charge.full_at)}`
+          : charge.peak_pct !== null && charge.peak_pct !== undefined
+            ? `battery peaks at ${pctBar(charge.peak_pct)} %`
+            : "forecast";
+        sBar = { fill: [[pctBar(charge.peak_pct), ENERGY_COLOURS.solar]] };
+      }
+      // Today's hours, read once for this card and the Today's energy card.
+      if (!tomorrow && hass?.callWS) {
+        const W2 = window.__sei || (window.__sei = {});
+        const d0 = new Date();
+        const day = `${d0.getFullYear()}-${String(d0.getMonth() + 1).padStart(
+          2,
+          "0",
+        )}-${String(d0.getDate()).padStart(2, "0")}`;
+        if (
+          (!W2.todayH || W2.todayH.day !== day || now - W2.todayH.t > 300e3) &&
+          !W2.todayHP
+        ) {
+          delete G().hourlyP[day];
+          W2.todayHP = window.SolarDash.loadHourly(hass, day)
+            .then((r) => {
+              W2.todayH = { day, t: Date.now(), r };
+            })
+            .finally(() => {
+              W2.todayHP = null;
+              (W2.listeners || []).forEach((f) => f());
+            });
+        }
+      }
 
       const tap = cfg.tap !== "none";
-      const tile = (kind, label, value, note, tone, jump) =>
+      const bar = (b) =>
+        `<div class="b">${
+          b.ghost ? `<i class="gh" style="width:${b.ghost}%"></i>` : ""
+        }${b.fill
+          .filter((f) => f[0] > 0)
+          .map((f) => `<i style="width:${f[0]}%;background:${f[1]}"></i>`)
+          .join("")}</div>`;
+      const ICONS = {
+        battery:
+          '<rect x="6" y="3" width="12" height="18" rx="2"/><path d="M10 1h4"/>',
+        night: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
+        solar:
+          '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5"/>',
+      };
+      const tile = (kind, colour, label, value, note, tone, b, jump) =>
         `<div class="t" ${
           tap ? `data-jump="${jump}"` : ""
-        } style="background:${tint(kind)};${tap ? "cursor:pointer" : ""}">
-          <div class="l">${label}</div>
+        } style="background:${tint(kind === "solar" ? "day" : kind)};${
+          tap ? "cursor:pointer" : ""
+        }">
+          <svg class="i" viewBox="0 0 24 24" fill="none" stroke="${colour}" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">${
+            ICONS[kind]
+          }</svg>
+          <div class="l" style="color:${colour}">${label}</div>
           <div class="v">${value}</div>
           <div class="n" style="color:${
             TONE[tone] || TONE.neutral
           }">${note}</div>
-          <div class="s">${scene(kind, { height: 34 })}</div></div>`;
-      const nowKind =
-        phase === "day" ? "day" : phase === "evening" ? "dusk" : "night";
+          ${bar(b)}</div>`;
       const tiles =
-        tile(nowKind, "Now", nowValue, nowNote, battery?.tone, "battery") +
-        tile("night", "Tonight", tValue, tNote, tonightRow?.tone, "sunrise") +
         tile(
-          "morning",
-          tomorrow ? "Tomorrow" : "Today",
-          nValue,
-          nNote,
-          nextRow?.tone,
+          "battery",
+          C.ok,
+          "Battery",
+          bValue,
+          bNote,
+          battery?.tone,
+          bBar,
+          "battery",
+        ) +
+        tile(
+          "night",
+          "#a9b8ef",
+          "Tonight",
+          tValue,
+          tNote,
+          tonightRow?.tone,
+          tBar,
+          "sunrise",
+        ) +
+        tile(
+          "solar",
+          ENERGY_COLOURS.solar,
+          sLabel,
+          sValue,
+          sNote,
+          (row("Today", "Tomorrow") || {}).tone,
+          sBar,
           "forecast",
         );
 
@@ -4180,12 +4278,17 @@
       return `<style>
         .w{container-type:inline-size;display:grid;gap:8px}
         .g{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-        .t{border-radius:18px;padding:12px 12px 0;overflow:hidden;display:flex;flex-direction:column;min-width:0;white-space:normal}
-        .l{font-size:10px;letter-spacing:.1em;text-transform:uppercase;font-weight:600;color:var(--secondary-text-color,#c7c7cc)}
-        .v{font-size:clamp(20px,6.5cqw,44px);font-weight:600;line-height:1.1;margin-top:6px;color:var(--primary-text-color,#fff)}
+        .t{position:relative;border-radius:18px;padding:12px 12px 12px;overflow:hidden;display:flex;flex-direction:column;min-width:0;min-height:112px;box-sizing:border-box;white-space:normal}
+        .i{display:none;position:absolute;top:14px;right:14px;width:22px;height:22px;opacity:.9}
+        @container (min-width:560px){.t{padding:16px 18px;min-height:150px;border-radius:20px}.i{display:block}}
+        .l{font-size:10px;letter-spacing:.1em;text-transform:uppercase;font-weight:600}
+        .v{font-size:clamp(20px,5.5cqw,40px);font-weight:600;line-height:1.1;margin-top:6px;color:var(--primary-text-color,#fff)}
         .u{font-size:.5em;font-weight:500;color:var(--secondary-text-color,#c7c7cc)}
-        .n{font-size:clamp(11px,2.6cqw,14px);line-height:1.3;margin-top:2px}
-        .s{margin:auto -12px 0;padding-top:8px;line-height:0}
+        .n{font-size:clamp(11px,2.4cqw,14px);line-height:1.3;margin-top:3px}
+        .b{position:relative;display:flex;height:6px;border-radius:3px;background:#ffffff14;overflow:hidden;margin-top:auto;flex:none}
+        .b i{display:block;height:100%}
+        .b .gh{position:absolute;left:0;top:0;background:var(--secondary-text-color,#c7c7cc);opacity:.2}
+        .n{margin-bottom:10px}
         .live{display:grid;gap:8px}
         .c{background:var(--ha-card-background,var(--card-background-color,#1c1c1e));border-radius:12px;padding:7px 10px;font-size:11px;color:var(--secondary-text-color,#8e8e93)}
         .c b{display:block;font-size:14px;font-weight:600;color:var(--primary-text-color,#fff)}
