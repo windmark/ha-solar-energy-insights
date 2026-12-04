@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.31.0] - 2026-12-04
+
 ### Changed
 
 - Solar at a glance follows the battery through the day: its charge and when it fills, the time it runs out tonight and the grid after it, and today's solar against the forecast. Each tile draws its number as a thin bar instead of a picture, which looked broken on wide screens. The house's power option is gone, as the Now tile is.
