@@ -4057,7 +4057,8 @@
       const now = Date.now();
       const at = (iso) => (iso ? new Date(iso).getTime() : null);
       const pctBar = (v) => Math.max(0, Math.min(100, Math.round(v || 0)));
-      const sym = { EUR: "€", GBP: "£", USD: "$" }[hass?.config?.currency] || "€";
+      const sym =
+        { EUR: "€", GBP: "£", USD: "$" }[hass?.config?.currency] || "€";
       const hour = new Date().getHours();
       const tomorrow = phase !== "day" && hour >= 12;
       const daytime = phase === "day";
@@ -4128,7 +4129,7 @@
       const fc = num(
         val((tomorrow ? ENT.solcast_tomorrow : ENT.solcast_today) || ""),
       );
-      const forecast = fc ?? (tomorrow ? null : (plan.day?.pv_kwh ?? null));
+      const forecast = fc ?? (tomorrow ? null : plan.day?.pv_kwh ?? null);
       const hours = (window.__sei || {}).todayH;
       const madeToday =
         hours && hours.r && hours.r.solar
@@ -4145,7 +4146,12 @@
           ? `${pctBar((madeToday / forecast) * 100)} % of the forecast`
           : "made so far";
         sBar = {
-          fill: [[forecast ? pctBar((madeToday / forecast) * 100) : 0, ENERGY_COLOURS.solar]],
+          fill: [
+            [
+              forecast ? pctBar((madeToday / forecast) * 100) : 0,
+              ENERGY_COLOURS.solar,
+            ],
+          ],
           ghost: forecast ? 100 : null,
         };
       } else {
@@ -4193,8 +4199,7 @@
       const ICONS = {
         battery:
           '<rect x="6" y="3" width="12" height="18" rx="2"/><path d="M10 1h4"/>',
-        night:
-          '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
+        night: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
         solar:
           '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5"/>',
       };
@@ -4209,7 +4214,9 @@
           }</svg>
           <div class="l" style="color:${colour}">${label}</div>
           <div class="v">${value}</div>
-          <div class="n" style="color:${TONE[tone] || TONE.neutral}">${note}</div>
+          <div class="n" style="color:${
+            TONE[tone] || TONE.neutral
+          }">${note}</div>
           ${bar(b)}</div>`;
       const tiles =
         tile(
