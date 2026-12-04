@@ -19,7 +19,7 @@
    screen. */
 (function (root) {
   "use strict";
-  const VER = 2;
+  const VER = 3;
   if (root.SolarGraph && root.SolarGraph.v >= VER) return;
 
   const MIN = 60e3,
@@ -1740,6 +1740,439 @@
   }
   SolarChartCard.n = 0;
 
+  /* ══ energy flow (Sankey) ═════════════════════════════════════════════════════ */
+
+  /* Where each kWh came from and went to, from a day's totals: solar (y), house
+     (h), grid import (i) and export (e), battery charged (bc) and discharged
+     (bd). Export is solar first, then battery; charging is solar first, then
+     grid; the house gets what's left of each. Rows are split one by one and
+     added up, so a sunny day doesn't hide a dark one in the same month. */
+  const energyFlows = (rows) => {
+    const f = { s2h: 0, s2b: 0, s2e: 0, g2h: 0, g2b: 0, b2h: 0, b2e: 0 };
+    (Array.isArray(rows) ? rows : [rows]).forEach((r) => {
+      if (!r) return;
+      const n = (k) => Math.max(0, +r[k] || 0);
+      const y = n("y"),
+        e = n("e"),
+        bc = n("bc"),
+        bd = n("bd"),
+        i = n("i");
+      const s2e = Math.min(e, y),
+        b2e = Math.min(e - s2e, bd);
+      const s2b = Math.min(bc, y - s2e),
+        g2b = Math.min(bc - s2b, i);
+      f.s2e += s2e;
+      f.b2e += b2e;
+      f.s2b += s2b;
+      f.g2b += g2b;
+      f.s2h += Math.max(0, y - s2e - s2b);
+      f.b2h += Math.max(0, bd - b2e);
+      f.g2h += Math.max(0, i - g2b);
+    });
+    const house = f.s2h + f.g2h + f.b2h,
+      solar = f.s2h + f.s2b + f.s2e;
+    return {
+      ...f,
+      solar,
+      house,
+      // Self-sufficiency: the share of the house's use that didn't come from the grid
+      autarky: house > 0 ? 1 - f.g2h / house : null,
+      // Self-use: the share of solar kept rather than sold
+      selfUse: solar > 0 ? (f.s2h + f.s2b) / solar : null,
+    };
+  };
+
+  /* A two-column Sankey: sources on the left, uses on the right, each node as
+     tall as its total, each flow a band from one to the other. Bands leave a
+     source in the order of their targets and arrive in the order of their
+     sources, so they don't cross more than they must. Small nodes get room for
+     their label. */
+  const sankey = (left, right, flows, width, height, opts) => {
+    const o = opts || {};
+    const gap = o.gap || 12,
+      minH = o.minLabel || 30,
+      nodeW = o.nodeW || 10;
+    const labelW = o.labelW || 92;
+    const xL = labelW,
+      xR = width - labelW - nodeW;
+    const live = flows.filter((f) => f.value > 1e-9);
+    const total = (id, side) =>
+      live
+        .filter((f) => (side === "l" ? f.from : f.to) === id)
+        .reduce((s, f) => s + f.value, 0);
+    const col = (nodes, side) =>
+      nodes
+        .map((n) => ({ ...n, side, value: total(n.id, side) }))
+        .filter((n) => n.value > 1e-9);
+    const L = col(left, "l"),
+      R = col(right, "r");
+    // One scale for both sides, after giving small nodes room for a label
+    const scaleFor = (ns) => {
+      const sum = ns.reduce((s, n) => s + n.value, 0) || 1;
+      let room = height - gap * Math.max(0, ns.length - 1),
+        rest = sum;
+      let k = room / sum;
+      for (let pass = 0; pass < 3; pass++) {
+        const small = ns.filter((n) => n.value * k < minH);
+        room = height - gap * Math.max(0, ns.length - 1) - small.length * minH;
+        rest = sum - small.reduce((s, n) => s + n.value, 0);
+        k = rest > 0 ? Math.max(0, room) / rest : k;
+      }
+      return k;
+    };
+    const k = Math.min(scaleFor(L), scaleFor(R));
+    const place = (ns, x) => {
+      const slots = ns.map((n) => Math.max(n.value * k, minH));
+      const used = slots.reduce((s, v) => s + v, 0) + gap * (ns.length - 1);
+      let y = Math.max(0, (height - used) / 2);
+      ns.forEach((n, j) => {
+        n.h = Math.max(n.value * k, 2);
+        n.slot = slots[j];
+        n.y = y + (slots[j] - n.h) / 2;
+        n.x = x;
+        y += slots[j] + gap;
+      });
+    };
+    place(L, xL);
+    place(R, xR);
+    const at = (ns, id) => ns.find((n) => n.id === id);
+    const li = (id) => L.findIndex((n) => n.id === id),
+      ri = (id) => R.findIndex((n) => n.id === id);
+    const bands = live
+      .filter((f) => at(L, f.from) && at(R, f.to))
+      .map((f) => ({ ...f, w: f.value * k }));
+    L.forEach((n) => {
+      let y = n.y;
+      bands
+        .filter((b) => b.from === n.id)
+        .sort((a, b) => ri(a.to) - ri(b.to))
+        .forEach((b) => {
+          b.y0 = y + b.w / 2;
+          y += b.w;
+        });
+    });
+    R.forEach((n) => {
+      let y = n.y;
+      bands
+        .filter((b) => b.to === n.id)
+        .sort((a, b) => li(a.from) - li(b.from))
+        .forEach((b) => {
+          b.y1 = y + b.w / 2;
+          y += b.w;
+        });
+    });
+    bands.forEach((b) => {
+      const x0 = xL + nodeW,
+        x1 = xR,
+        cx = (x0 + x1) / 2;
+      b.d = `M${r1(x0)} ${r1(b.y0)}C${r1(cx)} ${r1(b.y0)} ${r1(cx)} ${r1(
+        b.y1,
+      )} ${r1(x1)} ${r1(b.y1)}`;
+    });
+    return { left: L, right: R, bands, k, nodeW, width, height };
+  };
+
+  const fmtKwh = (v) =>
+    v >= 1000
+      ? Math.round(v).toLocaleString("en-GB")
+      : v >= 100
+        ? v.toFixed(0)
+        : v.toFixed(1);
+
+  /* The Sankey as SVG markup; `hot` is the index of a band to bring forward. */
+  const drawSankey = (S, opts) => {
+    const o = opts || {};
+    const unit = o.unit === undefined ? "kWh" : o.unit;
+    const font = o.font || 12;
+    const fmt = o.format || fmtKwh;
+    let s = "";
+    S.bands.forEach((b, i) => {
+      const op =
+        o.hot === undefined || o.hot === null ? 0.4 : o.hot === i ? 0.75 : 0.12;
+      s += `<path data-i="${i}" d="${b.d}" fill="none" stroke="${esc(
+        b.color,
+      )}" stroke-opacity="${op}" stroke-width="${r1(
+        Math.max(1.5, b.w),
+      )}"><title>${esc(b.label || "")}: ${esc(fmt(b.value))} ${esc(
+        unit,
+      )}</title></path>`;
+    });
+    const label = (n, x, anchor) =>
+      `<text x="${r1(x)}" y="${r1(
+        n.y + n.h / 2 - 2,
+      )}" text-anchor="${anchor}" font-size="${font}" fill="${
+        o.text || "#e5e5e7"
+      }">${esc(n.label)}</text>` +
+      `<text x="${r1(x)}" y="${r1(
+        n.y + n.h / 2 + font,
+      )}" text-anchor="${anchor}" font-size="${font - 1}" fill="${
+        o.sub || "#8e8e93"
+      }">${esc(fmt(n.value))} ${esc(unit)}</text>`;
+    S.left.forEach((n) => {
+      s +=
+        `<rect x="${r1(n.x)}" y="${r1(n.y)}" width="${S.nodeW}" height="${r1(
+          n.h,
+        )}" rx="2" fill="${esc(n.color)}"/>` + label(n, n.x - 8, "end");
+    });
+    S.right.forEach((n) => {
+      s +=
+        `<rect x="${r1(n.x)}" y="${r1(n.y)}" width="${S.nodeW}" height="${r1(
+          n.h,
+        )}" rx="2" fill="${esc(n.color)}"/>` +
+        label(n, n.x + S.nodeW + 8, "start");
+    });
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${
+      S.width
+    }" height="${S.height}" viewBox="0 0 ${S.width} ${
+      S.height
+    }" role="img" aria-label="${esc(
+      o.label || "Energy flow",
+    )}" style="display:block;overflow:visible">${s}</svg>`;
+  };
+
+  const FLOW_COLOURS = {
+    solar: "#f5b83d",
+    grid: "#b07cf0",
+    battery: "#8be36a",
+    house: "#4c7cf3",
+  };
+  // The energy model's nodes and bands, coloured by where the energy came from.
+  const energySankey = (F, width, height, colours, opts) => {
+    const C = { ...FLOW_COLOURS, ...(colours || {}) };
+    const left = [
+      { id: "solar", label: "Solar", color: C.solar },
+      { id: "grid", label: "Grid", color: C.grid },
+      { id: "battery", label: "Battery", color: C.battery },
+    ];
+    const right = [
+      { id: "house", label: "Home", color: C.house },
+      { id: "battery", label: "Battery", color: C.battery },
+      { id: "grid", label: "Sold", color: C.grid },
+    ];
+    const band = (from, to, value, label) => ({
+      from,
+      to,
+      value,
+      color: C[from],
+      label,
+    });
+    const flows = [
+      band("solar", "house", F.s2h, "Solar → home"),
+      band("solar", "battery", F.s2b, "Solar → battery"),
+      band("solar", "grid", F.s2e, "Solar → sold"),
+      band("grid", "house", F.g2h, "Grid → home"),
+      band("grid", "battery", F.g2b, "Grid → battery"),
+      band("battery", "house", F.b2h, "Battery → home"),
+      band("battery", "grid", F.b2e, "Battery → sold"),
+    ];
+    return sankey(left, right, flows, width, height, opts);
+  };
+
+  const FLOW_STYLE = `
+    :host{display:block}
+    ha-card{display:block;background:var(--ha-card-background,var(--card-background-color,#1c1c1e));border-radius:var(--ha-card-border-radius,18px);border:none;box-shadow:none;padding:16px 18px 14px;color:var(--primary-text-color,#e5e5e7);font-family:var(--ha-font-family-body,Roboto,sans-serif);overflow:hidden}
+    .head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+    .title{font-size:17px;font-weight:500}
+    .when{margin-left:auto;font-size:12px;color:var(--secondary-text-color,#8e8e93)}
+    .stats{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 12px}
+    .stats span{background:var(--sei-chip,#2c2c2e);border-radius:12px;padding:3px 10px;font-size:12px;color:var(--secondary-text-color,#c7c7cc)}
+    .stats b{font-weight:600;color:var(--primary-text-color,#fff)}
+    .plot{position:relative;-webkit-tap-highlight-color:transparent}
+    .plot path{cursor:pointer}
+    .note{min-height:18px;margin-top:6px;font-size:12px;color:var(--secondary-text-color,#8e8e93);text-align:center}
+    .msg{font-size:12px;color:var(--secondary-text-color,#8e8e93);padding:8px 0}
+  `;
+
+  /* custom:solar-energy-insights-flow — where the energy came from and went to,
+     as a Sankey. By default it follows the History page's day, week, month or
+     year (input_select.solar_history_period and input_datetime.solar_day),
+     reading each day's totals from window.SolarPeriod. `data` instead is a
+     function body given (hass, ctx) that returns totals { y, h, i, e, bc, bd }
+     or a list of them. */
+  class SolarFlowCard extends HTMLElement {
+    constructor() {
+      super();
+      this._width = 0;
+      this._hot = null;
+    }
+    static getStubConfig() {
+      return { title: "Energy flow" };
+    }
+    setConfig(config) {
+      const c = { ...(config || {}) };
+      if (c.data) {
+        try {
+          c.fn = new AsyncFunction("hass", "ctx", String(c.data));
+        } catch (e) {
+          throw new Error(`data doesn't read as JavaScript (${e.message}).`);
+        }
+      }
+      this._config = c;
+      this._key = null;
+      this._hot = null;
+      if (this._hass) this._update();
+    }
+    set hass(h) {
+      this._hass = h;
+      this._update();
+    }
+    getCardSize() {
+      return 5;
+    }
+    getGridOptions() {
+      return { columns: 12, min_columns: 6 };
+    }
+    connectedCallback() {
+      if (!this.shadowRoot) {
+        this.attachShadow({ mode: "open" });
+        this.shadowRoot.innerHTML = `<style>${FLOW_STYLE}</style><ha-card><div class="head"><span class="title"></span><span class="when"></span></div><div class="stats"></div><div class="plot"></div><div class="note"></div></ha-card>`;
+        const q = (s) => this.shadowRoot.querySelector(s);
+        this._titleEl = q(".title");
+        this._whenEl = q(".when");
+        this._statsEl = q(".stats");
+        this._plotEl = q(".plot");
+        this._noteEl = q(".note");
+        this._plotEl.addEventListener("click", (ev) => {
+          const path = (ev.composedPath ? ev.composedPath() : [ev.target]).find(
+            (n) => n && n.getAttribute && n.getAttribute("data-i") !== null,
+          );
+          const i = path ? +path.getAttribute("data-i") : null;
+          this._hot = i === this._hot ? null : i;
+          this._paint();
+        });
+      }
+      try {
+        this._ro = new ResizeObserver((e) => {
+          const w = Math.floor(e[0].contentRect.width);
+          if (w && w !== this._width) {
+            this._width = w;
+            this._paint();
+          }
+        });
+        this._ro.observe(this._plotEl);
+      } catch (x) {}
+      this._tick = setInterval(() => {
+        this._key = null;
+        this._update();
+      }, 120e3);
+      this._update();
+    }
+    disconnectedCallback() {
+      if (this._ro) this._ro.disconnect();
+      clearInterval(this._tick);
+    }
+    // Totals for what's shown, and a label for when; null while loading.
+    async _totals() {
+      const c = this._config,
+        h = this._hass;
+      const SP = root.SolarPeriod;
+      if (c.fn) {
+        const r = await c.fn(h, {
+          SolarPeriod: SP,
+          SolarDash: root.SolarDash,
+          core,
+        });
+        return { rows: r, when: c.when || "" };
+      }
+      if (!SP || !SP.ready || !SP.ready()) return null;
+      const S = SP.sel(h.states);
+      const L = SP.labels ? SP.labels(S) : {};
+      const host = {
+        requestUpdate: () => ((this._key = null), this._update()),
+      };
+      const rows = SP.daysSync(h, S.start, S.upto, host);
+      if (!rows) return null;
+      return { rows: Object.values(rows), when: L.label || S.start };
+    }
+    async _update() {
+      const c = this._config,
+        h = this._hass;
+      if (!c || !h || !this._plotEl) return;
+      // Ask again when the page's period or day changes, or every two minutes.
+      const key = [
+        "input_select.solar_history_period",
+        "input_datetime.solar_day",
+      ]
+        .map((id) => h.states[id] && h.states[id].state)
+        .join("|");
+      if (key === this._key) return;
+      this._key = key;
+      const gen = (this._gen = (this._gen || 0) + 1);
+      try {
+        const T = await this._totals();
+        if (gen !== this._gen) return;
+        if (!T) {
+          this._F = null;
+          this._msg = "Loading…";
+          this._key = null;
+          clearTimeout(this._retry);
+          this._retry = setTimeout(() => this._update(), 1000);
+        } else {
+          this._F = energyFlows(T.rows);
+          this._when = T.when;
+          this._msg =
+            this._F.solar + this._F.house > 0
+              ? null
+              : "Nothing recorded for this time.";
+        }
+      } catch (e) {
+        if (gen !== this._gen) return;
+        this._F = null;
+        this._msg = (e && e.message) || "Couldn't read the totals.";
+      }
+      this._hot = null;
+      this._paint();
+    }
+    _paint() {
+      const c = this._config;
+      if (!this._plotEl || !c) return;
+      this._titleEl.textContent =
+        c.title === undefined ? "Energy flow" : c.title;
+      this._whenEl.textContent = this._when || "";
+      const F = this._F;
+      if (!F || this._msg) {
+        this._statsEl.innerHTML = "";
+        this._plotEl.innerHTML = `<div class="msg">${esc(
+          this._msg || "Loading…",
+        )}</div>`;
+        this._noteEl.textContent = "";
+        return;
+      }
+      const pct = (v) => (v === null ? "–" : Math.round(v * 100) + " %");
+      this._statsEl.innerHTML =
+        c.stats === false
+          ? ""
+          : `<span>Self-sufficient <b>${pct(
+              F.autarky,
+            )}</b></span><span>Solar kept <b>${pct(F.selfUse)}</b></span>`;
+      const W = this._width || this._plotEl.clientWidth || 0;
+      if (!W) return;
+      const H = Math.max(140, +c.height || 220);
+      const S = energySankey(F, W, H, c.colors, {
+        labelW: Math.min(96, Math.max(70, W * 0.24)),
+      });
+      this._S = S;
+      let cs = null;
+      try {
+        cs = getComputedStyle(this);
+      } catch (x) {}
+      const v = (n, f) => (cs && cs.getPropertyValue(n).trim()) || f;
+      this._plotEl.innerHTML = drawSankey(S, {
+        hot: this._hot,
+        text: v("--primary-text-color", "#e5e5e7"),
+        sub: v("--secondary-text-color", "#8e8e93"),
+        label: `Energy flow, ${this._when || ""}`,
+      });
+      const b = this._hot !== null ? S.bands[this._hot] : null;
+      this._noteEl.textContent = b
+        ? `${b.label}: ${fmtKwh(b.value)} kWh · ${Math.round(
+            (b.value / (b.from === "solar" ? F.solar : F.house || 1)) * 100,
+          )} % of ${b.from === "solar" ? "solar" : "home use"}`
+        : "Tap a flow for its share";
+    }
+  }
+  Object.assign(core, { energyFlows, sankey, drawSankey, energySankey });
+
   data.history = history.get;
   data.forgetHistory = history.forget;
   root.SolarGraph = {
@@ -1749,6 +2182,7 @@
     statPoints,
     normalise,
     Card: SolarChartCard,
+    FlowCard: SolarFlowCard,
   };
   try {
     if (
@@ -1762,6 +2196,20 @@
         name: "Solar chart",
         description:
           "Lines, areas and bars over time, from the recorder's statistics or a function.",
+        preview: false,
+      });
+    }
+    if (
+      root.customElements &&
+      !root.customElements.get("solar-energy-insights-flow")
+    ) {
+      root.customElements.define("solar-energy-insights-flow", SolarFlowCard);
+      root.customCards = root.customCards || [];
+      root.customCards.push({
+        type: "solar-energy-insights-flow",
+        name: "Energy flow",
+        description:
+          "Where the energy came from and went to, as a Sankey, for the History page's day, week, month or year.",
         preview: false,
       });
     }

@@ -22,6 +22,7 @@ settings in the visual editor; every setting is optional.
 | [Today's energy](#todays-energy)                       | Where the house's power came from, and the solar's        |
 | [Solar pages](#solar-pages)                            | Buttons between a dashboard's pages                       |
 | [Solar chart](#solar-chart)                            | Any statistic over time, as lines, areas or bars          |
+| [Energy flow](#energy-flow)                            | Where the energy came from and went to, as a Sankey       |
 
 The pictures are drawn from a recorded morning by `scripts/screenshots.py`.
 
@@ -504,6 +505,41 @@ Theme variables `--sei-chart-axis`, `--sei-chart-grid`, `--sei-chart-now` and
 `--sei-chart-tip` change its colours. The chart is its own script,
 `solar-chart.js`, with its parts on `window.SolarGraph`: `core` lays out and
 draws without a page, and `data` asks the recorder for every chart at once.
+
+## Energy flow
+
+Where the energy came from and went to, as a Sankey: solar, grid and battery on
+the left; home, battery and what was sold on the right. Each band is as thick as
+its kWh; tap one for its share. Above it, how self-sufficient the home was and
+how much of the solar was kept rather than sold.
+
+By default it follows the History page's day, week, month or year
+(`input_select.solar_history_period` and `input_datetime.solar_day`). Periods
+are split day by day and added up, so a sunny day doesn't hide a dark one.
+Export counts as solar before battery, and charging as solar before grid.
+
+<details>
+<summary>YAML</summary>
+
+```yaml
+type: custom:solar-energy-insights-flow
+title: Energy flow
+height: 220
+# Optional: totals of your own instead of the History page's period.
+# A function body given hass and ctx, returning { y, h, i, e, bc, bd }
+# (solar, home, grid import, export, battery charged, discharged) or a list.
+# data: return { y: 12, h: 9, i: 2, e: 4, bc: 3, bd: 2 }
+# when: Today
+```
+
+</details>
+
+| Option            | What it does                                                         |
+| ----------------- | -------------------------------------------------------------------- |
+| `title`, `height` | The heading and the diagram's height in pixels.                      |
+| `stats`           | `false` hides self-sufficiency and solar kept.                       |
+| `colors`          | `solar`, `grid`, `battery`, `house`.                                 |
+| `data`, `when`    | Totals from a function instead of the History page, and their label. |
 
 ## Tints and scenes
 
