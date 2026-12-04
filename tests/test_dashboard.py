@@ -13,7 +13,7 @@ from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
 from custom_components.solar_energy_insights import const
 from custom_components.solar_energy_insights.dashboard import (
-    SCRIPT,
+    SCRIPTS,
     URL_BASE,
     async_register_frontend,
     comparisons,
@@ -135,28 +135,31 @@ async def test_the_script_is_served_and_loaded_on_every_page(
     paths = home.http.async_register_static_paths.await_args.args[0]
     assert paths[0].url_path == URL_BASE
     assert paths[0].path.endswith("frontend")
-    add.assert_called_once()
-    url = add.call_args.args[1]
-    # The address carries the script's fingerprint, so every new copy is fetched.
+    urls = [call.args[1] for call in add.call_args_list]
+    # Each address carries its script's fingerprint, so every new copy is fetched.
     import hashlib
     from pathlib import Path
 
-    script = (
+    folder = (
         Path(__file__).parent.parent
         / "custom_components/solar_energy_insights/frontend"
-        / SCRIPT
     )
-    fingerprint = hashlib.sha256(script.read_bytes()).hexdigest()[:12]
-    assert url == f"{URL_BASE}/{SCRIPT}?v={fingerprint}"
+
+    def fingerprint(name: str) -> str:
+        return hashlib.sha256((folder / name).read_bytes()).hexdigest()[:12]
+
+    expected = [f"{URL_BASE}/{name}?v={fingerprint(name)}" for name in SCRIPTS]
+    assert urls == expected
 
 
-def test_the_shipped_script_carries_nothing_of_one_home() -> None:
+@pytest.mark.parametrize("name", SCRIPTS)
+def test_the_shipped_scripts_carry_nothing_of_one_home(name: str) -> None:
     from pathlib import Path
 
     script = (
         Path(__file__).parent.parent
         / "custom_components/solar_energy_insights/frontend"
-        / SCRIPT
+        / name
     ).read_text()
     for personal in ("ecoflow_powerocean", "pv_string_", "2026, 4, 8"):
         assert personal not in script
