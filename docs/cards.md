@@ -26,17 +26,18 @@ The pictures are drawn from a recorded morning by `scripts/screenshots.py`.
 
 ## Solar at a glance
 
-Now, tonight and the next day as three tinted tiles that fit one row on a
-phone, with the live power under them. Now shows the house's power and what it
-runs on, or without a house sensor the battery; tonight the grid it will need,
-the nights that last, or what is left at sunrise; the next day Solcast's total
-and when the battery fills. Tap a tile to jump to the card that explains it.
+Three tiles that follow the battery through the day and fit one row on a phone:
+the **battery**'s charge and when it fills (or how high it gets today);
+**tonight**, the time it runs out and the grid after it, or how many recent
+nights would last, or the spare at sunrise; and the **solar**, today's so far
+against Solcast's forecast, or tomorrow's forecast in the evening. A thin bar
+along each tile's bottom draws its number. The live power can sit under them.
+Tap a tile to jump to the card that explains it.
 
 **In the card editor**
 
-- **The house's power** and **the battery's power**: optional, for the Now
-  tile and the live power. The battery's is taken as positive while charging,
-  unless told otherwise.
+- **The battery's power**: optional, for the live power; taken as positive
+  while charging, unless told otherwise.
 - **Show the live power under the tiles**
 - **Tapping a tile**: jump to the card that explains it, or nothing.
 
@@ -45,7 +46,6 @@ and when the battery fills. Tap a tile to jump to the card that explains it.
 
 ```yaml
 type: custom:solar-energy-insights-glance
-house_power: sensor.house_power # optional
 battery_power: sensor.battery_power # optional
 invert_battery: false
 live: true
