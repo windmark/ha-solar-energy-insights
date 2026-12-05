@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -11,7 +12,10 @@ import pytest
 from homeassistant.helpers.selector import selector
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+@pytest.mark.skipif(
+    shutil.which("node") is None and not os.environ.get("CI"),
+    reason="needs Node.js",
+)
 def test_every_editor_form_is_valid_for_home_assistant() -> None:
     script = Path(__file__).parent / "forms.mjs"
     result = subprocess.run(
