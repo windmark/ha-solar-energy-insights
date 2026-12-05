@@ -379,7 +379,7 @@ class Achievements:
             self.trophies = trophies
             self._computed_key = key
             self._announce(trophies)
-        self.view = self.as_dict()
+        self.view = self.as_dict(history)
 
     async def _learn_clear_sky(self, array: Array, days: list[date]) -> None:
         """What a clear sky would have given each day, for the array as it is
@@ -562,7 +562,8 @@ class Achievements:
             [*moments.stamp(found, now), *memory.moments], now
         )
 
-    def as_dict(self) -> dict[str, Any] | None:
+    def as_dict(self, history: list[DayFacts]) -> dict[str, Any] | None:
+        """The view, from the day facts just read (*history*)."""
         if self.trophies is None:
             return None
         today = dt_util.as_local(dt_util.utcnow()).date()
@@ -573,7 +574,6 @@ class Achievements:
             self.c.battery(as_reported=True).floor_pct,
             (self.c.price, self.c.feed_in),
         )
-        history = [DayFacts.from_dict(v) for _, v in sorted(self.memory.facts.items())]
         earned = [
             (b.badge.name, on) for b in self.trophies.badges for on in b.earned_on
         ]
