@@ -3,14 +3,13 @@ turned into the dashboard's rows. The wording is in core/summary.py."""
 
 from __future__ import annotations
 
-import statistics
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.util import dt as dt_util
 
 from .core.changes import Change
 from .core.summary import Facts, Summary, summarize
-from .serialize import costs
+from .serialize import charge_needed, costs, needed_for, usual_evening_kwh
 
 if TYPE_CHECKING:
     from .coordinator import InsightsCoordinator
@@ -42,7 +41,6 @@ def facts_for(c: InsightsCoordinator, p: Plan) -> Facts:
     battery = c.last_inputs.battery if c.last_inputs else None
     money = costs(p, c.price, c.feed_in)
     recent = c.recent_nights()
-    needed = p.needed
     currency = str(c.hass.config.currency or "EUR")
     return Facts(
         now=p.now,
@@ -56,9 +54,7 @@ def facts_for(c: InsightsCoordinator, p: Plan) -> Facts:
         recent_nights=recent.get("recent_nights"),
         recent_lasted=recent.get("recent_nights_lasted"),
         evening_budget=None if night is None else night.evening_budget_kwh,
-        usual_evening=None
-        if night is None
-        else round(float(statistics.median(o.evening_kwh for o in night.outcomes)), 2),
+        usual_evening=None if night is None else usual_evening_kwh(night),
         evening_used=c.evening_used_kwh,
         short_evenings=()
         if night is None
@@ -74,16 +70,8 @@ def facts_for(c: InsightsCoordinator, p: Plan) -> Facts:
         grid_kwh=None if night is None else round(night.typical.grid_kwh, 2),
         reserve_at=None if night is None else night.typical.reserve_at,
         heavy_at=None if night is None else night.heavy.reserve_at,
-        needed=None
-        if needed is None
-        else needed.heavy_pct
-        if needed.heavy_pct is not None
-        else p.charge_limit_pct,
-        needed_for=None
-        if needed is None
-        else "sunset"
-        if needed.at == p.sunset
-        else "now",
+        needed=charge_needed(p),
+        needed_for=needed_for(p),
         window_start=p.best_window.start if p.best_window else None,
         window_end=p.best_window.end if p.best_window else None,
         window_kwh=round(p.best_window.kwh, 2) if p.best_window else None,

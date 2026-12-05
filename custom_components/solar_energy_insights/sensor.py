@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import statistics
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -47,13 +46,9 @@ from .core.nights import days_covered
 from .core.plan import Outlook, Plan
 from .dashboard import configured_strings, history_start, own_sensor, string_kwp
 from .entity import ApplianceEntity, InsightsEntity
-from .serialize import costs
+from .serialize import charge_needed, costs, iso, needed_for, usual_evening_kwh
 from .strings import backfill_energy, energy_today, power_kw, repair_energy_sums
 from .summary import changed, summary_for
-
-
-def _iso(t: datetime | None) -> str | None:
-    return t.isoformat() if t else None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -105,7 +100,7 @@ SENSORS: tuple[InsightsSensorDescription, ...] = (
         device_class=SensorDeviceClass.TIMESTAMP,
         value_fn=lambda p: p.charge.full_at,
         attrs_fn=lambda p: {
-            "cloudy": _iso(p.charge.full_at_cloudy),
+            "cloudy": iso(p.charge.full_at_cloudy),
             "peak": round(p.charge.peak_pct),
             "peak_cloudy": round(p.charge.peak_pct_cloudy),
         },
@@ -150,19 +145,13 @@ SENSORS: tuple[InsightsSensorDescription, ...] = (
         suggested_display_precision=0,
         # When even a full battery falls short: 100 % and the shortfall, not
         # unknown, because that is the most useful thing it can say.
-        value_fn=lambda p: (
-            None
-            if p.needed is None
-            else p.needed.heavy_pct
-            if p.needed.heavy_pct is not None
-            else p.charge_limit_pct
-        ),
+        value_fn=charge_needed,
         attrs_fn=lambda p: (
             {}
             if p.needed is None
             else {
                 "at": p.needed.at.isoformat(),
-                "for": "sunset" if p.needed.at == p.sunset else "now",
+                "for": needed_for(p),
                 "typical_night": p.needed.typical_pct
                 if p.needed.typical_pct is not None
                 else p.charge_limit_pct,
@@ -193,7 +182,7 @@ SENSORS: tuple[InsightsSensorDescription, ...] = (
         device_class=SensorDeviceClass.TIMESTAMP,
         value_fn=lambda p: None if p.night is None else p.night.typical.reserve_at,
         attrs_fn=lambda p: (
-            {} if p.night is None else {"heavy_night": _iso(p.night.heavy.reserve_at)}
+            {} if p.night is None else {"heavy_night": iso(p.night.heavy.reserve_at)}
         ),
     ),
     InsightsSensorDescription(
@@ -222,7 +211,7 @@ SENSORS: tuple[InsightsSensorDescription, ...] = (
         device_class=SensorDeviceClass.TIMESTAMP,
         value_fn=lambda p: p.best_window.start if p.best_window else None,
         attrs_fn=lambda p: {
-            "end": _iso(p.best_window.end) if p.best_window else None,
+            "end": iso(p.best_window.end) if p.best_window else None,
             "spare_kwh": round(p.best_window.kwh, 2) if p.best_window else None,
         },
     ),
@@ -238,8 +227,8 @@ CLIPPING = InsightsSensorDescription(
     # With the battery as it runs by itself: what holding room for midday saves.
     value_fn=lambda p: round(p.surplus.clipped_kwh, 2),
     attrs_fn=lambda p: {
-        "from": _iso(p.surplus.clip_from),
-        "until": _iso(p.surplus.clip_until),
+        "from": iso(p.surplus.clip_from),
+        "until": iso(p.surplus.clip_until),
         "cloudy": round(p.surplus.clipped_cloudy_kwh, 2),
     },
     extra_fn=lambda _p, c: {"cap_kw": _r(c.export_cap_kw())},
@@ -672,9 +661,7 @@ def _evening(p: Plan, coordinator: InsightsCoordinator) -> dict[str, Any]:
     return {
         "budget_kwh": night.budget_kwh,
         "evening_budget_kwh": night.evening_budget_kwh,
-        "usual_evening_kwh": round(
-            float(statistics.median(o.evening_kwh for o in night.outcomes)), 2
-        ),
+        "usual_evening_kwh": usual_evening_kwh(night),
         "evening_used_kwh": coordinator.evening_used_kwh,
         "short_nights": [
             {

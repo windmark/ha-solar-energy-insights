@@ -8,7 +8,7 @@ from homeassistant.core import HomeAssistant
 
 from .coordinator import InsightsConfigEntry
 from .core.nights import days_covered
-from .serialize import backtest_dict, plan_dict
+from .serialize import backtest_dict, live_dict, plan_dict
 
 if TYPE_CHECKING:
     from .coordinator import InsightsCoordinator
@@ -53,22 +53,7 @@ async def async_get_config_entry_diagnostics(
             "mornings": len(coordinator.memory.memory.forecasts),
             "night_answers": len(coordinator.memory.memory.nights),
         },
-        "live": {
-            "nights": None
-            if coordinator.live_nights is None
-            else {
-                "count": coordinator.live_nights.nights,
-                "error_kwh": coordinator.live_nights.error_kwh,
-                "lasts_right": coordinator.live_nights.lasts_right,
-            },
-            "full_at": None
-            if coordinator.live_full is None
-            else {
-                "days": coordinator.live_full.days,
-                "error_minutes": coordinator.live_full.error_minutes,
-                "missed": coordinator.live_full.missed,
-            },
-        },
+        "live": live_dict(coordinator.live_nights, coordinator.live_full),
         "forecast_correction": {
             "active": coordinator.correction.active,
             "days": coordinator.correction.days,
