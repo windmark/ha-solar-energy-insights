@@ -336,7 +336,14 @@ class ReadingsMixin:
         if value is None:
             return self._limit_option(floor)
         now = dt_util.utcnow()
-        seen = [(t, v) for t, v in self.limits_seen if now - t <= LIMIT_WINDOW]
+        # A value counts while it was in force inside the window: until the
+        # next one took over, not from when it was set.
+        kept = self.limits_seen
+        seen = [
+            (t, v)
+            for k, (t, v) in enumerate(kept)
+            if k + 1 == len(kept) or now - kept[k + 1][0] <= LIMIT_WINDOW
+        ]
         if not seen or seen[-1][1] != value:
             seen.append((now, value))
         self.limits_seen = seen
