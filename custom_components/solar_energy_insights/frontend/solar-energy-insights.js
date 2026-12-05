@@ -5844,16 +5844,22 @@
   };
 
   /* ── Statistics ── */
+  // A request that never answers fails, so the chart says so instead of loading
+  // for good.
   const stats = (hass, ids, a, b, period, types, units) =>
-    hass.callWS({
-      type: "recorder/statistics_during_period",
-      start_time: new Date(a).toISOString(),
-      end_time: new Date(b).toISOString(),
-      statistic_ids: ids,
-      period,
-      types,
-      units: units || { power: "kW", energy: "kWh" },
-    });
+    window.SolarDash.within(
+      hass.callWS({
+        type: "recorder/statistics_during_period",
+        start_time: new Date(a).toISOString(),
+        end_time: new Date(b).toISOString(),
+        statistic_ids: ids,
+        period,
+        types,
+        units: units || { power: "kW", energy: "kWh" },
+      }),
+      45e3,
+      "The history",
+    );
   const tOf = (x) => (typeof x === "number" ? x : new Date(x).getTime());
 
   /* ── The chart ── */
