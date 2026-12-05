@@ -584,7 +584,7 @@ assert.ok(!/<rect [^>]*rx=/.test(plot.innerHTML), "the hidden bars are gone");
 // a tap shows the readout
 card._legendEl.listeners.click[0]({ target: { dataset: { i: "1" } } });
 await tick();
-plot.listeners.pointerdown[0]({
+plot.listeners.click[0]({
   pointerType: "touch",
   clientX: card._L.X(card._window[0] + 36e5),
 });
@@ -1030,7 +1030,9 @@ assert.ok(!rc._hidden.has(0) && !rc._hidden.has(1));
 await tick();
 // a tap shows the readout, a second tap on the same bar opens it
 const xOf = (k) => rc._L.X(rc._window[0] + k * 864e5 + 432e5);
-rc._plotEl.listeners.pointerdown[0]({ pointerType: "touch", clientX: xOf(1) });
+const touch = (k) =>
+  rc._plotEl.listeners.click[0]({ pointerType: "touch", clientX: xOf(k) });
+touch(1);
 assert.equal(opened, null, "the first tap only reads");
 assert.ok(
   rc._plotEl.querySelector(".tip").innerHTML.includes("Tap again to open"),
@@ -1039,19 +1041,19 @@ assert.ok(
   rc._plotEl.querySelector(".tip").innerHTML.includes("1.00–3.00"),
   "a band reads low–high",
 );
-rc._plotEl.listeners.pointerdown[0]({ pointerType: "touch", clientX: xOf(1) });
+touch(1);
 await tick();
 assert.equal(opened, "Day|day1", "the second tap opens that day");
 opened = null;
-rc._plotEl.listeners.pointerdown[0]({ pointerType: "touch", clientX: xOf(0) });
-rc._plotEl.listeners.pointerdown[0]({ pointerType: "touch", clientX: xOf(2) });
+touch(0);
+touch(2);
 assert.equal(opened, null, "a tap on another bar reads it instead");
-// a touch's click doesn't open; a mouse click does
-rc._plotEl.listeners.click[0]({ pointerType: "touch", clientX: xOf(2) });
-assert.equal(opened, null);
-rc._plotEl.listeners.click[0]({ pointerType: "mouse", clientX: xOf(2) });
+// a pan gives the browser no click: only a pointerdown, which does nothing
+assert.equal(rc._plotEl.listeners.pointerdown, undefined);
+// a mouse click opens at once
+rc._plotEl.listeners.click[0]({ pointerType: "mouse", clientX: xOf(0) });
 await tick();
-assert.equal(opened, "Day|day2");
+assert.equal(opened, "Day|day0");
 rc.disconnectedCallback();
 assert.throws(
   () => G.normalise({ rows: "return [", series: [{ field: "x" }] }),

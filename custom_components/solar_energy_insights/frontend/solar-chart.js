@@ -1654,32 +1654,35 @@
           read(ev);
         }
       });
-      this._plotEl.addEventListener("pointerdown", (ev) => {
-        if (ev.pointerType === "mouse") return;
+      // A click, not a pointerdown: none follows a pan, so scrolling the page
+      // over the chart neither reads nor opens it.
+      this._plotEl.addEventListener("click", (ev) => {
+        const tapFn = this._config.tapFn;
+        if (!this._L) return;
+        const mouse =
+          ev.pointerType === "mouse" || (!ev.pointerType && this._mouse);
+        // A mouse click opens at once, as does a tap without a readout to show
+        if (mouse || this._config.tooltip === false) {
+          if (!tapFn) return;
+          const r = readAt(
+            this._M,
+            this._L,
+            ev.clientX - this._plotEl.getBoundingClientRect().left,
+          );
+          if (r && r.rows.length) this._tap(r);
+          return;
+        }
+        // A tap shows the readout; the same bar again within a few seconds opens it
         const before = this._lastRead;
         const r = read(ev);
-        // The same bar tapped again within a few seconds: open it
         if (
           r &&
           before &&
           before.t === r.t &&
           Date.now() - before.at < 6000 &&
-          this._config.tapFn
+          tapFn
         )
           this._tap(r);
-      });
-      this._plotEl.addEventListener("click", (ev) => {
-        // Only a mouse click opens at once; a tap shows the readout first
-        if (!(ev.pointerType === "mouse" || (!ev.pointerType && this._mouse)))
-          return;
-        // Nothing to open: no tap set, or nothing drawn yet
-        if (!this._config.tapFn || !this._L) return;
-        const r = readAt(
-          this._M,
-          this._L,
-          ev.clientX - this._plotEl.getBoundingClientRect().left,
-        );
-        if (r && r.rows.length && this._config.tapFn) this._tap(r);
       });
       this._plotEl.addEventListener("pointerleave", (ev) => {
         if (ev.pointerType === "mouse") this._hideTip();
