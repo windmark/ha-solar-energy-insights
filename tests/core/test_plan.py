@@ -214,3 +214,34 @@ def test_the_plan_gives_the_time_the_sun_reaches_the_level_asked() -> None:
 
 def test_without_a_level_the_plan_gives_no_time() -> None:
     assert plan(inputs(21, 50)).solar_from is None
+
+
+@pytest.mark.parametrize(
+    ("evening", "hours"),
+    (
+        pytest.param(date(2026, 10, 24), 8, id="clocks go back"),
+        pytest.param(date(2026, 3, 28), 6, id="clocks go forward"),
+    ),
+)
+def test_the_late_night_counts_the_real_hours_on_a_clock_change(
+    evening: date, hours: int
+) -> None:
+    """From midnight to 07:00 is 8 real hours when the clocks go back and 6
+    when they go forward."""
+    morning = evening + timedelta(days=1)
+    result = plan(
+        PlanInputs(
+            now=at(evening, 21),
+            tz=TZ,
+            sunrise=at(morning, 7),
+            sunset=at(morning, 18),
+            battery=Battery(capacity_kwh=15.0, soc_pct=80, floor_pct=10.0),
+            pv=sunny(morning),
+            use=house_use(14, lambda _h: 1.0, evening),
+        )
+    )
+
+    assert result.night is not None
+    for outcome in result.night.outcomes:
+        assert outcome.evening_kwh == pytest.approx(3.0)
+        assert outcome.late_kwh == pytest.approx(hours)

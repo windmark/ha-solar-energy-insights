@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, time, timedelta, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from enum import StrEnum
 
 import numpy as np
@@ -471,7 +471,8 @@ def _used(i: PlanInputs, day: PastDay, start: datetime, end: datetime) -> float:
         return 0.0
     rate = _house(i, day.rate)
     step = timedelta(minutes=15)
-    total, t = 0.0, start
+    # Step in UTC: local wall-clock steps lose or gain an hour on clock-change nights.
+    total, t = 0.0, start.astimezone(UTC)
     while t < end:
         until = min(t + step, end)
         total += rate(t) * (until - t).total_seconds() / 3600
