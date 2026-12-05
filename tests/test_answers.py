@@ -320,6 +320,42 @@ async def test_a_turned_night_shows_what_it_was_since_when_and_why(
     assert all(c.was.outlook != before.state for c in coordinator.changes.values())
 
 
+async def test_a_turned_night_measures_the_house_against_its_recent_usual(
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Weeks ago 22:00 used 2 kWh; lately 0.5 kWh. A kWh in ten minutes is
+    0.9 kWh more than the recent usual."""
+
+    def lately(hour: int) -> float:
+        return 0.5 if hour == 22 else evening_load(hour)
+
+    def before(hour: int) -> float:
+        return 2.0 if hour == 22 else evening_load(hour)
+
+    weeks_ago = [DAY - timedelta(days=n) for n in range(40, 28, -1)]
+    await record_house(home, weeks_ago, before)
+    await record_house(home, recent(28), lately)
+    freezer.move_to(local(DAY, 22))
+    set_states(home, soc=90)
+    entry = await setup_entry(home)
+    coordinator = entry.runtime_data
+
+    freezer.tick(timedelta(minutes=10))
+    set_states(home, soc=25)
+    home.states.async_set(
+        "sensor.house_energy",
+        "1001.0",
+        {
+            "unit_of_measurement": "kWh",
+            "device_class": "energy",
+            "state_class": "total_increasing",
+        },
+    )
+    await coordinator.async_refresh()
+
+    assert coordinator.changes["tonight"].cause == "house used 0.9 kWh more than usual"
+
+
 async def test_a_night_turning_over_midnight_is_not_blamed_on_the_forecast(
     home: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
