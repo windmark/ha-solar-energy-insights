@@ -3370,24 +3370,36 @@
       const key = JSON.stringify(params);
       const cache = (W.scenarios = W.scenarios || {});
       const c = cache[key];
-      if ((!c || (!c.pending && Date.now() - c.t > 3600e3)) && hass?.callWS) {
+      // A failed replay is tried again after 5 s, then twice as long each time.
+      const age = c?.error ? c.retryS * 1000 : 3600e3;
+      if ((!c || (!c.pending && Date.now() - c.t > age)) && hass?.callWS) {
+        // Answers for other settings are dropped once old: each card keeps its
+        // last answer itself (el._labLast).
+        Object.keys(cache)
+          .filter((k) => !cache[k].pending && Date.now() - cache[k].t > 600e3)
+          .forEach((k) => delete cache[k]);
         cache[key] = { ...(c || {}), t: Date.now(), pending: true };
-        hass
-          .callWS({
+        within(
+          hass.callWS({
             type: "call_service",
             domain: "solar_energy_insights",
             service: "scenario",
             service_data: params,
             return_response: true,
-          })
+          }),
+          120e3,
+          "The replay",
+        )
           .then((x) => (cache[key] = { t: Date.now(), data: x.response }))
-          .catch(
-            (e) =>
-              (cache[key] = {
-                t: Date.now(),
-                error: String(e?.message || e),
-              }),
-          )
+          .catch((e) => {
+            const retryS = Math.min(c?.error ? c.retryS * 2 : 5, 600);
+            cache[key] = {
+              t: Date.now(),
+              error: String(e?.message || e),
+              retryS,
+            };
+            setTimeout(() => wake(), retryS * 1000 + 50);
+          })
           .finally(() => wake());
       }
       // While a new answer comes, the last one stays, so the card doesn't jump.
