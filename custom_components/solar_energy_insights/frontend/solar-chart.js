@@ -2418,6 +2418,8 @@
         this._ro.observe(this._plotEl);
       } catch (x) {}
       this._tick = setInterval(() => {
+        // Not while the page is in the background: it reads again when back.
+        if (typeof document !== "undefined" && document.hidden) return;
         this._key = null;
         this._update();
       }, 120e3);
@@ -2498,7 +2500,9 @@
         clearTimeout(this._retry);
         this._retry = setTimeout(() => this._update(), 30e3);
       }
-      this._hot = null;
+      // A flow tapped stays picked through a refresh of the same period.
+      if (key !== this._hotFor) this._hot = null;
+      this._hotFor = key;
       this._paint();
     }
     _paint() {
@@ -2541,7 +2545,7 @@
         sub: v("--secondary-text-color", "#8e8e93"),
         label: `Energy flow, ${this._when || ""}`,
       });
-      const b = this._hot !== null ? S.bands[this._hot] : null;
+      const b = (this._hot !== null && S.bands[this._hot]) || null;
       // A flow's share of everything that left its source
       const src = b && S.left.find((n) => n.id === b.from);
       const what = {
