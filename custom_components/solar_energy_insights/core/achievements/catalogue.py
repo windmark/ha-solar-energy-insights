@@ -26,6 +26,7 @@ from .profile import (
     days_from_summer_solstice,
     days_from_winter_solstice,
     is_equinox,
+    season_of,
 )
 from .rules import (
     Badge,
@@ -126,6 +127,9 @@ def _winter_week(f: DayFacts, c: Context) -> int | None:
     counted from the start of winter, so they don't overlap."""
     if f.self_sufficiency is None:
         return None
+    # Before looking for the window, which steps through the year day by day.
+    if season_of(f.day, c.profile.southern) != Season.WINTER:
+        return 0
     found = window("winter", f.day, c.profile.southern)
     if found is None or not found[0] <= f.day <= found[1]:
         return 0
