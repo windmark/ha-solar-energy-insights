@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.40.0] - 2026-12-05
+
 ### Fixed
 
 - Saving the options no longer brings back discovered sensors you cleared, nor appliance suggestions you rejected.
