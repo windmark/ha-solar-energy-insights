@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.41.0] - 2026-12-05
+
 ### Fixed
 
 - Two Until sunrise or Appliances cards with different appliances no longer ask for simulations without end, and each shows its own.
