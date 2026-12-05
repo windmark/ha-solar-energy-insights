@@ -313,3 +313,18 @@ async def test_free_power_is_announced(
 
     assert state(home, "binary_sensor.solar_energy_insights_free_power") == "on"
     assert len(events) == 1
+
+
+async def test_free_power_already_on_at_a_restart_is_not_announced_again(
+    home: HomeAssistant,
+) -> None:
+    events: list[Event] = []
+    home.bus.async_listen(const.EVENT_FREE_POWER, events.append)
+    set_states(home, soc=100, grid_w=-3000)
+
+    entry = await setup_entry(home)
+    await home.config_entries.async_reload(entry.entry_id)
+    await home.async_block_till_done()
+
+    assert state(home, "binary_sensor.solar_energy_insights_free_power") == "on"
+    assert events == []

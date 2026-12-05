@@ -324,7 +324,8 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         self.evening_used_kwh = self._evening_used(self.last_inputs)
         self._note_answers(result)
         self._note_solar_day(result)
-        if result.free_power and not (previous is not None and previous.free_power):
+        # Only when it starts: not again on each restart or reload during it.
+        if result.free_power and previous is not None and not previous.free_power:
             self.hass.bus.async_fire(EVENT_FREE_POWER, {})
         try:
             await self._async_curtailed()
