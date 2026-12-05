@@ -694,7 +694,9 @@
             .reverse();
           s += `<path d="M${up.join("L")}L${dn.join("L")}Z" fill="${esc(
             se.color,
-          )}" fill-opacity="${se.fill === undefined ? 0.16 : se.fill}" stroke="none"/>`;
+          )}" fill-opacity="${
+            se.fill === undefined ? 0.16 : se.fill
+          }" stroke="none"/>`;
         }
         run = [];
       };
@@ -1267,7 +1269,9 @@
         !(s.field && config.rows)
       )
         throw new Error(
-          `Series ${i + 1} needs an entity (a statistic), data, or a field of the chart's rows.`,
+          `Series ${
+            i + 1
+          } needs an entity (a statistic), data, or a field of the chart's rows.`,
         );
       if (
         s.type === "band" &&
@@ -1275,7 +1279,9 @@
         !(Array.isArray(s.field) && s.field.length === 2)
       )
         throw new Error(
-          `Series ${i + 1}: a band needs data returning [time, low, high] or field: [low, high].`,
+          `Series ${
+            i + 1
+          }: a band needs data returning [time, low, high] or field: [low, high].`,
         );
       const type = s.type || "line";
       if (!TYPES.includes(type))
@@ -1334,7 +1340,11 @@
         throw new Error(`${what} doesn't read as JavaScript (${e.message}).`);
       }
     };
-    const rowsFn = compile("rows", ["hass", "start", "end", "ctx"], config.rows);
+    const rowsFn = compile(
+      "rows",
+      ["hass", "start", "end", "ctx"],
+      config.rows,
+    );
     const tapFn = compile("tap", ["hass", "t", "row", "ctx"], config.tap);
     const noteFn = compile("note", ["hass", "series", "ctx"], config.note);
     if (config.span && !parseSpan(config.span))
@@ -1564,7 +1574,9 @@
         // A group's series show and hide together
         const idx = String(btn.dataset.i).split(",").map(Number);
         const show = idx.every((i) => this._hidden.has(i));
-        idx.forEach((i) => (show ? this._hidden.delete(i) : this._hidden.add(i)));
+        idx.forEach((i) =>
+          show ? this._hidden.delete(i) : this._hidden.add(i),
+        );
         this._paint();
       });
     }
@@ -2436,7 +2448,9 @@
         w = r1(bw - 3);
       const hh = String(i).padStart(2, "0");
       if (!c) {
-        s += `<rect x="${x}" y="0" width="${w}" height="${bh}" rx="3" fill="${o.empty || "#2c2c2e"}"/>`;
+        s += `<rect x="${x}" y="0" width="${w}" height="${bh}" rx="3" fill="${
+          o.empty || "#2c2c2e"
+        }"/>`;
         return;
       }
       let y = bh;
@@ -2449,13 +2463,29 @@
         const h = (v / tot) * bh;
         if (h < 0.5) return;
         y -= h;
-        s += `<rect x="${x}" y="${r1(y)}" width="${w}" height="${r1(Math.max(h - 1, 0.5))}" rx="2" fill="${col}"/>`;
+        s += `<rect x="${x}" y="${r1(y)}" width="${w}" height="${r1(
+          Math.max(h - 1, 0.5),
+        )}" rx="2" fill="${col}"/>`;
       });
       const a = 0.15 + 0.85 * Math.min(1, Math.abs(c.net) / big);
-      s += `<rect x="${x}" y="${bh + gap}" width="${w}" height="${sh}" rx="2" fill="${rgba(c.net >= 0 ? C.solar : C.house, a)}"><title>${hh}:00 · ${fmtNum(c.house, 2)} kWh used: ${Math.round((c.s2h / tot) * 100)} % solar, ${Math.round((c.b2h / tot) * 100)} % battery, ${Math.round((c.g2h / tot) * 100)} % grid · ${c.net >= 0 ? "spare" : "short"} ${fmtNum(Math.abs(c.net), 2)} kWh</title></rect>`;
+      s += `<rect x="${x}" y="${
+        bh + gap
+      }" width="${w}" height="${sh}" rx="2" fill="${rgba(
+        c.net >= 0 ? C.solar : C.house,
+        a,
+      )}"><title>${hh}:00 · ${fmtNum(c.house, 2)} kWh used: ${Math.round(
+        (c.s2h / tot) * 100,
+      )} % solar, ${Math.round((c.b2h / tot) * 100)} % battery, ${Math.round(
+        (c.g2h / tot) * 100,
+      )} % grid · ${c.net >= 0 ? "spare" : "short"} ${fmtNum(
+        Math.abs(c.net),
+        2,
+      )} kWh</title></rect>`;
     });
     const H = bh + gap + sh;
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="none" style="display:block;height:${o.px || 110}px" role="img" aria-label="What the home ran on, hour by hour">${s}</svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="none" style="display:block;height:${
+      o.px || 110
+    }px" role="img" aria-label="What the home ran on, hour by hour">${s}</svg>`;
   };
 
   /* Days as a calendar, weeks in rows from Monday: cells [{ d: "YYYY-MM-DD", v:
@@ -2475,11 +2505,31 @@
         x = (j % 7) * cs,
         y = Math.floor(j / 7) * cs;
       const known = c.v !== null && c.v !== undefined;
-      const fill = known ? rgba(col, 0.1 + 0.9 * Math.max(0, Math.min(1, c.v))) : o.empty || "#232325";
+      const fill = known
+        ? rgba(col, 0.1 + 0.9 * Math.max(0, Math.min(1, c.v)))
+        : o.empty || "#232325";
       const dark = known && c.v > 0.55;
-      s += `<g${o.tap ? ` data-d="${esc(c.d)}" style="cursor:pointer"` : ""}><rect x="${x}" y="${y}" width="${cs - g}" height="${cs - g}" rx="7" fill="${fill}"${c.today ? ` stroke="${o.text || "#fff"}" stroke-width="1.5"` : ""}/><text x="${x + (cs - g) / 2}" y="${y + (cs - g) / 2 + 4.5}" text-anchor="middle" font-size="13" fill="${dark ? o.dark || "#0c1a07" : o.sub || "#8e8e93"}">${+c.d.slice(8)}</text>${c.tip ? `<title>${esc(c.tip)}</title>` : ""}</g>`;
+      s += `<g${
+        o.tap ? ` data-d="${esc(c.d)}" style="cursor:pointer"` : ""
+      }><rect x="${x}" y="${y}" width="${cs - g}" height="${
+        cs - g
+      }" rx="7" fill="${fill}"${
+        c.today ? ` stroke="${o.text || "#fff"}" stroke-width="1.5"` : ""
+      }/><text x="${x + (cs - g) / 2}" y="${
+        y + (cs - g) / 2 + 4.5
+      }" text-anchor="middle" font-size="13" fill="${
+        dark ? o.dark || "#0c1a07" : o.sub || "#8e8e93"
+      }">${+c.d.slice(8)}</text>${
+        c.tip ? `<title>${esc(c.tip)}</title>` : ""
+      }</g>`;
     });
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${7 * cs - g} ${rows * cs - g}" width="100%" style="display:block;max-width:${o.max || 360}px;margin:0 auto" role="img" aria-label="${esc(o.label || "Calendar")}">${s}</svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${
+      7 * cs - g
+    } ${rows * cs - g}" width="100%" style="display:block;max-width:${
+      o.max || 360
+    }px;margin:0 auto" role="img" aria-label="${esc(
+      o.label || "Calendar",
+    )}">${s}</svg>`;
   };
 
   /* A grid of cells coloured by value 0…1 (null: nothing known), rows by cols,
@@ -2495,13 +2545,24 @@
     grid.forEach((r, i) =>
       r.forEach((v, j) => {
         if (v === null || v === undefined) {
-          s += `<rect x="${j * cw}" y="${i * ch}" width="${cw}" height="${ch}" fill="${o.empty || "#232325"}"/>`;
+          s += `<rect x="${j * cw}" y="${
+            i * ch
+          }" width="${cw}" height="${ch}" fill="${o.empty || "#232325"}"/>`;
           return;
         }
-        s += `<rect x="${j * cw}" y="${i * ch}" width="${cw}" height="${ch}" fill="${rgba(col, 0.08 + 0.92 * Math.max(0, Math.min(1, v)))}"/>`;
+        s += `<rect x="${j * cw}" y="${
+          i * ch
+        }" width="${cw}" height="${ch}" fill="${rgba(
+          col,
+          0.08 + 0.92 * Math.max(0, Math.min(1, v)),
+        )}"/>`;
       }),
     );
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${cols * cw} ${rows * ch}" width="100%" preserveAspectRatio="none" shape-rendering="crispEdges" style="display:block;height:${o.px || rows * ch}px" role="img" aria-label="${esc(o.label || "Heatmap")}">${s}</svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${cols * cw} ${
+      rows * ch
+    }" width="100%" preserveAspectRatio="none" shape-rendering="crispEdges" style="display:block;height:${
+      o.px || rows * ch
+    }px" role="img" aria-label="${esc(o.label || "Heatmap")}">${s}</svg>`;
   };
   Object.assign(core, { coverage, coverageSvg, calendarSvg, heatSvg });
 

@@ -5640,7 +5640,9 @@
     if (S.P === "Day") return [];
     const back = +o.back || 0;
     const shift = (d) =>
-      back ? `${+d.slice(0, 4) - back}${d.slice(4)}`.replace(/-02-29$/, "-02-28") : d;
+      back
+        ? `${+d.slice(0, 4) - back}${d.slice(4)}`.replace(/-02-29$/, "-02-28")
+        : d;
     const H = await hoursAsync(hass, shift(S.start), shift(S.upto));
     let days = Object.keys(H).sort();
     if (days.length > 1) days = days.filter((d) => d !== S.today);
@@ -5670,7 +5672,13 @@
         else {
           vals.sort((a, b) => a - b);
           const q = stat === "lo" ? 0.1 : 0.9;
-          v = vals[Math.min(vals.length - 1, Math.max(0, Math.round(q * (vals.length - 1))))];
+          v =
+            vals[
+              Math.min(
+                vals.length - 1,
+                Math.max(0, Math.round(q * (vals.length - 1))),
+              )
+            ];
         }
       }
       const t = new Date(base);
