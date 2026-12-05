@@ -208,10 +208,11 @@ OPTIONS_SCHEMA = vol.Schema(
 )
 
 
-def _array_size(hass: HomeAssistant, sites: list[str]) -> dict[str, float]:
-    """The array's DC size from Solcast's rooftop sites."""
+def _array_size(hass: HomeAssistant, sites: list[str]) -> str:
+    """The array's DC size from Solcast's rooftop sites, to show by the field:
+    suggested in it, the first save would keep it as set by hand."""
     kwp = array_of(hass, sites).kwp
-    return {CONF_ARRAY_KWP: round(kwp, 2)} if kwp else {}
+    return f"{kwp:.2f} kWp" if kwp else "no size given"
 
 
 def suggested_entities(hass: HomeAssistant) -> dict[str, Any]:
@@ -477,7 +478,7 @@ class InsightsOptionsFlow(OptionsFlow):
             step_id="init",
             errors=errors,
             data_schema=self.add_suggested_values_to_schema(
-                schema,
-                {**found, **_array_size(self.hass, sites), **entry.options},
+                schema, {**found, **entry.options}
             ),
+            description_placeholders={"solcast_kwp": _array_size(self.hass, sites)},
         )

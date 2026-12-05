@@ -41,7 +41,11 @@ def solcast_site(
     )
 
 
-async def test_the_array_is_prefilled_from_solcasts_sites(home: HomeAssistant) -> None:
+async def test_the_options_show_solcasts_array_size_without_setting_it(
+    home: HomeAssistant,
+) -> None:
+    """Suggested in the field, the first save would keep Solcast's size as one
+    set by hand, which then wins over Solcast's later changes."""
     home.config.latitude = LATITUDE
     set_states(home)
     solcast_site(home, "east", 7.6, 90, 25)
@@ -50,7 +54,8 @@ async def test_the_array_is_prefilled_from_solcasts_sites(home: HomeAssistant) -
 
     result = await home.config_entries.options.async_init(entry.entry_id)
 
-    assert suggested(result, const.CONF_ARRAY_KWP) == pytest.approx(15.2)
+    assert suggested(result, const.CONF_ARRAY_KWP) is None
+    assert result["description_placeholders"]["solcast_kwp"] == "15.20 kWp"
 
 
 async def test_the_trophy_room_knows_the_array_and_where_it_faces(
