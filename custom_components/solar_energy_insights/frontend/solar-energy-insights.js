@@ -301,7 +301,8 @@
 
   /* Per-string kWh per hour for one day: { 1: [24], 2: [24], 3: [24] }, from PowerOcean's
      per-string power. The recorder's hourly mean in kW is the hour's energy in kWh; the hour
-     in progress comes from the five-minute statistics. */
+     in progress comes from the five-minute statistics. A read that fails rejects
+     rather than give empty strings, so a caller keeps what it showed and asks again. */
   const stringHours = async function (hass, day, isToday, now) {
     const g = G();
     const zero = function () {
@@ -328,15 +329,19 @@
         return s.power;
       });
       const ask = function (from, to, period) {
-        return hass.callWS({
-          type: "recorder/statistics_during_period",
-          start_time: from.toISOString(),
-          end_time: to.toISOString(),
-          statistic_ids: ids,
-          period: period,
-          types: ["mean"],
-          units: { power: "kW" },
-        });
+        return within(
+          hass.callWS({
+            type: "recorder/statistics_during_period",
+            start_time: from.toISOString(),
+            end_time: to.toISOString(),
+            statistic_ids: ids,
+            period: period,
+            types: ["mean"],
+            units: { power: "kW" },
+          }),
+          45e3,
+          "The strings' statistics",
+        );
       };
       const hourNow = new Date(now);
       hourNow.setMinutes(0, 0, 0);
@@ -375,7 +380,8 @@
       };
     }
     const v = await c.p;
-    return v || out;
+    if (!v) throw new Error("The strings' hours could not be read");
+    return v;
   };
 
   /* A counter that comes back after reporting 0 (or appears for the first time)
