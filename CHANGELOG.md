@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.42.0] - 2026-12-05
+
 ### Fixed
 
 - Two live history charts on the same sensor with different spans no longer take each other's data away.
