@@ -1,4 +1,4 @@
-"""Quests with the plan's advice; last week in one line; best since; a year ago."""
+"""Last week in one line; best since; a year ago."""
 
 from __future__ import annotations
 
@@ -8,10 +8,6 @@ from datetime import date, timedelta
 import pytest
 
 from custom_components.solar_energy_insights.core.achievements.facts import DayFacts
-from custom_components.solar_energy_insights.core.achievements.quests import (
-    Advice,
-    Quest,
-)
 from custom_components.solar_energy_insights.core.achievements.recap import (
     best_since,
     last_week,
@@ -20,33 +16,6 @@ from custom_components.solar_energy_insights.core.achievements.recap import (
 from tests.core.achievements.homes import home
 
 TUESDAY = date(2026, 11, 3)
-
-
-def test_advice_words_the_plans_budget_and_window() -> None:
-    a = Advice(evening_budget_kwh=5.68, window_hours=("10:00", "14:00"))
-
-    assert a.evening() == "keep the rest of the evening under ~5.7 kWh"
-    assert a.window() == "run heavy loads 10:00–14:00"
-    assert Advice().evening() is None
-    assert Advice().window() is None
-    assert Advice(evening_budget_kwh=0.0).evening() is None  # nothing left: no advice
-
-
-def test_a_quest_kept_before_hints_existed_still_loads() -> None:
-    old = {
-        "id": "fill-x",
-        "day": "2026-11-03",
-        "kind": "fill_before",
-        "title": "Fill",
-        "target": 720.0,
-        "reward": 60,
-        "until": "2026-11-03",
-        "result": None,
-    }
-
-    assert Quest.from_dict(old).hint is None
-    new = Quest.from_dict({**old, "hint": "run heavy loads 10:00–14:00"})
-    assert Quest.from_dict(new.as_dict()) == new
 
 
 def day(

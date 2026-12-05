@@ -1,4 +1,5 @@
-"""Quests: sized from your own similar days, judged on the day."""
+"""Quests: sized from your own similar days, judged on the day, with the plan's
+advice."""
 
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ from custom_components.solar_energy_insights.core.achievements.profile import pr
 from custom_components.solar_energy_insights.core.achievements.quests import (
     MAX_LEVEL,
     START_LEVEL,
+    Advice,
     Quest,
     judge,
     next_day,
@@ -192,3 +194,30 @@ def test_a_fill_time_most_days_never_reach_is_not_set() -> None:
     quest = next_day(rarely, profile, TZ, END + timedelta(days=1), None)
 
     assert quest is None or quest.kind != "fill_before"
+
+
+def test_advice_words_the_plans_budget_and_window() -> None:
+    a = Advice(evening_budget_kwh=5.68, window_hours=("10:00", "14:00"))
+
+    assert a.evening() == "keep the rest of the evening under ~5.7 kWh"
+    assert a.window() == "run heavy loads 10:00–14:00"
+    assert Advice().evening() is None
+    assert Advice().window() is None
+    assert Advice(evening_budget_kwh=0.0).evening() is None  # nothing left: no advice
+
+
+def test_a_quest_kept_before_hints_existed_still_loads() -> None:
+    old = {
+        "id": "fill-x",
+        "day": "2026-11-03",
+        "kind": "fill_before",
+        "title": "Fill",
+        "target": 720.0,
+        "reward": 60,
+        "until": "2026-11-03",
+        "result": None,
+    }
+
+    assert Quest.from_dict(old).hint is None
+    new = Quest.from_dict({**old, "hint": "run heavy loads 10:00–14:00"})
+    assert Quest.from_dict(new.as_dict()) == new
