@@ -98,6 +98,27 @@
     return [s, e];
   };
 
+  /* A request that never answers (the app sent to the background mid-request,
+     a dropped connection) would leave its card waiting for good: after `ms` it
+     fails instead, and the card asks again. */
+  const within = (p, ms, what) =>
+    new Promise((resolve, reject) => {
+      const t = setTimeout(
+        () => reject(new Error((what || "The request") + " took too long")),
+        ms,
+      );
+      Promise.resolve(p).then(
+        (v) => {
+          clearTimeout(t);
+          resolve(v);
+        },
+        (e) => {
+          clearTimeout(t);
+          reject(e);
+        },
+      );
+    });
+
   /* Hourly energy + battery level for one local day. Failed requests are retried after 30 s (no tight loop). */
   const RETRY_MS = 30000;
   const loadHourly = function (hass, d) {
@@ -122,14 +143,18 @@
         HID = hid();
         const ids = [].concat.apply([], Object.values(HID));
         if (!ids.length) return null;
-        return hass.callWS({
-          type: "recorder/statistics_during_period",
-          start_time: r0[0].toISOString(),
-          end_time: r0[1].toISOString(),
-          statistic_ids: ids,
-          period: "hour",
-          types: ["change", "mean"],
-        });
+        return within(
+          hass.callWS({
+            type: "recorder/statistics_during_period",
+            start_time: r0[0].toISOString(),
+            end_time: r0[1].toISOString(),
+            statistic_ids: ids,
+            period: "hour",
+            types: ["change", "mean"],
+          }),
+          45e3,
+          "The day's statistics",
+        );
       })
       .then(function (r) {
         if (!r) {
@@ -778,6 +803,7 @@
     stringKwp,
     dayRange,
     loadHourly,
+    within,
     loadFc,
     fcHourly,
     stringHours,
@@ -2433,12 +2459,16 @@
       if (
         (!W.todayH ||
           W.todayH.day !== todayIso ||
-          Date.now() - W.todayH.t > 300e3) &&
+          Date.now() - W.todayH.t > (W.todayH.r ? 300e3 : 15e3)) &&
         !W.todayHP &&
         hass?.callWS &&
         SDX.loadHourly
       ) {
-        W.todayHP = SDX.loadHourly(hass, todayIso)
+        W.todayHP = within(
+          SDX.loadHourly(hass, todayIso),
+          60e3,
+          "Today's counters",
+        )
           .then((r) => {
             W.todayH = { day: todayIso, t: Date.now(), r };
           })
@@ -4173,11 +4203,17 @@
           "0",
         )}-${String(d0.getDate()).padStart(2, "0")}`;
         if (
-          (!W2.todayH || W2.todayH.day !== day || now - W2.todayH.t > 300e3) &&
+          (!W2.todayH ||
+            W2.todayH.day !== day ||
+            now - W2.todayH.t > (W2.todayH.r ? 300e3 : 15e3)) &&
           !W2.todayHP
         ) {
           delete G().hourlyP[day];
-          W2.todayHP = window.SolarDash.loadHourly(hass, day)
+          W2.todayHP = within(
+            window.SolarDash.loadHourly(hass, day),
+            60e3,
+            "Today's counters",
+          )
             .then((r) => {
               W2.todayH = { day, t: Date.now(), r };
             })
@@ -4423,13 +4459,13 @@
       if (
         (!W.todayH ||
           W.todayH.day !== day ||
-          Date.now() - W.todayH.t > 300e3) &&
+          Date.now() - W.todayH.t > (W.todayH.r ? 300e3 : 15e3)) &&
         !W.todayHP &&
         hass?.callWS
       ) {
         // Today's hours keep coming: ask again rather than reuse the first answer.
         delete G().hourlyP[day];
-        W.todayHP = SD.loadHourly(hass, day)
+        W.todayHP = within(SD.loadHourly(hass, day), 60e3, "Today's counters")
           .then((r) => {
             W.todayH = { day, t: Date.now(), r };
           })
