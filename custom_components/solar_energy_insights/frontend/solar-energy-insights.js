@@ -11,54 +11,74 @@
       waiters: new Set(),
     });
     g.hourlyP = g.hourlyP || {};
+    // Read by dashboards' own cards, as are stats, fc and waiters.
     g.hourly = g.hourly || {};
-    g.weekP = g.weekP || {};
-    g.week = g.week || {};
     g.hourlyFail = g.hourlyFail || {};
     g.strH = g.strH || {};
     return g;
   };
   const RETRY_CONFIG_MS = 30000;
-  const notify = function () {
-    G().waiters.forEach(function (f) {
+  // Appliances' learned runs and changed options reach a page left open.
+  const CONFIG_TTL_MS = 10 * 60e3;
+  /* Every card drawn with ui() is drawn again when shared data arrives. One
+     taken off the page is dropped here, and added again when next drawn. */
+  const wake = function () {
+    const cards = (window.__sei || {}).cards;
+    if (!cards) return;
+    cards.forEach(function (el) {
+      if (el.isConnected === false) {
+        cards.delete(el);
+        return;
+      }
       try {
-        f();
-      } catch (x) {}
-    });
-    ((window.__sei || {}).listeners || []).forEach(function (f) {
-      try {
-        f();
+        el.requestUpdate("_config");
       } catch (x) {}
     });
   };
+  const notify = wake;
   const config = function () {
     return G().cfg || null;
   };
   const loadConfig = function (hass) {
     const g = G();
-    if (g.cfg) return Promise.resolve(g.cfg);
+    const fresh = g.cfg && Date.now() - (g.cfgT || 0) < CONFIG_TTL_MS;
+    if (fresh || (g.cfg && g.cfgP)) return Promise.resolve(g.cfg);
     if (g.cfgP) return g.cfgP;
     if (
       !hass ||
       !hass.callWS ||
       (g.cfgFail && Date.now() - g.cfgFail < RETRY_CONFIG_MS)
     )
-      return Promise.resolve(null);
-    g.cfgP = hass
-      .callWS({ type: "solar_energy_insights/config" })
+      return Promise.resolve(g.cfg || null);
+    g.cfgP = within(
+      hass.callWS({ type: "solar_energy_insights/config" }),
+      20e3,
+      "The settings",
+    )
       .then(function (c) {
         g.cfg = c;
+        g.cfgT = Date.now();
         notify();
         return c;
       })
       .catch(function () {
         g.cfgFail = Date.now();
-        return null;
+        return g.cfg || null;
       })
       .finally(function () {
         delete g.cfgP;
       });
-    return g.cfgP;
+    // Settings already read stand while they are read again.
+    return g.cfg ? Promise.resolve(g.cfg) : g.cfgP;
+  };
+  /* One of the integration's own entities, as it is named now (renamed or
+     not); `fallback` is its id as created, while the settings aren't read. */
+  const own = function (key, fallback) {
+    return (
+      ((config() || {}).own || {})[key] ||
+      fallback ||
+      "sensor.solar_energy_insights_" + key
+    );
   };
   const hid = function () {
     const e = (config() || {}).entities || {};
@@ -693,11 +713,15 @@
     if (!conn || conn.__seiWatched || !conn.addEventListener) return;
     conn.__seiWatched = true;
     conn.addEventListener("ready", () => {
+      // Back online: ask again at once for what failed or never answered,
+      // and for the settings.
       const W = window.__sei || {};
       Object.keys(W).forEach((k) => {
-        if (W[k] && W[k].error) W[k] = { ...W[k], t: 0 };
+        if (W[k] && (W[k].error || W[k].pending))
+          W[k] = { ...W[k], t: 0, pending: false };
       });
-      (W.listeners || []).forEach((f) => f());
+      G().cfgT = 0;
+      wake();
     });
   };
   const ui = (el, hass, states) => {
@@ -739,14 +763,7 @@
       <div style="font-size:12px;color:${C.muted}">${right || ""}</div></div>`;
     const pill = (text, color) =>
       `<span style="font-size:12px;padding:2px 10px;border-radius:10px;background:${color}22;color:${color}">${text}</span>`;
-    if (el && !el.__seiListen) {
-      el.__seiListen = true;
-      (W.listeners = W.listeners || []).push(() => {
-        try {
-          el.requestUpdate("_config");
-        } catch (x) {}
-      });
-    }
+    if (el && el.requestUpdate) (W.cards = W.cards || new Set()).add(el);
     // A failed request keeps the last good answer, so tiles show slightly older
     // data instead of an error while it retries.
     const ws = (key, type, maxAgeS) => {
@@ -758,8 +775,7 @@
       if (due && hass?.callWS) {
         W[key] = { ...(c || {}), t: Date.now(), pending: true };
         watchConnection(hass);
-        hass
-          .callWS({ type })
+        within(hass.callWS({ type }), 30e3)
           .then((d) => {
             W[key] = { t: Date.now(), data: d };
           })
@@ -777,11 +793,11 @@
               retryS,
             };
             setTimeout(
-              () => (W.listeners || []).forEach((f) => f()),
+              () => wake(),
               retryS * 1000 + 50,
             );
           })
-          .finally(() => (W.listeners || []).forEach((f) => f()));
+          .finally(() => wake());
       }
       return W[key]?.data;
     };
@@ -1931,7 +1947,7 @@
               return;
             ev.stopPropagation();
             UI.spot = d.hit.dataset.badge;
-            (W.listeners || []).forEach((f) => f());
+            wake();
           },
           true,
         );
@@ -3151,7 +3167,7 @@
         JSON.stringify(W.applianceView),
       );
     } catch (x) {}
-    (W.listeners || []).forEach((f) => f());
+    wake();
   };
   // The Now card's tonight row lands on tonight.
   if (window.addEventListener)
@@ -3528,7 +3544,7 @@
                 error: String(e?.message || e),
               }),
           )
-          .finally(() => (W.listeners || []).forEach((f) => f()));
+          .finally(() => wake());
       }
       // While a new answer comes, the last one stays, so the card doesn't jump.
       if (c?.data) el._labLast = c.data;
