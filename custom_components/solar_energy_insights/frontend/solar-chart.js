@@ -972,16 +972,16 @@
         try {
           call = within(
             Promise.resolve(
-            g.hass.callWS({
-              type: "recorder/statistics_during_period",
-              start_time: new Date(g.a).toISOString(),
-              end_time: new Date(g.b).toISOString(),
-              statistic_ids: ids,
-              period: g.period,
-              types: g.types,
-              units: g.units || { energy: "kWh", power: "kW" },
-            }),
-          ),
+              g.hass.callWS({
+                type: "recorder/statistics_during_period",
+                start_time: new Date(g.a).toISOString(),
+                end_time: new Date(g.b).toISOString(),
+                statistic_ids: ids,
+                period: g.period,
+                types: g.types,
+                units: g.units || { energy: "kWh", power: "kW" },
+              }),
+            ),
             45e3,
             "The statistics",
           );
@@ -1084,16 +1084,16 @@
         try {
           call = within(
             Promise.resolve(
-            g.hass.callWS({
-              type: "history/history_during_period",
-              start_time: new Date(g.a).toISOString(),
-              end_time: new Date(g.b).toISOString(),
-              entity_ids: ids,
-              minimal_response: true,
-              no_attributes: true,
-              significant_changes_only: false,
-            }),
-          ),
+              g.hass.callWS({
+                type: "history/history_during_period",
+                start_time: new Date(g.a).toISOString(),
+                end_time: new Date(g.b).toISOString(),
+                entity_ids: ids,
+                minimal_response: true,
+                no_attributes: true,
+                significant_changes_only: false,
+              }),
+            ),
             60e3,
             "The history",
           );
