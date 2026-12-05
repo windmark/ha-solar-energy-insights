@@ -16,6 +16,7 @@ from custom_components.solar_energy_insights.core.plan import PlanInputs, plan
 from custom_components.solar_energy_insights.core.snapshot import (
     evenings_from_snapshot,
     from_snapshot,
+    reported_floor_from_snapshot,
     to_snapshot,
 )
 from tests.core.helpers import at
@@ -129,3 +130,17 @@ def test_every_input_survives_the_round_trip() -> None:
 
     assert restored.pv.slots == original.pv.slots
     assert replace(restored, pv=original.pv) == original
+
+
+def test_a_held_batterys_reported_floor_is_kept_for_the_backtest() -> None:
+    """Held, the plan's floor is the held level; the evenings are scored
+    against the floor the battery reports."""
+    use = history(WINTER.day, HOUSES["flat"])
+    held = inputs(WINTER, at(WINTER.day, 21), peak_kw=0, use=use, soc=30)
+
+    kept = through_json(to_snapshot(held, (), reported_floor_pct=5.0))
+    same = through_json(to_snapshot(held, (), held.battery.floor_pct))
+
+    assert reported_floor_from_snapshot(kept) == 5.0
+    assert reported_floor_from_snapshot(same) is None
+    assert reported_floor_from_snapshot({"data": kept}) == 5.0

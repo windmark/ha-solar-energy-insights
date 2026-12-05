@@ -383,7 +383,11 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         """Everything the plan shown was made from, to replay it offline."""
         if self.last_inputs is None:
             return {"error": "No plan yet"}
-        return to_snapshot(self.last_inputs, self.evenings)
+        try:
+            reported = self.battery(as_reported=True).floor_pct
+        except UpdateFailed:
+            reported = None
+        return to_snapshot(self.last_inputs, self.evenings, reported)
 
     @property
     def plan(self) -> Plan | None:
