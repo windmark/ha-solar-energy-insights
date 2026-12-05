@@ -419,6 +419,13 @@
     };
     return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
   };
+  /* A date without a time ("2026-11-02", or a month "2026-11") is midnight
+     here: parsed as it is, it is midnight in UTC, the day before west of it. */
+  const localDate = function (s) {
+    const t = String(s || "");
+    if (/^\d{4}-\d{2}$/.test(t)) return new Date(t + "-01T00:00");
+    return new Date(/^\d{4}-\d{2}-\d{2}$/.test(t) ? t + "T00:00" : t);
+  };
   const monthDays = function (hass, y, m) {
     const g = G();
     g.month = g.month || {};
@@ -1348,7 +1355,7 @@
       }px"></div></div>`;
     const dmy = (d) =>
       d
-        ? new Date(d).toLocaleDateString("en-GB", {
+        ? localDate(d).toLocaleDateString("en-GB", {
             day: "numeric",
             month: "short",
             year: "2-digit",
@@ -1454,7 +1461,7 @@
           : open.kind === "grid_free_night"
             ? "Tonight"
             : "Quest for " +
-              new Date(open.day).toLocaleDateString("en-GB", {
+              localDate(open.day).toLocaleDateString("en-GB", {
                 weekday: "long",
               })
       }</span>
@@ -1557,8 +1564,8 @@
   }
   ${
     month
-      ? `<div style="font-size:11px;color:var(--disabled-text-color, #636366);margin-top:12px;white-space:normal">${new Date(
-          month.month + "-01",
+      ? `<div style="font-size:11px;color:var(--disabled-text-color, #636366);margin-top:12px;white-space:normal">${localDate(
+          month.month,
         ).toLocaleDateString("en-GB", { month: "long" })}: average ${
           month.score
         }, ${month.nights_lasted} of ${month.nights} nights without the grid${
@@ -2696,7 +2703,7 @@
                 .slice(0, 4)
                 .map(
                   (x) =>
-                    `${new Date(x.date).toLocaleDateString("en-GB", {
+                    `${localDate(x.date).toLocaleDateString("en-GB", {
                       weekday: "short",
                       day: "numeric",
                       month: "short",
