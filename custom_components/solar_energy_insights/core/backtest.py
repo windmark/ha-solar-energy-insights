@@ -194,14 +194,13 @@ def _replay_evening(
     )
 
 
-def _typical(row: Floats, weights: Floats) -> int:
-    """The night at the weighted middle of how the nights ended."""
-    target = batch.weighted_quantile(row, weights, 0.5)
-    return int(np.argmin(np.abs(row - target) - weights * 1e-9))
+def _typical(row: Floats) -> int:
+    """The night in the middle of how the nights ended."""
+    return int(np.argmin(np.abs(row - batch.quantile(row, 0.5))))
 
 
-def _scored(r: _EveningRuns, step: int, weights: Floats, battery: Battery) -> Scored:
-    k = _typical(r.badness[step], weights)
+def _scored(r: _EveningRuns, step: int, battery: Battery) -> Scored:
+    k = _typical(r.badness[step])
     floor = battery.floor_pct
     return Scored(
         day=r.evening.day,
@@ -214,12 +213,8 @@ def _scored(r: _EveningRuns, step: int, weights: Floats, battery: Battery) -> Sc
     )
 
 
-def _equal(r: _EveningRuns) -> Floats:
-    return np.ones(len(r.days))
-
-
 def _score(runs: Sequence[_EveningRuns], step: int, battery: Battery) -> Score:
-    scored = tuple(_scored(r, step, _equal(r), battery) for r in runs)
+    scored = tuple(_scored(r, step, battery) for r in runs)
     contested = frozenset(n.day for n in scored if n.predicted_lasts or n.actual_lasts)
     return Score(scored, STANDBY_STEPS_W[step] / 1000, contested)
 
@@ -238,7 +233,7 @@ def score(
         for e in evenings
         if (r := _replay_evening(use, tz, e, battery, nights, [standby_kw])) is not None
     ]
-    scored = tuple(_scored(r, 0, _equal(r), battery) for r in runs)
+    scored = tuple(_scored(r, 0, battery) for r in runs)
     contested = frozenset(n.day for n in scored if n.predicted_lasts or n.actual_lasts)
     return Score(scored, standby_kw, contested)
 
@@ -289,15 +284,14 @@ def _heavy_share(runs: Sequence[_EveningRuns], step: int, score: Score) -> float
     positions = []
     by_day = {n.day: n for n in score.nights}
     for r in runs:
-        w = _equal(r)
         n = by_day.get(r.evening.day)
         if n is None or n.day not in contested:
             continue
-        badness, total = r.badness[step], w.sum()
+        badness = r.badness[step]
         if n.actual_lasts:
-            positions.append(w[badness <= -n.actual_spare_kwh].sum() / total)
+            positions.append(np.sum(badness <= -n.actual_spare_kwh) / len(badness))
         else:
-            lasting = w[badness <= 0].sum() / total
+            lasting = np.sum(badness <= 0) / len(badness)
             positions.append((lasting + 1) / 2)
     if len(positions) < MIN_EVENINGS_FOR_HEAVY_SHARE:
         return HEAVY_SHARE

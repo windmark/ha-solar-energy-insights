@@ -232,10 +232,9 @@ def _today(i: PlanInputs) -> date:
     return i.now.astimezone(i.tz).date()
 
 
-def _days(i: PlanInputs) -> tuple[list[PastDay], Floats]:
-    days = past_days(i.use, i.tz, i.nights, _today(i))
-    # Equal weights: weighting nights by similarity didn't predict better.
-    return days, np.ones(len(days))
+def _days(i: PlanInputs) -> list[PastDay]:
+    # Nights count equally: weighting them by similarity didn't predict better.
+    return past_days(i.use, i.tz, i.nights, _today(i))
 
 
 def _loads(i: PlanInputs, slices: Slices, days: list[PastDay]) -> Floats:
@@ -243,9 +242,7 @@ def _loads(i: PlanInputs, slices: Slices, days: list[PastDay]) -> Floats:
     return np.array([slices.sample(_house(i, day.rate)) for day in days])
 
 
-def _night(
-    i: PlanInputs, days: list[PastDay], weights: Floats, sun: Rate
-) -> Night | None:
+def _night(i: PlanInputs, days: list[PastDay], sun: Rate) -> Night | None:
     """Replay the last nights from now until sunrise, all at once.
 
     By day only what happens after sunset counts: reaching the reserve this
@@ -281,8 +278,8 @@ def _night(
     badness = np.where(runs.grid_kwh > 0, runs.grid_kwh, -runs.spare_kwh)
 
     def at(share: float) -> NightOutcome:
-        target = batch.weighted_quantile(badness, weights, share)
-        k = int(np.argmin(np.abs(badness - target) - weights * 1e-9))
+        target = batch.quantile(badness, share)
+        k = int(np.argmin(np.abs(badness - target)))
         return outcomes[k]
 
     assert runs.levels_pct is not None
@@ -295,9 +292,7 @@ def _night(
     )
 
 
-def _needed(
-    i: PlanInputs, days: list[PastDay], weights: Floats, sun: Rate
-) -> Needed | None:
+def _needed(i: PlanInputs, days: list[PastDay], sun: Rate) -> Needed | None:
     """The charge needed for the night: at sunset by day, now at night.
 
     Every level from the floor to the charge limit is replayed against every
@@ -327,11 +322,11 @@ def _needed(
     short_from_full = runs.grid_kwh.reshape(len(levels), len(days))[-1]
 
     def pct(share: float) -> float | None:
-        value = batch.weighted_quantile(lowest, weights, share)
+        value = batch.quantile(lowest, share)
         return None if math.isinf(value) else round(value, 1)
 
     def short(share: float) -> float:
-        return batch.weighted_quantile(short_from_full, weights, share)
+        return batch.quantile(short_from_full, share)
 
     typical, heavy = pct(i.typical_share), pct(i.heavy_share)
     return Needed(
@@ -495,20 +490,19 @@ def _budget(i: PlanInputs, night: Night, start_pct: float) -> Night:
 
 def replay_night(i: PlanInputs) -> Night | None:
     """Only the night: each of the last nights replayed from now to sunrise."""
-    days, weights = _days(i)
-    return _night(i, days, weights, _sun(i.pv, Quantile.P50))
+    return _night(i, _days(i), _sun(i.pv, Quantile.P50))
 
 
 def plan(i: PlanInputs) -> Plan:
     """Answer the questions for the moment in *i*."""
-    days, weights = _days(i)
+    days = _days(i)
     # The same recent days as the night, so the day and the night agree. With
     # no full day yet, today's hours so far are better than a house using nothing.
     recent = recent_use(i.use, _today(i), [d.days_ago for d in days]) if days else i.use
     load = _house(i, typical(recent, i.tz))
     charge, surplus, expected, cloudy = _charge(i, load)
     sun = _sun(i.pv, Quantile.P50)
-    night = _night(i, days, weights, sun)
+    night = _night(i, days, sun)
     if night is not None:
         start_pct = charge.sunset_pct if i.sun_up else i.battery.soc_pct
         night = _budget(
@@ -529,7 +523,7 @@ def plan(i: PlanInputs) -> Plan:
         charge=charge,
         surplus=surplus,
         night=night,
-        needed=_needed(i, days, weights, sun),
+        needed=_needed(i, days, sun),
         best_window=window,
         free_power=free,
         free_until=_free_until(i, load) if free else None,
