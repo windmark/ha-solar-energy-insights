@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, fields, replace
-from datetime import date, datetime, timedelta, tzinfo
+from datetime import date, datetime, time, timedelta, tzinfo
 from typing import Any
 
 from ..backtest import Evening
@@ -37,6 +37,7 @@ MAX_TRICKLE_KWH = 0.1
 NOISE_KWH = 0.0001
 FULL_WITHIN_PCT = 1.0
 GRID_FREE_DAY_MAX_KWH = 0.05
+FIVE_MINUTES = timedelta(minutes=5)
 
 
 @dataclass(frozen=True, slots=True)
@@ -250,7 +251,10 @@ def build(
             for t, v in (s.soc_fine or {}).items()
             if t.astimezone(tz).date() == day
         )
-        if fine:
+        # Only a day the five-minute statistics cover from midnight: the oldest
+        # one they still keep starts part way through.
+        midnight = datetime.combine(day, time(), tz)
+        if fine and fine[0][0] < midnight + FIVE_MINUTES:
             full_at = next((t for t, v in fine if v >= full_pct), None)
         else:
             hour = next(
