@@ -1505,6 +1505,10 @@
     .legend i.l{height:3px;border-radius:2px;width:14px}
   `;
 
+  /* The card's clock: now rounded up to 15 s, so charts loading in the same
+     moment ask for the same window, and a live chart sees the window its
+     load chose. */
+  const clock = () => Math.ceil(Date.now() / 15e3) * 15e3;
   class SolarChartCard extends HTMLElement {
     constructor() {
       super();
@@ -1560,7 +1564,7 @@
         }
       });
       if (!moved) return false;
-      const w = windowOf(c, Date.now());
+      const w = windowOf(c, clock());
       // A window from the start of the day (or week…) that moved on: load the new one
       if (
         c.start &&
@@ -1727,8 +1731,7 @@
       this._stale = false;
       clearTimeout(this._timer);
       const gen = ++this._gen;
-      // Rounded up to 15 s: charts loading in the same moment ask for the same window
-      const now = Math.ceil(Date.now() / 15e3) * 15e3;
+      const now = clock();
       const [a, b] = windowOf(c, now);
       this._window = [a, b];
       let next = Infinity;
@@ -1812,11 +1815,15 @@
         if (c.noteFn) {
           const byName = {};
           c.series.forEach((se, i) => (byName[se.name] = pts[i].pts));
+          let note = "";
           try {
-            this._note = String((await c.noteFn(h, byName, ctxOf())) || "");
+            note = String((await c.noteFn(h, byName, ctxOf())) || "");
           } catch (e) {
-            this._note = "";
+            note = "";
           }
+          // A newer load started while the note was worked out: it is that one's.
+          if (gen !== this._gen) return;
+          this._note = note;
         }
       } catch (e) {
         if (gen !== this._gen) return;

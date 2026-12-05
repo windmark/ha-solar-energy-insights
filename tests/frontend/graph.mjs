@@ -1342,8 +1342,8 @@ nc.disconnectedCallback();
   roll.hass = hh;
   await tick();
   await tick();
+  const today0 = roll._window[0];
   roll._window = [roll._window[0] - DAY, roll._window[1] - DAY];
-  const g0 = roll._gen;
   roll.hass = {
     ...hh,
     states: {
@@ -1355,8 +1355,59 @@ nc.disconnectedCallback();
       },
     },
   };
-  assert.equal(roll._gen, g0 + 1, "the new day is loaded");
+  await tick();
+  await tick();
+  assert.equal(roll._window[0], today0, "the new day is loaded");
   roll.disconnectedCallback();
+
+  // seconds before midnight, loading and following live see the same day
+  const realNow = Date.now;
+  const midnight = C.startOf(realNow(), "day") + DAY;
+  Date.now = () => midnight - 10e3;
+  const late = new G.Card();
+  late.connectedCallback();
+  late.setConfig({
+    span: "1d",
+    start: "day",
+    series: [{ entity: "sensor.p1", source: "history" }],
+  });
+  let lateAsks = 0;
+  const lh = {
+    ...hh,
+    callWS: (m) => {
+      lateAsks++;
+      return hh.callWS(m);
+    },
+  };
+  late.hass = lh;
+  await tick();
+  await tick();
+  const lateWindow = late._window[0];
+  const asksBefore = lateAsks;
+  let reloads = 0;
+  const load = late._load.bind(late);
+  late._load = () => {
+    reloads++;
+    return load();
+  };
+  for (let k = 1; k <= 3; k++)
+    late.hass = {
+      ...lh,
+      states: {
+        ...hh.states,
+        "sensor.p1": {
+          ...hh.states["sensor.p1"],
+          state: String(900 + k),
+          last_updated: new Date(Date.now() + k * 1000).toISOString(),
+        },
+      },
+    };
+  await tick();
+  assert.equal(late._window[0], lateWindow, "the day it loaded");
+  assert.equal(lateAsks, asksBefore, "nothing asked again");
+  assert.equal(reloads, 0, "and no new load for each new state");
+  Date.now = realNow;
+  late.disconnectedCallback();
 }
 {
   // the flow card keeps its diagram when a refresh fails, and shares are of each flow's source
