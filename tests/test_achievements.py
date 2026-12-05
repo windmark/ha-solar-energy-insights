@@ -274,3 +274,45 @@ async def test_a_quest_is_set_in_the_evening(
     sensor = home.states.get(f"sensor.{PREFIX}quest")
     assert sensor is not None
     assert sensor.attributes["level"] == 2
+
+
+async def test_a_restart_announces_nothing_new(home: HomeAssistant) -> None:
+    await history(home, recent(40))
+    set_states(home)
+    entry = await setup_entry(home, ON)
+    events: list[Event] = []
+    home.bus.async_listen(const.EVENT_ACHIEVEMENT, events.append)
+
+    await home.config_entries.async_reload(entry.entry_id)
+    await home.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.runtime_data.achievements.view is not None
+    assert events == []
+
+
+async def test_a_quest_set_in_the_evening_is_judged_when_its_day_closes(
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    await history(home, recent(40))
+    freezer.move_to(local(DAY, 20, 30))
+    set_states(home, soc=80)
+    entry = await setup_entry(home, ON)
+    quests = entry.runtime_data.memory.memory.quests
+    set_ids = set(quests)
+    assert set_ids
+    events: list[Event] = []
+    home.bus.async_listen(const.EVENT_ACHIEVEMENT, events.append)
+
+    # Its day, and the night before it, happen as usual and close.
+    tomorrow = DAY + timedelta(days=1)
+    await history(home, [DAY, tomorrow])
+    freezer.move_to(local(tomorrow + timedelta(days=1), 0, 10))
+    async_fire_time_changed(home)
+    await home.async_block_till_done(wait_background_tasks=True)
+
+    judged = {i: quests[i]["result"] for i in set_ids if not i.startswith("week-")}
+    assert judged
+    assert all(result is not None for result in judged.values())
+    met = [i for i, result in judged.items() if result]
+    announced = [e.data for e in events if e.data["kind"] == "quest"]
+    assert len(announced) == len(met)
