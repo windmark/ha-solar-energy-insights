@@ -112,11 +112,19 @@ def set_states(
         )
 
 
+def _totals(hass: HomeAssistant) -> dict[str, float]:
+    """Each counter's running total, so days recorded later carry on from it
+    as a real counter does, instead of starting again at 0."""
+    totals: dict[str, float] = hass.data.setdefault("tests_counter_totals", {})
+    return totals
+
+
 async def record_house(
     hass: HomeAssistant, days: list[date], kwh_at: Callable[[int], float]
 ) -> None:
     """Record whole days of the house's hourly use, as the recorder would have."""
-    total = 0.0
+    entity_id = ENTITIES[const.CONF_HOUSE_ENERGY]
+    total = _totals(hass).get(entity_id, 0.0)
     rows: list[StatisticData] = []
     for day in days:
         for hour in range(24):
@@ -124,6 +132,7 @@ async def record_house(
             rows.append(
                 StatisticData(start=local(day, hour), state=1000 + total, sum=total)
             )
+    _totals(hass)[entity_id] = total
     async_import_statistics(
         hass,
         {
@@ -203,12 +212,13 @@ async def record_energy(
     kwh_at: Callable[[date, int], float],
 ) -> None:
     """Record an energy counter's hourly statistics, kWh per (day, hour)."""
-    total = 0.0
+    total = _totals(hass).get(entity_id, 0.0)
     rows: list[StatisticData] = []
     for day in days:
         for hour in range(24):
             total += kwh_at(day, hour)
             rows.append(StatisticData(start=local(day, hour), state=total, sum=total))
+    _totals(hass)[entity_id] = total
     async_import_statistics(
         hass,
         {
