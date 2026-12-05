@@ -2495,14 +2495,10 @@
   // Until sunrise and best time to run, each a card of its own and the two views of
   // the appliances card. Embedded, the host card draws the title and passes the
   // status line up through `el.__status`.
-  const untilSunrise = function (states, hass) {
-    const el = this;
-    const embedded = !!el.__embedded;
-    const { W, C, st, val, attr, num, hm, kwh, sub, head, pill, ws, waiting } =
-      window.SolarDash.ui(this, hass, states);
-
-    // Appliances from the card's settings; a sensor that learns energy per run beats the typical figures.
-    const APPS = cardAppliances(el).map((a, i) => {
+  // The card's appliances, each with its run: a sensor that learns energy per
+  // run beats the typical figures.
+  const applianceList = (el, st) =>
+    cardAppliances(el).map((a, i) => {
       const e = a.energy_per_run ? st(a.energy_per_run) : null;
       const typical = +a.kwh || 1;
       let k = parseFloat(e?.state);
@@ -2530,29 +2526,40 @@
             : +a.hours || 2,
       };
     });
+
+  const untilSunrise = function (states, hass) {
+    const el = this;
+    const embedded = !!el.__embedded;
+    const SDX = window.SolarDash;
+    const { W, C, st, val, attr, num, hm, sub, head, ws, waiting } = SDX.ui(
+      this,
+      hass,
+      states,
+    );
+
+    const APPS = applianceList(el, st);
+    // Each appliance's night, and all of them together. Kept by what was
+    // asked, so cards with other appliances each keep their own answers.
+    const ask = APPS.map((a) => [+a.kwh.toFixed(2), +a.h.toFixed(2), a.energy]);
+    const level = num(attr(SDX.own("summary"), "soc"));
+    const key = JSON.stringify([
+      Math.round(level ?? -1),
+      val(SDX.own("night_outlook")),
+      ask,
+    ]);
+    const runs = (W.applianceRuns = W.applianceRuns || {});
     const sims = () => {
       if (!APPS.length) return null;
-      const socNow = num(attr("sensor.solar_energy_insights_summary", "soc"));
-      const key = [
-        Math.round(socNow ?? -1),
-        ...APPS.map((a) => a.kwh.toFixed(2)),
-        val("sensor.solar_energy_insights_night_outlook"),
-      ].join("|");
-      const c = W.applianceRuns;
-      if (
-        (!c || c.key !== key || (!c.pending && Date.now() - c.t > 300e3)) &&
-        !(c && c.pending && c.key === key) &&
-        hass?.callWS
-      ) {
-        W.applianceRuns = {
-          key,
-          t: Date.now(),
-          pending: true,
-          data: c?.data,
-        };
+      const c = runs[key];
+      if ((!c || (!c.pending && Date.now() - c.t > 300e3)) && hass?.callWS) {
+        // Only the latest few: the battery's level moves the key all day.
+        Object.keys(runs)
+          .filter((k) => k !== key && Date.now() - runs[k].t > 600e3)
+          .forEach((k) => delete runs[k]);
+        runs[key] = { ...(c || {}), t: Date.now(), pending: true };
         const call = (list) =>
-          hass
-            .callWS({
+          within(
+            hass.callWS({
               type: "call_service",
               domain: "solar_energy_insights",
               service: "simulate",
@@ -2563,15 +2570,16 @@
                 without_runs: list.map((a) => a.energy).filter(Boolean),
               },
               return_response: true,
-            })
-            .then((r) => r.response);
+            }),
+            60e3,
+            "The simulation",
+          ).then((r) => r.response);
         Promise.all([
           ...APPS.map((a) => call([a])),
           APPS.length > 1 ? call(APPS) : null,
         ])
           .then((res) => {
-            W.applianceRuns = {
-              key,
+            runs[key] = {
               t: Date.now(),
               data: {
                 each: res.slice(0, APPS.length),
@@ -2580,15 +2588,18 @@
             };
           })
           .catch((e) => {
-            W.applianceRuns = {
-              key,
-              t: Date.now(),
-              error: String(e?.message || e),
-            };
+            runs[key] = { t: Date.now(), error: String(e?.message || e) };
           })
-          .finally(() => (W.listeners || []).forEach((f) => f()));
+          .finally(() => wake());
       }
-      return W.applianceRuns?.data;
+      // While this battery level is asked, the card's last answer for the
+      // same appliances.
+      const data = runs[key]?.data;
+      if (data) el.__runs = { ask: JSON.stringify(ask), data };
+      return (
+        data ||
+        (el.__runs?.ask === JSON.stringify(ask) ? el.__runs.data : undefined)
+      );
     };
 
     // Until sunrise, from Solar Energy Insights: your recent nights replayed from the battery as it
@@ -2723,8 +2734,8 @@
         ? "Started now, in daylight, the sun covers them and the battery still fills: tonight is the same."
         : "",
       `Replays your last ${n.nights} nights from the battery as it is now; ${n.lasting} of them last`,
-      S === undefined && W.applianceRuns?.error
-        ? "Could not simulate the appliances: " + W.applianceRuns.error
+      S === undefined && runs[key]?.error
+        ? "Could not simulate the appliances: " + runs[key].error
         : "",
     ]
       .filter(Boolean)
@@ -2780,99 +2791,13 @@
   const bestTime = function (states, hass) {
     const el = this;
     const embedded = !!el.__embedded;
-    const { W, C, st, val, attr, num, hm, kwh, sub, head, pill, ws, waiting } =
-      window.SolarDash.ui(this, hass, states);
+    const { C, st, hm, sub, head, ws, waiting } = window.SolarDash.ui(
+      this,
+      hass,
+      states,
+    );
 
-    // Appliances from the card's settings; a sensor that learns energy per run beats the typical figures.
-    const APPS = cardAppliances(el).map((a, i) => {
-      const e = a.energy_per_run ? st(a.energy_per_run) : null;
-      const typical = +a.kwh || 1;
-      let k = parseFloat(e?.state);
-      const est = !(k > 0.05 && k <= 4 * typical);
-      if (est) k = typical;
-      const hrs = (e?.attributes?.hours || [])
-        .filter((h) => h > 0.2 && h < 8)
-        .slice(-5);
-      // The integration's appliances come with their run learned from their
-      // energy counter; "learned" false is still the typical figures.
-      const fromIntegration = a.learned !== undefined;
-      return {
-        id: "a" + i,
-        energy: a.energy || null,
-        name: a.name || "Appliance",
-        icon: a.icon || "mdi:power-plug-outline",
-        kwh: fromIntegration ? +a.kwh || typical : k,
-        est: fromIntegration
-          ? !a.learned && !!a.energy
-          : est && !!a.energy_per_run,
-        h: fromIntegration
-          ? +a.hours || 2
-          : hrs.length
-            ? hrs.reduce((s, h) => s + h, 0) / hrs.length
-            : +a.hours || 2,
-      };
-    });
-    const sims = () => {
-      if (!APPS.length) return null;
-      const socNow = num(attr("sensor.solar_energy_insights_summary", "soc"));
-      const key = [
-        Math.round(socNow ?? -1),
-        ...APPS.map((a) => a.kwh.toFixed(2)),
-        val("sensor.solar_energy_insights_night_outlook"),
-      ].join("|");
-      const c = W.applianceRuns;
-      if (
-        (!c || c.key !== key || (!c.pending && Date.now() - c.t > 300e3)) &&
-        !(c && c.pending && c.key === key) &&
-        hass?.callWS
-      ) {
-        W.applianceRuns = {
-          key,
-          t: Date.now(),
-          pending: true,
-          data: c?.data,
-        };
-        const call = (list) =>
-          hass
-            .callWS({
-              type: "call_service",
-              domain: "solar_energy_insights",
-              service: "simulate",
-              service_data: {
-                extra_kwh: +list.reduce((s, a) => s + a.kwh, 0).toFixed(2),
-                extra_hours: +Math.max(...list.map((a) => a.h)).toFixed(2),
-                // Their past runs out of the nights, so tonight's isn't counted twice
-                without_runs: list.map((a) => a.energy).filter(Boolean),
-              },
-              return_response: true,
-            })
-            .then((r) => r.response);
-        Promise.all([
-          ...APPS.map((a) => call([a])),
-          APPS.length > 1 ? call(APPS) : null,
-        ])
-          .then((res) => {
-            W.applianceRuns = {
-              key,
-              t: Date.now(),
-              data: {
-                each: res.slice(0, APPS.length),
-                all: APPS.length > 1 ? res[APPS.length] : null,
-              },
-            };
-          })
-          .catch((e) => {
-            W.applianceRuns = {
-              key,
-              t: Date.now(),
-              error: String(e?.message || e),
-            };
-          })
-          .finally(() => (W.listeners || []).forEach((f) => f()));
-      }
-      return W.applianceRuns?.data;
-    };
-
+    const APPS = applianceList(el, st);
     // Best time to run: spare sun per half hour until sunset, and for each appliance the start that
     // takes the most from sun that would otherwise be exported, against starting now.
     const title = (right) =>
