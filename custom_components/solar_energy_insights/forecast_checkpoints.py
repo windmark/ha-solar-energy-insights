@@ -50,7 +50,7 @@ class Checkpoints:
 
     def follow(self) -> Callable[[], None]:
         """Take a snapshot on the hour at each checkpoint."""
-        hours = [hour for _, hour, _, _ in CHECKPOINTS]
+        hours = [hour for _, hour, _ in CHECKPOINTS]
         return async_track_time_change(
             self.c.hass, self._at_checkpoint, hour=hours, minute=0, second=0
         )
@@ -58,7 +58,7 @@ class Checkpoints:
     @callback
     def _at_checkpoint(self, now: datetime) -> None:
         local = dt_util.as_local(now)
-        for name, hour, ahead, _ in CHECKPOINTS:
+        for name, hour, ahead in CHECKPOINTS:
             if hour == local.hour:
                 self.take(name, local.date() + timedelta(days=ahead), now)
 

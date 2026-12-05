@@ -7,7 +7,7 @@ whether it is day, evening or after midnight.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, tzinfo
 from typing import Any
 
@@ -38,10 +38,8 @@ class Facts:
     limit: float = 100.0
     outlook: str | None = None
     replayed: int | None = None
-    lasting: int | None = None
     recent_nights: int | None = None
     recent_lasted: int | None = None
-    budget: float | None = None
     evening_budget: float | None = None
     usual_evening: float | None = None
     evening_used: float | None = None
@@ -115,7 +113,6 @@ class Summary:
     home_sub: str
     soc: float | None = None
     asleep: bool = False
-    extra: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         return {

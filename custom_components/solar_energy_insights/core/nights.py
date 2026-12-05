@@ -188,12 +188,5 @@ def days_covered(use: HourlyUse) -> int:
     return len({day for day, _ in use})
 
 
-def quantile(values: Sequence[float], share: float) -> float:
-    """The value below which *share* of *values* lie (nearest rank)."""
-    ordered = sorted(values)
-    index = min(len(ordered) - 1, max(0, round(share * (len(ordered) - 1))))
-    return ordered[index]
-
-
 # Any hourly series keyed by (local date, clock hour).
 type HourlySeries = Mapping[tuple[date, int], float]
