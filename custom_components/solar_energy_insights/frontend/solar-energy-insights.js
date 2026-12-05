@@ -5018,8 +5018,8 @@
     const start = new Date(historyStart() + "T00:00").toISOString(),
       end = new Date().toISOString();
     const p = Promise.all([
-      hass
-        .callWS({
+      timeout(
+        hass.callWS({
           type: "history/history_during_period",
           start_time: start,
           end_time: end,
@@ -5027,19 +5027,27 @@
           minimal_response: true,
           no_attributes: true,
           significant_changes_only: false,
-        })
-        .catch(() => null),
-      hass
-        .callWS({
+        }),
+        60e3,
+      ).catch(() => null),
+      timeout(
+        hass.callWS({
           type: "recorder/statistics_during_period",
           start_time: start,
           end_time: end,
           statistic_ids: [id],
           period: "day",
           types: ["mean"],
-        })
-        .catch(() => null),
+        }),
+        60e3,
+      ).catch(() => null),
     ]).then(([h, st]) => {
+      if (!h && !st) {
+        // Both failed: the prices known so far stand, asked for again in 5 min.
+        C.pr[id] = { ...(c || {}), t: Date.now() - 25 * 60e3 };
+        wake();
+        return;
+      }
       const steps = [],
         days = {};
       ((h && h[id]) || []).forEach((x) => {
