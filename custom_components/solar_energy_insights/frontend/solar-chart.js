@@ -468,7 +468,8 @@
         // A bar counts while any of its bucket is in the window.
         if (s.type === "bar") {
           const bk = bucketOf(s);
-          const half = (typeof bk === "string" ? bucketEnd(p[0], bk) - p[0] : bk) / 2;
+          const half =
+            (typeof bk === "string" ? bucketEnd(p[0], bk) - p[0] : bk) / 2;
           if (p[0] + half <= a || p[0] - half >= b) continue;
         }
         const top = p[2] + p[1];
@@ -1355,79 +1356,86 @@
     // Numbered as written, so names, colours and messages don't shift with it.
     const hidden = (s) => s && (s.show === false || s.show === "false");
     if (series.every(hidden)) throw new Error("Every series has show: false.");
-    const out = series.map((s, i) => {
-      if (hidden(s)) return null;
-      if (!s || typeof s !== "object")
-        throw new Error(`Series ${i + 1} is empty.`);
-      if (
-        (!s.entity || (Array.isArray(s.entity) && !s.entity.length)) &&
-        !s.data &&
-        !(s.field && config.rows)
-      )
-        throw new Error(
-          `Series ${
-            i + 1
-          } needs an entity (a statistic), data, or a field of the chart's rows.`,
-        );
-      if (
-        s.type === "band" &&
-        !s.data &&
-        !(Array.isArray(s.field) && s.field.length === 2)
-      )
-        throw new Error(
-          `Series ${
-            i + 1
-          }: a band needs data returning [time, low, high] or field: [low, high].`,
-        );
-      const type = s.type || "line";
-      if (!TYPES.includes(type))
-        throw new Error(
-          `Series ${i + 1}: type is one of ${TYPES.join(", ")}, not "${type}".`,
-        );
-      let fn = null;
-      if (s.data) {
-        try {
-          fn = new AsyncFunction(
-            "hass",
-            "start",
-            "end",
-            "entity",
-            "ctx",
-            String(s.data),
-          );
-        } catch (e) {
+    const out = series
+      .map((s, i) => {
+        if (hidden(s)) return null;
+        if (!s || typeof s !== "object")
+          throw new Error(`Series ${i + 1} is empty.`);
+        if (
+          (!s.entity || (Array.isArray(s.entity) && !s.entity.length)) &&
+          !s.data &&
+          !(s.field && config.rows)
+        )
           throw new Error(
-            `Series ${i + 1}: its data function doesn't read as JavaScript (${
-              e.message
-            }).`,
+            `Series ${
+              i + 1
+            } needs an entity (a statistic), data, or a field of the chart's rows.`,
           );
+        if (
+          s.type === "band" &&
+          !s.data &&
+          !(Array.isArray(s.field) && s.field.length === 2)
+        )
+          throw new Error(
+            `Series ${
+              i + 1
+            }: a band needs data returning [time, low, high] or field: [low, high].`,
+          );
+        const type = s.type || "line";
+        if (!TYPES.includes(type))
+          throw new Error(
+            `Series ${i + 1}: type is one of ${TYPES.join(
+              ", ",
+            )}, not "${type}".`,
+          );
+        let fn = null;
+        if (s.data) {
+          try {
+            fn = new AsyncFunction(
+              "hass",
+              "start",
+              "end",
+              "entity",
+              "ctx",
+              String(s.data),
+            );
+          } catch (e) {
+            throw new Error(
+              `Series ${i + 1}: its data function doesn't read as JavaScript (${
+                e.message
+              }).`,
+            );
+          }
         }
-      }
-      const source = s.source || "statistics";
-      if (!["statistics", "history"].includes(source))
-        throw new Error(
-          `Series ${i + 1}: source is statistics or history, not "${source}".`,
-        );
-      return {
-        ...s,
-        source,
-        // A sensor holds its value until it changes: raw history is drawn in steps.
-        step: s.step === undefined ? source === "history" && !s.data : !!s.step,
-        entities: s.entity
-          ? Array.isArray(s.entity)
-            ? s.entity
-            : [s.entity]
-          : [],
-        type,
-        name:
-          s.name ||
-          (Array.isArray(s.entity) ? s.entity.join(" + ") : s.entity) ||
-          `Series ${i + 1}`,
-        color: s.color || PALETTE[i % PALETTE.length],
-        axis: s.axis === "right" ? "right" : "left",
-        fn,
-      };
-    }).filter(Boolean);
+        const source = s.source || "statistics";
+        if (!["statistics", "history"].includes(source))
+          throw new Error(
+            `Series ${
+              i + 1
+            }: source is statistics or history, not "${source}".`,
+          );
+        return {
+          ...s,
+          source,
+          // A sensor holds its value until it changes: raw history is drawn in steps.
+          step:
+            s.step === undefined ? source === "history" && !s.data : !!s.step,
+          entities: s.entity
+            ? Array.isArray(s.entity)
+              ? s.entity
+              : [s.entity]
+            : [],
+          type,
+          name:
+            s.name ||
+            (Array.isArray(s.entity) ? s.entity.join(" + ") : s.entity) ||
+            `Series ${i + 1}`,
+          color: s.color || PALETTE[i % PALETTE.length],
+          axis: s.axis === "right" ? "right" : "left",
+          fn,
+        };
+      })
+      .filter(Boolean);
     const compile = (what, args, body) => {
       if (!body) return null;
       try {
@@ -1876,7 +1884,8 @@
           period: (this._pts && this._pts[i] && this._pts[i].period) || null,
           // Fallen back to statistics, a history series is bucket means, not
           // states held until the next change.
-          step: !!se.step && !(this._pts && this._pts[i] && this._pts[i].period),
+          step:
+            !!se.step && !(this._pts && this._pts[i] && this._pts[i].period),
           hidden: this._hidden.has(i),
         })),
       };

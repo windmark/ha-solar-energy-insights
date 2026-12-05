@@ -393,7 +393,10 @@ for (const [w, h] of [
       },
     ],
   };
-  assert.ok(C.layout(outside, 360, 200).ys.left.max < 20, "scaled to what shows");
+  assert.ok(
+    C.layout(outside, 360, 200).ys.left.max < 20,
+    "scaled to what shows",
+  );
 }
 // hidden series aren't drawn or read
 const hid = {
