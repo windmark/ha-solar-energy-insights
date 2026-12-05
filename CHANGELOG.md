@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.35.0] - 2026-12-05
+
 ### Added
 
 - Solar charts take `rows` from one function for several series (`field`), a `band` type for a usual range, legend `group`s, a `tap` that opens a day or month on the History page (a click, or a second tap on the same bar), and a `note` under the chart.
