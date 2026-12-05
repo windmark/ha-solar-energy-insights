@@ -1864,6 +1864,9 @@
           ...se,
           pts: (this._pts && this._pts[i] && this._pts[i].pts) || [],
           period: (this._pts && this._pts[i] && this._pts[i].period) || null,
+          // Fallen back to statistics, a history series is bucket means, not
+          // states held until the next change.
+          step: !!se.step && !(this._pts && this._pts[i] && this._pts[i].period),
           hidden: this._hidden.has(i),
         })),
       };
