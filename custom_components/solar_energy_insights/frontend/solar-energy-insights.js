@@ -213,6 +213,8 @@
         });
         delete g.hourlyFail[d];
         g.hourly[d] = out;
+        // A day not over (or only just) keeps coming: the next ask reads it again.
+        if (Date.now() < r0[1].getTime() + 3600e3) delete g.hourlyP[d];
         return out;
       })
       .catch(function () {
@@ -222,6 +224,29 @@
       });
     g.hourlyP[d] = p;
     return p;
+  };
+
+  /* Today's hours, as loadHourly gives them, for every card that shows them:
+     read again every five minutes (15 s while there is nothing), and only
+     today's, so a card never shows yesterday's after midnight. A failed read
+     keeps the last good hours and tries again soon. */
+  const todayHours = function (hass) {
+    const W = (window.__sei = window.__sei || {});
+    const day = isoDay(new Date());
+    const c = W.todayH && W.todayH.day === day ? W.todayH : null;
+    const due = !c || Date.now() - c.t > (c.r && !c.retry ? 300e3 : 15e3);
+    if (due && !W.todayHP && hass && hass.callWS) {
+      W.todayHP = loadHourly(hass, day)
+        .then(function (r) {
+          W.todayH = { day, t: Date.now(), r: r || (c && c.r), retry: !r };
+        })
+        .catch(function () {})
+        .finally(function () {
+          W.todayHP = null;
+          wake();
+        });
+    }
+    return W.todayH && W.todayH.day === day ? W.todayH.r || null : null;
   };
 
   /* Energy-dashboard solar forecast (all configured forecasts summed), cached 30 min */
@@ -816,9 +841,11 @@
     ui,
     config,
     loadConfig,
+    own,
     stringKwp,
     dayRange,
     loadHourly,
+    todayHours,
     within,
     loadFc,
     fcHourly,
@@ -2298,104 +2325,14 @@
       // Solar status: four answers that change with the time of day, from Solar Energy Insights.
       // Tap a row → the card that explains it.
       const el = this;
-      window.__tapHook =
-        window.__tapHook && window.__tapHook.v === 3
-          ? window.__tapHook
-          : Object.assign(
-              (el) => {
-                if (!el || el.__tap) return;
-                el.__tap = true;
-                try {
-                  const st = document.createElement("style");
-                  st.textContent =
-                    "[data-more-info],[data-tap]{pointer-events:auto!important;cursor:pointer}";
-                  (el.shadowRoot || el).appendChild(st);
-                } catch (x) {}
-                let sx = 0,
-                  sy = 0,
-                  hit = null;
-                const find = (ev) =>
-                  ev
-                    .composedPath()
-                    .find(
-                      (n) =>
-                        n && n.dataset && (n.dataset.moreInfo || n.dataset.tap),
-                    );
-                const run = (h) => {
-                  const d = h.dataset,
-                    SD = window.SolarDash;
-                  if (d.moreInfo)
-                    el.dispatchEvent(
-                      new CustomEvent("hass-more-info", {
-                        bubbles: true,
-                        composed: true,
-                        detail: { entityId: d.moreInfo },
-                      }),
-                    );
-                  else if (d.tap === "jump" && SD) SD.jump(d.arg);
-                  else if (d.tap === "pick" && SD) SD.pickDay(d.arg);
-                  else if (d.tap === "calmode" && SD) SD.setCalMode(h, d.arg);
-                };
-                el.addEventListener(
-                  "touchstart",
-                  (ev) => {
-                    hit = find(ev);
-                    if (!hit) return;
-                    const t = ev.touches[0];
-                    sx = t.clientX;
-                    sy = t.clientY;
-                    ev.stopPropagation();
-                  },
-                  { capture: true, passive: true },
-                );
-                el.addEventListener(
-                  "touchend",
-                  (ev) => {
-                    const h = hit;
-                    hit = null;
-                    if (!h) return;
-                    ev.stopPropagation();
-                    const t = ev.changedTouches[0];
-                    if (
-                      Math.abs(t.clientX - sx) > 10 ||
-                      Math.abs(t.clientY - sy) > 10
-                    )
-                      return;
-                    if (ev.cancelable) ev.preventDefault();
-                    run(h);
-                  },
-                  { capture: true },
-                );
-                el.addEventListener(
-                  "click",
-                  (ev) => {
-                    const h = find(ev);
-                    if (!h) return;
-                    ev.stopPropagation();
-                    ev.preventDefault();
-                    run(h);
-                  },
-                  { capture: true },
-                );
-              },
-              { v: 3 },
-            );
-      window.__tapHook(this);
+      if (window.SolarPeriod) window.SolarPeriod.tapHook(this);
 
       // The words come from the integration's Summary sensor: rows of a headline and
       // at most two clauses, chosen by the time of day. Here they are only drawn.
-      const P = "solar_energy_insights_";
-      const st = (id) => states[id];
-      const val = (id) => {
-        const s = st(id);
-        return !s || ["unknown", "unavailable", ""].includes(s.state)
-          ? null
-          : s.state;
-      };
-      const attr = (id, a) => st(id)?.attributes?.[a];
-      const num = (v) =>
-        v === null || v === undefined || v === "" || isNaN(+v) ? null : +v;
-      const summary = st("sensor." + P + "summary")?.attributes || null;
+      const SDX = window.SolarDash;
+      const { st, val, num } = SDX.ui(el, hass, states);
+      const SUMMARY = SDX.own("summary");
+      const summary = st(SUMMARY)?.attributes || null;
       const lines = (summary?.rows || []).map((r) => ({
         ...r,
         detail: (r.detail || []).join(" · "),
@@ -2418,12 +2355,11 @@
           ...wanted.flatMap((k) => lines.filter((l) => ROW_KEY[l.label] === k)),
         );
       const targets = lines.map((r) => r.target);
-      const SDX = window.SolarDash,
-        ENT = ((SDX.config && SDX.config()) || {}).entities || {};
+      const ENT = ((SDX.config && SDX.config()) || {}).entities || {};
       const soc = summary?.soc ?? num(val(ENT.soc || ""));
       const g = summary
         ? {
-            phase: summary.phase || st("sensor." + P + "summary")?.state,
+            phase: summary.phase || st(SUMMARY)?.state,
             lines,
             targets,
             ring: summary.ring,
@@ -2460,41 +2396,9 @@
       const pill = (txt, c) =>
         `<span style="font-size:12px;color:${c[0]};background:${c[1]};border-radius:8px;padding:3px 9px;white-space:nowrap">${txt}</span>`;
       // Today's energy from the configured counters, hour by hour.
-      const W = (window.__sei = window.__sei || {});
-      if (!el.__seiListen) {
-        el.__seiListen = true;
-        (W.listeners = W.listeners || []).push(
-          () => el.requestUpdate && el.requestUpdate(),
-        );
-      }
-      const d0 = new Date(),
-        todayIso = `${d0.getFullYear()}-${String(d0.getMonth() + 1).padStart(
-          2,
-          "0",
-        )}-${String(d0.getDate()).padStart(2, "0")}`;
-      if (
-        (!W.todayH ||
-          W.todayH.day !== todayIso ||
-          Date.now() - W.todayH.t > (W.todayH.r ? 300e3 : 15e3)) &&
-        !W.todayHP &&
-        hass?.callWS &&
-        SDX.loadHourly
-      ) {
-        W.todayHP = within(
-          SDX.loadHourly(hass, todayIso),
-          60e3,
-          "Today's counters",
-        )
-          .then((r) => {
-            W.todayH = { day: todayIso, t: Date.now(), r };
-          })
-          .finally(() => {
-            W.todayHP = null;
-            (W.listeners || []).forEach((f) => f());
-          });
-      }
+      const today = SDX.todayHours(hass);
       const dayTotal = (k) => {
-        const a = W.todayH?.r?.[k];
+        const a = today?.[k];
         return a ? a.reduce((s, v) => s + (v || 0), 0) : null;
       };
       const house = dayTotal("house");
@@ -4176,10 +4080,11 @@
         val((tomorrow ? ENT.solcast_tomorrow : ENT.solcast_today) || ""),
       );
       const forecast = fc ?? (tomorrow ? null : plan.day?.pv_kwh ?? null);
-      const hours = (window.__sei || {}).todayH;
+      // Today's hours, read once for this card and the Today's energy card.
+      const hours = tomorrow ? null : todayHours(hass);
       const madeToday =
-        hours && hours.r && hours.r.solar
-          ? hours.r.solar.reduce((s, v) => s + (v || 0), 0)
+        hours && hours.solar
+          ? hours.solar.reduce((s, v) => s + (v || 0), 0)
           : null;
       const n1 = (v) => (v >= 10 ? Math.round(v) : (+v).toFixed(1));
       let sLabel, sValue, sNote, sBar;
@@ -4210,36 +4115,6 @@
             : "forecast";
         sBar = { fill: [[pctBar(charge.peak_pct), ENERGY_COLOURS.solar]] };
       }
-      // Today's hours, read once for this card and the Today's energy card.
-      if (!tomorrow && hass?.callWS) {
-        const W2 = window.__sei || (window.__sei = {});
-        const d0 = new Date();
-        const day = `${d0.getFullYear()}-${String(d0.getMonth() + 1).padStart(
-          2,
-          "0",
-        )}-${String(d0.getDate()).padStart(2, "0")}`;
-        if (
-          (!W2.todayH ||
-            W2.todayH.day !== day ||
-            now - W2.todayH.t > (W2.todayH.r ? 300e3 : 15e3)) &&
-          !W2.todayHP
-        ) {
-          delete G().hourlyP[day];
-          W2.todayHP = within(
-            window.SolarDash.loadHourly(hass, day),
-            60e3,
-            "Today's counters",
-          )
-            .then((r) => {
-              W2.todayH = { day, t: Date.now(), r };
-            })
-            .finally(() => {
-              W2.todayHP = null;
-              (W2.listeners || []).forEach((f) => f());
-            });
-        }
-      }
-
       const tap = cfg.tap !== "none";
       const bar = (b) =>
         `<div class="b">${
@@ -4466,31 +4341,8 @@
       const cfg = el._config || {};
       const SD = window.SolarDash;
       const { W, C } = SD.ui(el, hass, states);
-      const d0 = new Date();
-      const day = `${d0.getFullYear()}-${String(d0.getMonth() + 1).padStart(
-        2,
-        "0",
-      )}-${String(d0.getDate()).padStart(2, "0")}`;
-      // The same cache as the Now card: one request for both.
-      if (
-        (!W.todayH ||
-          W.todayH.day !== day ||
-          Date.now() - W.todayH.t > (W.todayH.r ? 300e3 : 15e3)) &&
-        !W.todayHP &&
-        hass?.callWS
-      ) {
-        // Today's hours keep coming: ask again rather than reuse the first answer.
-        delete G().hourlyP[day];
-        W.todayHP = within(SD.loadHourly(hass, day), 60e3, "Today's counters")
-          .then((r) => {
-            W.todayH = { day, t: Date.now(), r };
-          })
-          .finally(() => {
-            W.todayHP = null;
-            (W.listeners || []).forEach((f) => f());
-          });
-      }
-      const r = W.todayH?.day === day ? W.todayH.r : null;
+      // The same hours as the Now card: one request for both.
+      const r = todayHours(hass);
       const total = (k) =>
         r && r[k] ? r[k].reduce((s, v) => s + (v || 0), 0) : null;
       const title = `<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span style="font-size:17px;font-weight:600;color:${
@@ -5767,7 +5619,7 @@
   }
 
   // ── navigation (from taps) ───────────────────────────────────────────────
-  /** Tap handling for HTML inside button-card custom fields (data-tap="go|calmode|pick", data-more-info). */
+  /** Tap handling for HTML inside cards (data-tap="go|jump|calmode|pick", data-more-info). */
   function tapHook(el) {
     if (!el || el.__tapP) return;
     el.__tapP = true;
@@ -5798,6 +5650,7 @@
           }),
         );
       else if (d.tap === "go") go(d.arg);
+      else if (d.tap === "jump" && SD && SD.jump) SD.jump(d.arg);
       else if (d.tap === "calmode" && SD && SD.setCalMode)
         SD.setCalMode(h, d.arg);
       else if (d.tap === "pick" && SD && SD.pickDay) SD.pickDay(d.arg);
