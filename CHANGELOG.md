@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.36.0] - 2026-12-05
+
 ### Fixed
 
 - Today's energy no longer stays at "Reading today's counters…": an empty answer is asked again within 15 seconds instead of kept for five minutes, and a request that never answers gives up after a minute.
