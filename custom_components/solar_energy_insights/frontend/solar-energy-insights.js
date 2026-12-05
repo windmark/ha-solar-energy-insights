@@ -2633,7 +2633,7 @@
     const heavyPct =
       num(
         attr(
-          "sensor.solar_energy_insights_night_prediction_error",
+          SDX.own("night_error", "sensor.solar_energy_insights_night_prediction_error"),
           "heavy_share_pct",
         ),
       ) ?? 80;
@@ -2706,7 +2706,7 @@
         : "",
       (() => {
         const sh =
-          attr("sensor.solar_energy_insights_night_outlook", "short_nights") ||
+          attr(SDX.own("night_outlook"), "short_nights") ||
           [];
         return sh.length
           ? "Ran short: " +
@@ -3080,7 +3080,7 @@
     function (states, hass) {
       const el = this;
       const { C, attr, head, sub } = window.SolarDash.ui(this, hass, states);
-      const ID = "sensor.solar_energy_insights_forecast_checkpoints";
+      const ID = own("forecast_checkpoints");
       const v = states[ID]?.attributes;
       if (!v)
         return (
@@ -3898,7 +3898,7 @@
         states,
       );
       const ENT = (config() || {}).entities || {};
-      const summary = states["sensor.solar_energy_insights_summary"];
+      const summary = states[own("summary")];
       const rows = summary?.attributes?.rows || [];
       const phase = summary?.state || "day";
       const plan = ws("plan", "solar_energy_insights/plan", 60);
