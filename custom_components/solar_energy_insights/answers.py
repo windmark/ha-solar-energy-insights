@@ -134,22 +134,21 @@ class AnswersMixin(ReadingsMixin):
             spare_kwh=night.typical.spare_kwh if night else None,
             full_at=p.charge.full_at,
             house_kwh=self._house_counter_kwh(),
-            forecast_kwh=self._sun_left_today(p.now),
+            forecast_kwh=self._sun_left(p.now, p.sunset),
         )
         window = timedelta(minutes=self._option(CONF_LOOKBACK, DEFAULT_LOOKBACK_MIN))
         self._recent_answers = keep(self._recent_answers, now, window)
         self.changes = detect(self._recent_answers, self._usual_kw(p.now), window)
 
-    def _sun_left_today(self, now: datetime) -> float | None:
-        """What Solcast still expects today, kWh."""
+    def _sun_left(self, now: datetime, sunset: datetime) -> float | None:
+        """What Solcast still expects until the next sunset, kWh."""
         try:
             forecast = self.forecast()
         except UpdateFailed:
             return None
-        end = datetime.combine(
-            now.astimezone(self.tz).date() + timedelta(days=1), time(), self.tz
+        return round(
+            sum(s.p50 for s in forecast.slots if now <= s.start < sunset) / 2, 2
         )
-        return round(sum(s.p50 for s in forecast.slots if now <= s.start < end) / 2, 2)
 
     def _usual_kw(self, now: datetime) -> float | None:
         """The house's usual use in this clock hour, kW, over the recent days."""

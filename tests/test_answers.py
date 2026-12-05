@@ -303,6 +303,25 @@ async def test_a_turned_night_shows_what_it_was_since_when_and_why(
     assert all(c.was.outlook != before.state for c in coordinator.changes.values())
 
 
+async def test_a_night_turning_over_midnight_is_not_blamed_on_the_forecast(
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """At midnight tomorrow becomes today, but the sun still to come is the same."""
+    await record_house(home, recent(14), evening_load)
+    freezer.move_to(local(DAY, 23, 50))
+    set_states(home, soc=90)
+    entry = await setup_entry(home)
+    coordinator = entry.runtime_data
+
+    freezer.move_to(local(DAY + timedelta(days=1), 0, 10))
+    set_states(home, soc=25)
+    await coordinator.async_refresh()
+
+    changed = coordinator.changes.get("tonight")
+    assert changed is not None
+    assert changed.cause is None or not changed.cause.startswith("Solcast")
+
+
 async def test_this_morning_shows_what_was_said_and_the_sun_so_far(
     home: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
