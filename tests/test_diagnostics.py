@@ -6,6 +6,7 @@ import json
 from datetime import timedelta
 
 from freezegun.api import FrozenDateTimeFactory
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from custom_components.solar_energy_insights.core.plan import plan
@@ -72,3 +73,14 @@ async def test_the_download_replays_the_plan_shown_even_after_things_move_on(
     )
 
     assert plan(from_snapshot(download)) == shown
+
+
+async def test_a_download_works_while_setup_is_retried(home: HomeAssistant) -> None:
+    """No Solcast forecast yet: setup is retried, and diagnostics still answer."""
+    entry = await setup_entry(home)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+    download = await async_get_config_entry_diagnostics(home, entry)
+
+    assert download["entities"] == dict(entry.data)
+    assert download["state"] == ConfigEntryState.SETUP_RETRY.value

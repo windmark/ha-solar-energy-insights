@@ -17,7 +17,14 @@ if TYPE_CHECKING:
 async def async_get_config_entry_diagnostics(
     _hass: HomeAssistant, entry: InsightsConfigEntry
 ) -> dict[str, Any]:
-    coordinator = entry.runtime_data
+    coordinator = getattr(entry, "runtime_data", None)
+    if coordinator is None:
+        # Not set up (yet), such as while setup is retried: what is known.
+        return {
+            "entities": dict(entry.data),
+            "options": dict(entry.options),
+            "state": entry.state.value,
+        }
     current = coordinator.plan
     return {
         "entities": dict(entry.data),
