@@ -97,4 +97,93 @@ check(
   u.waiting("other", "the backtest").replace(/<[^>]+>/g, "") ===
     "Could not read the backtest: the connection to Home Assistant was lost; retrying",
 );
+
+// A request that never answers gives up after 30 s and is asked again.
+mode = "hang";
+const hanging = hass.callWS;
+hass.callWS = (q) =>
+  mode === "hang" && q.type !== "solar_energy_insights/config"
+    ? new Promise(() => {})
+    : hanging(q);
+delete W().slow;
+ui().ws("slow", "solar_energy_insights/plan", 60);
+await tick(0);
+check("a request waits for its answer", W().slow.pending === true);
+await tick(30_001);
+check(
+  "a request that never answers gives up",
+  W().slow.error === "The request took too long" && W().slow.retryS === 5,
+);
+mode = "ok";
+await tick(5_100);
+ui().ws("slow", "solar_energy_insights/plan", 60);
+await tick(0);
+check("and is asked again", W().slow.data && !W().slow.error);
+hass.callWS = hanging;
+
+// A card taken off the page is no longer drawn when data arrives.
+let drawn = 0;
+const card = { requestUpdate: () => drawn++, isConnected: true };
+window.SolarDash.ui(card, hass, {});
+card.isConnected = false;
+delete W().gone;
+ui().ws("gone", "solar_energy_insights/plan", 60);
+await tick(0);
+check(
+  "a card off the page is let go",
+  drawn === 0 && !W().cards.has(card),
+);
+
+// Settings that never come give up too, and are asked for again later.
+const G = window.__solarDash;
+delete G.cfg;
+delete G.cfgFail;
+let configAsks = 0;
+const stuck = {
+  callWS: (q) => {
+    if (q.type === "solar_energy_insights/config") configAsks++;
+    return new Promise(() => {});
+  },
+};
+const settings = window.SolarDash.loadConfig(stuck);
+await tick(20_001);
+check("settings that never come give up", (await settings) === null);
+await tick(30_001);
+window.SolarDash.loadConfig(stuck);
+check("and are asked for again", configAsks === 2);
+await tick(20_001);
+
+// Today's hours are read again during the day, not kept from the first read.
+let houseKwh = 1;
+const today = {
+  callWS: async (q) => {
+    if (q.type === "solar_energy_insights/config")
+      return { entities: { house: "sensor.house", import: "sensor.import" } };
+    const out = {};
+    for (const id of q.statistic_ids)
+      out[id] = [
+        {
+          start: new Date(q.start_time).getTime() + 3600e3,
+          change: id === "sensor.house" ? houseKwh : 0.1,
+        },
+      ];
+    return out;
+  },
+};
+delete G.cfg;
+delete G.cfgFail;
+delete W().todayH;
+await window.SolarDash.loadConfig(today);
+window.SolarDash.todayHours(today);
+await tick(0);
+const hoursNow = window.SolarDash.todayHours(today);
+check("today's hours", hoursNow && hoursNow.house[1] === 1);
+houseKwh = 2;
+await tick(301_000);
+window.SolarDash.todayHours(today);
+await tick(0);
+check(
+  "today's hours are read again after five minutes",
+  window.SolarDash.todayHours(today).house[1] === 2,
+);
 console.log("ok");

@@ -94,9 +94,11 @@ eval(
   ),
 );
 
-const simulate = (sd) => ({
-  response: { ...data.plan, night: { ...data.plan.night } },
-});
+const simulateCalls = [];
+const simulate = (sd) => {
+  simulateCalls.push(sd);
+  return { response: { ...data.plan, night: { ...data.plan.night } } };
+};
 const outcome = (imported, offGrid, pump = 0) => ({
   import_kwh: imported,
   export_kwh: 9000,
@@ -815,6 +817,24 @@ check(
 );
 delete window.SolarDash.config().entities.battery_discharged;
 delete window.SolarDash.config().entities.battery_charged;
+// Two cards with other appliances each keep their own answers, asked once.
+const washer = {
+  appliances: [{ name: "Washer", icon: "mdi:washing-machine", kwh: 1, hours: 2 }],
+};
+const dryer = {
+  appliances: [{ name: "Dryer", icon: "mdi:tumble-dryer", kwh: 3, hours: 2 }],
+};
+const simulatedBefore = simulateCalls.length;
+const washerCard = text(await draw("until-sunrise", washer));
+const dryerCard = text(await draw("until-sunrise", dryer));
+await draw("until-sunrise", washer);
+await draw("until-sunrise", dryer);
+check(
+  "two cards with other appliances each ask once",
+  simulateCalls.length - simulatedBefore === 2 &&
+    washerCard.includes("Washer") &&
+    dryerCard.includes("Dryer"),
+);
 // A request that never answers gives up, so a card asks again instead of waiting for good
 const never = new Promise(() => {});
 let gaveUp = null;
