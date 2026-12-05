@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- Today's energy no longer stays at "Reading today's counters…": an empty answer is asked again within 15 seconds instead of kept for five minutes, and a request that never answers gives up after a minute.
+- Requests from the charts and the day's statistics give up when the recorder doesn't answer, so cards ask again instead of waiting for good (`SolarDash.within`).
+
 ## [0.35.0] - 2026-12-05
 
 ### Added
