@@ -16,6 +16,7 @@ from custom_components.solar_energy_insights.core.achievements.game import (
     streaks,
     xp_for_level,
 )
+from custom_components.solar_energy_insights.core.achievements.profile import season_of
 from tests.core.achievements.homes import home, without
 from tests.core.helpers import TZ
 
@@ -135,3 +136,32 @@ def test_records_know_the_best_the_seasons_best_and_where_the_last_day_ranks() -
         m for f in days if (m := f.full_minutes(TZ)) is not None
     )
     assert recs["thriftiest"].value == pytest.approx(9.0)
+
+
+def test_this_seasons_best_is_this_years_season() -> None:
+    """A year on, autumn's best is this autumn's, not last autumn's."""
+    days = home(400, DAY)
+    autumn = season_of(DAY)
+    this_autumn = [
+        f for f in days if season_of(f.day) == autumn and f.day.year == DAY.year
+    ]
+    lower = [
+        replace(f, solar_kwh=(f.solar_kwh or 0) / 2) if f in this_autumn else f
+        for f in days
+    ]
+
+    recs = {r.id: r for r in records(lower, TZ, southern=False)}
+
+    best = max(this_autumn, key=lambda f: f.solar_kwh or 0)
+    assert recs["best_day"].season_day == best.day
+    assert recs["best_day"].season_value == pytest.approx((best.solar_kwh or 0) / 2)
+
+
+def test_only_the_latest_day_is_ranked() -> None:
+    """A day without the measure (no solar counter reading) has no place."""
+    days = home(120, DAY)
+    days[-1] = replace(days[-1], solar_kwh=None)
+
+    recs = {r.id: r for r in records(days, TZ, southern=False)}
+
+    assert recs["best_day"].last_top_pct is None
