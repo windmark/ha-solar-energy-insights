@@ -77,6 +77,20 @@ const days = async (a, b) => {
 let r = await days("2026-11-24", "2026-12-01");
 check("30 November so far", Math.round(r["2026-11-30"].h) === 17);
 
+// Monday evening: this week so far against last week up to the same time,
+// not against the whole of last Monday.
+hass.states["input_select.solar_history_period"] = { state: "Week" };
+hass.states["input_datetime.solar_day"] = { state: "2026-11-30" };
+let week = null;
+for (let k = 0; k < 50 && !(week && week.prev); k++) {
+  week = SP.view(hass, hass.states, null);
+  await pause(5);
+}
+check(
+  "last week is cut to the same time of day",
+  Math.round(week.prev.h) === 18,
+);
+
 // Two days later, the page still open: 30 November is read again, whole.
 NOW = new RealDate(2026, 11, 2, 12, 0).getTime();
 asked = 0;

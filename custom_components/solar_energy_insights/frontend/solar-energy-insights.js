@@ -5313,8 +5313,30 @@
         : Number(S.start.slice(0, 4)) - 1 + S.start.slice(4);
     const lyEndFull = range(S.P, lyStart).end;
     const lyE = minS(addD(lyStart, S.elapsed), lyEndFull);
-    const prevRows = daysSync(hass, pS, pE, el);
-    const lyRows = S.P === "Year" ? null : daysSync(hass, lyStart, lyE, el);
+    // The day matching today only up to this time of day: today so far isn't
+    // compared with a whole day.
+    const soFar = (rows, s, e) => {
+      if (!rows || !S.inProg || addD(s, S.elapsed) !== e) return rows;
+      const d = addD(e, -1),
+        c = C.m[mKey(d)],
+        raw = c && c.rows && c.rows[d],
+        hrs = c && c.hours && c.hours[d];
+      if (!raw || !hrs) return rows;
+      const now = new Date(),
+        h = now.getHours(),
+        part = now.getMinutes() / 60;
+      const cut = { ...raw };
+      HOURLY.forEach((k) => {
+        if (!hrs[k]) return;
+        cut[k] =
+          hrs[k].slice(0, h).reduce((a, v) => a + (v || 0), 0) +
+          (hrs[k][h] || 0) * part;
+      });
+      return { ...rows, [d]: valueOf(hass, d, cut) };
+    };
+    const prevRows = soFar(daysSync(hass, pS, pE, el), pS, pE);
+    const lyRows =
+      S.P === "Year" ? null : soFar(daysSync(hass, lyStart, lyE, el), lyStart, lyE);
     const lyFullRows =
       S.P === "Year" ? daysSync(hass, pS, range("Year", pS).end, el) : null;
     if (!rows) return { ...base, loading: true };
