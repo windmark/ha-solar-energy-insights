@@ -587,7 +587,11 @@ const hcalls = [];
 const T0 = Date.now() - 2 * HOUR;
 let rawRows = (id, a, b) => {
   const out = [];
-  for (let t = Math.ceil(a / 60e3) * 60e3; t <= b; t += 60e3)
+  for (
+    let t = Math.ceil(a / 60e3) * 60e3;
+    t <= Math.min(b, Date.now());
+    t += 60e3
+  )
     out.push({
       s:
         id.includes("bad") && t > a + 5 * 60e3
@@ -1089,6 +1093,209 @@ nc.disconnectedCallback();
   );
   globalThis.setTimeout = realSet;
   assert.equal(n, 3, "each ask after a timeout goes out again");
+}
+
+// ── loading edge cases ───────────────────────────────────────────────────────
+{
+  // hour ticks on the day the clocks change stay on whole local hours
+  const dst0 = at("2026-03-29T00:00:00+01:00"),
+    dst1 = at("2026-03-30T00:00:00+02:00");
+  const tk = C.timeTicks(dst0, dst1, 260, 56);
+  assert.equal(tk.unit, "h");
+  tk.ticks.forEach((t) =>
+    assert.equal(
+      new Date(t).getHours() % tk.n,
+      0,
+      "ticks on multiples of the step",
+    ),
+  );
+  // a series can say how long its bars are; one row alone can't
+  assert.equal(C.bucketOf({ bucket: "month", pts: [[0, 1]] }), "month");
+  assert.equal(C.bucketOf({ pts: [[0, 1]] }), "hour");
+  // centring keeps a band's high
+  assert.deepEqual(C.centre([[0, 1, 3]], "start", HOUR), [[HOUR / 2, 1, 3]]);
+
+  // history: compressed rows with only lc; a window still to come asks nothing
+  let asked2 = 0;
+  const lch = {
+    states: {},
+    callWS: async (m) => {
+      asked2++;
+      const o = {};
+      m.entity_ids.forEach(
+        (id) => (o[id] = [{ s: "5", lc: (Date.now() - 6e5) / 1000 }]),
+      );
+      return o;
+    },
+  };
+  const got = await G.data.history(
+    lch,
+    "sensor.lc",
+    Date.now() - HOUR,
+    Date.now(),
+  );
+  assert.equal(got["sensor.lc"].length, 1, "a row with only lc is read");
+  const future = await G.data.history(
+    lch,
+    "sensor.later",
+    Date.now() + HOUR,
+    Date.now() + 2 * HOUR,
+  );
+  assert.deepEqual(future["sensor.later"], []);
+  assert.equal(asked2, 1, "a window still to come isn't asked for");
+  // charts asking in the same moment, a few ms apart, share one request
+  const sh = {
+    states: {},
+    n: 0,
+    callWS: async (m) => {
+      sh.n++;
+      const o = {};
+      m.entity_ids.forEach((id) => (o[id] = []));
+      return o;
+    },
+  };
+  const t0s = Date.now() - HOUR;
+  await Promise.all([
+    G.data.history(sh, "sensor.s1", t0s, Date.now()),
+    G.data.history(sh, "sensor.s2", t0s, Date.now() + 3),
+  ]);
+  assert.equal(sh.n, 1, "asks a few ms apart go out together");
+  // a live chart topping up for days keeps only what's near its window
+}
+
+{
+  // a failed refresh keeps the chart and says so; a first failure fills the chart with why
+  let fail2 = false;
+  const fh = {
+    ...hass,
+    callWS: async (m) => {
+      if (fail2) throw new Error("Recorder is busy");
+      return hass.callWS(m);
+    },
+  };
+  const fc2 = new G.Card();
+  fc2.connectedCallback();
+  fc2.setConfig({
+    span: "1d",
+    start: "day",
+    offset: "-1d",
+    series: [
+      {
+        name: "F",
+        data: "if (ctx.hass.fail) throw new Error('Recorder is busy'); return [[start.getTime() + 36e5, 2]]",
+      },
+    ],
+  });
+  fc2.hass = fh;
+  await tick();
+  await tick();
+  assert.ok(fc2._plotEl.innerHTML.startsWith("<svg"));
+  fh.fail = true;
+  await fc2._load();
+  await tick();
+  assert.ok(
+    fc2._plotEl.innerHTML.startsWith("<svg"),
+    "the last good chart stays",
+  );
+  assert.ok(
+    fc2._noteEl.textContent.startsWith("Couldn't refresh: Recorder is busy"),
+  );
+  fh.fail = false;
+  await fc2._load();
+  await tick();
+  assert.equal(fc2._noteEl.textContent, "", "a good answer clears it");
+  fc2.disconnectedCallback();
+
+  // live: an unavailable state breaks the line, once
+  const lv = new G.Card();
+  lv.connectedCallback();
+  lv.setConfig({
+    span: "2h",
+    series: [{ entity: "sensor.p1", source: "history" }],
+  });
+  lv.hass = hh;
+  await tick();
+  await tick();
+  const n0 = lv._pts[0].pts.length;
+  const off = {
+    ...hh.states["sensor.p1"],
+    state: "unavailable",
+    last_updated: new Date(Date.now() + 2000).toISOString(),
+  };
+  lv.hass = { ...hh, states: { ...hh.states, "sensor.p1": off } };
+  lv.hass = {
+    ...hh,
+    states: {
+      ...hh.states,
+      "sensor.p1": {
+        ...off,
+        last_updated: new Date(Date.now() + 3000).toISOString(),
+      },
+    },
+  };
+  assert.equal(lv._pts[0].pts.length, n0 + 1, "one gap, not one per update");
+  assert.equal(lv._pts[0].pts[n0][1], null);
+  lv.disconnectedCallback();
+
+  // live: a window from the start of the day that moved on loads the new day
+  const roll = new G.Card();
+  roll.connectedCallback();
+  roll.setConfig({
+    span: "1d",
+    start: "day",
+    series: [{ entity: "sensor.p1", source: "history" }],
+  });
+  roll.hass = hh;
+  await tick();
+  await tick();
+  roll._window = [roll._window[0] - DAY, roll._window[1] - DAY];
+  const g0 = roll._gen;
+  roll.hass = {
+    ...hh,
+    states: {
+      ...hh.states,
+      "sensor.p1": {
+        ...hh.states["sensor.p1"],
+        state: "900",
+        last_updated: new Date(Date.now() + 5000).toISOString(),
+      },
+    },
+  };
+  assert.equal(roll._gen, g0 + 1, "the new day is loaded");
+  roll.disconnectedCallback();
+}
+{
+  // the flow card keeps its diagram when a refresh fails, and shares are of each flow's source
+  let boom = false;
+  win.SolarPeriod = {
+    ready: () => true,
+    sel: () => ({ start: "a", upto: "b" }),
+    labels: () => ({ label: "x" }),
+    daysSync: () => {
+      if (boom) throw new Error("no");
+      return { d: { y: 10, h: 8, i: 2, e: 4, bc: 2, bd: 1 } };
+    },
+  };
+  const f3 = new G.FlowCard();
+  f3.setConfig({});
+  f3.connectedCallback();
+  f3._width = 340;
+  f3.hass = {
+    states: { "input_select.solar_history_period": { state: "Month" } },
+  };
+  await tick();
+  const grid = f3._S.bands.findIndex((b) => b.from === "grid");
+  f3._hot = grid;
+  f3._paint();
+  assert.ok(
+    f3._noteEl.textContent.endsWith("100 % of what came from the grid"),
+    f3._noteEl.textContent,
+  );
+  boom = true;
+  f3._key = null;
+  await f3._update();
+  assert.ok(f3._F && !f3._msg, "the diagram stays after a failed refresh");
+  f3.disconnectedCallback();
 }
 
 console.log("ok");

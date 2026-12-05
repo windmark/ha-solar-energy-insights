@@ -233,12 +233,16 @@
     const [n, u] = pick;
     const ticks = [];
     let t;
-    if (u === "min" || u === "h") {
+    if (u === "min") {
       const ms = approx(n, u);
-      // Round to the step in local time: whole hours from local midnight.
-      const day0 = startOf(a, "day");
-      t = day0 + Math.ceil((a - day0) / ms - 1e-9) * ms;
+      t = Math.ceil(a / ms - 1e-9) * ms;
       for (; t <= b; t += ms) ticks.push(t);
+    } else if (u === "h") {
+      // Whole hours on the local clock, on multiples of the step from midnight,
+      // so the day the clocks change still reads 00, 06, 12, 18.
+      t = startOf(a, "hour");
+      if (t < a) t += HOUR;
+      for (; t <= b; t += HOUR) if (new Date(t).getHours() % n === 0) ticks.push(t);
     } else if (u === "d") {
       t = startOf(a, "day");
       if (t < a) t = addSpan(t, { n: 1, unit: "d" });
@@ -367,6 +371,7 @@
   // function, from the gaps between them (a month when they're a month apart).
   const bucketOf = (s) => {
     if (s.period) return s.period;
+    if (s.bucket) return s.bucket;
     const ts = s.pts.map((p) => p[0]).sort((x, y) => x - y);
     const gaps = [];
     for (let i = 1; i < ts.length; i++)
@@ -388,7 +393,7 @@
   const centre = (pts, align, bucket) => {
     if (align !== "start" && align !== "end") return pts;
     const bk = bucket || bucketOf({ pts });
-    return pts.map(([t, v]) => {
+    return pts.map(([t, ...v]) => {
       const t0 =
         align === "start"
           ? t
@@ -399,7 +404,7 @@
               })
             : t - bk;
       const t1 = typeof bk === "string" ? bucketEnd(t0, bk) : t0 + bk;
-      return [(t0 + t1) / 2, v];
+      return [(t0 + t1) / 2, ...v];
     });
   };
 
@@ -1107,10 +1112,13 @@
               q.resolve(
                 rows
                   .map((x) => {
+                    // Compressed rows carry seconds (lu, or lc when only that); full rows dates
                     const t =
                       x.lu !== undefined
                         ? x.lu * 1000
-                        : new Date(x.last_updated || x.last_changed).getTime();
+                        : x.lc !== undefined
+                          ? x.lc * 1000
+                          : new Date(x.last_updated || x.last_changed).getTime();
                     const v = parseFloat(x.s !== undefined ? x.s : x.state);
                     return [t, Number.isFinite(v) ? v : null];
                   })
@@ -1133,8 +1141,10 @@
     // One entity's raw points over [a, b], fetching only what isn't kept yet.
     const one = (hass, id, a, b) => {
       const k = kept.get(id);
-      const now = Date.now();
-      const end = Math.min(b, now);
+      // Up to now, rounded up to 15 s, so charts asking in the same moment share one request
+      const nowR = Math.ceil(Date.now() / 15e3) * 15e3;
+      const end = b >= Date.now() - 15e3 ? nowR : b;
+      if (end <= a) return Promise.resolve([]); // a window still to come: nothing yet
       if (k && k.from <= a && k.to >= end) return Promise.resolve(k.raw);
       const key = id + "|" + a + "|" + end;
       if (waiting.has(key)) return waiting.get(key);
@@ -1149,6 +1159,13 @@
             if (q[0] > last) k.raw.push(q);
           });
           k.to = end;
+          // A live chart tops up for days: drop what's well before the window, keeping
+          // the state held at its start
+          if (k.from < a - 2 * DAY) {
+            const i = Math.max(0, indexAt(k.raw, a - DAY));
+            k.raw = k.raw.slice(i);
+            k.from = a - DAY;
+          }
           return k.raw;
         });
       } else {
@@ -1198,9 +1215,11 @@
     const kind = se.stat || (se.type === "bar" ? "change" : "mean");
     // Ask from the bucket the window starts in, so the first bar is whole.
     const a0 =
-      period === "5minute" || period === "hour"
+      period === "5minute"
         ? Math.floor(a / STEP[period]) * STEP[period]
-        : startOf(
+        : period === "hour"
+          ? startOf(a, "hour")
+          : startOf(
             a,
             period === "month" ? "month" : period === "week" ? "week" : "day",
           );
@@ -1243,7 +1262,11 @@
     for (const id of se.entities || []) {
       const st = hass.states && hass.states[id];
       const x = st ? parseFloat(st.state) : NaN;
-      if (!Number.isFinite(x)) return null;
+      // Unavailable or unknown: a gap from when it changed
+      if (!Number.isFinite(x))
+        return st
+          ? [new Date(st.last_updated || st.last_changed).getTime() || 0, null]
+          : null;
       v +=
         x *
         history.convert(
@@ -1459,6 +1482,7 @@
       if (changed) {
         this._pts = null;
         this._error = null;
+        this._note = "";
         this._hidden = new Set(
           c.series.map((s, i) => (s.hidden ? i : -1)).filter((i) => i >= 0),
         );
@@ -1482,13 +1506,24 @@
         if (!got || !got.live || se.source !== "history") return;
         const p = liveValue(h, se);
         const last = got.pts[got.pts.length - 1];
-        if (p && p[0] && (!last || p[0] > last[0])) {
+        if (
+          p &&
+          p[0] &&
+          (!last || p[0] > last[0]) &&
+          !(p[1] === null && last && last[1] === null)
+        ) {
           got.pts.push(p);
           moved = true;
         }
       });
       if (!moved) return false;
-      this._window = windowOf(c, Date.now());
+      const w = windowOf(c, Date.now());
+      // A window from the start of the day (or week…) that moved on: load the new one
+      if (c.start && c.start !== "now" && this._window && w[0] !== this._window[0]) {
+        this._load();
+        return true;
+      }
+      this._window = w;
       if (!this._liveTimer) {
         const wait = Math.max(0, (this._livePainted || 0) + 3000 - Date.now());
         this._liveTimer = setTimeout(() => {
@@ -1527,7 +1562,9 @@
             const v = entries.some((e) => e.isIntersecting);
             if (v && !this._visible) {
               this._visible = true;
-              if (this._stale) this._load();
+              // Live series missed states while away: top them up
+              if (this._stale || (this._pts && this._pts.some((p) => p && p.live)))
+                this._load();
             } else this._visible = v;
           },
           { rootMargin: "300px 0px" },
@@ -1537,7 +1574,9 @@
         this._stale = true;
       } catch (x) {}
       this._onVis = () => {
-        if (!document.hidden && this._stale) this._load();
+        if (document.hidden) return;
+        if (this._stale || (this._pts && this._pts.some((p) => p && p.live)))
+          this._load();
       };
       document.addEventListener("visibilitychange", this._onVis);
       if (this._config && this._hass && !this._pts) this._load();
@@ -1634,7 +1673,8 @@
       this._stale = false;
       clearTimeout(this._timer);
       const gen = ++this._gen;
-      const now = Date.now();
+      // Rounded up to 15 s: charts loading in the same moment ask for the same window
+      const now = Math.ceil(Date.now() / 15e3) * 15e3;
       const [a, b] = windowOf(c, now);
       this._window = [a, b];
       let next = Infinity;
@@ -1726,6 +1766,7 @@
         }
       } catch (e) {
         if (gen !== this._gen) return;
+        // With data on screen, keep it and say so; with none, the reason fills the chart
         this._error =
           (e && (e.message || e.code)) || "The recorder didn't answer.";
         next = Date.now() + 30e3;
@@ -1799,8 +1840,9 @@
             fmtNum(p[1], se.decimals),
           )}${se.unit ? " " + esc(se.unit) : ""}</span>`;
       }
-      this._header.innerHTML =
+      const html =
         (c.title ? `<span class="title">${esc(c.title)}</span>` : "") + value;
+      if (html !== this._headHtml) this._header.innerHTML = this._headHtml = html;
     }
     _paint() {
       if (!this._plotEl || !this._config) return;
@@ -1813,14 +1855,13 @@
       this._paintHead();
       const W = this._width || this._plotEl.clientWidth || 0;
       if (!W) return;
-      if (this._error) {
-        this._plotEl.innerHTML = `<div class="msg" style="height:${H}px">${esc(
-          this._error,
-        )}</div>`;
-        return;
-      }
       if (!this._pts) {
-        this._plotEl.innerHTML = `<div class="msg" style="height:${H}px">Loading…</div>`;
+        // Nothing drawn: no readouts or taps on what was there before
+        this._L = this._M = null;
+        this._plotEl.innerHTML = `<div class="msg" style="height:${H}px">${esc(
+          this._error || "Loading…",
+        )}</div>`;
+        if (this._noteEl) this._noteEl.textContent = "";
         return;
       }
       const model = this._model();
@@ -1829,6 +1870,7 @@
           s.pts.some((p) => p[1] !== null && p[1] !== undefined),
         )
       ) {
+        this._L = this._M = null;
         this._plotEl.innerHTML = `<div class="msg" style="height:${H}px">${esc(
           c.empty || "Nothing recorded for this time yet.",
         )}</div>`;
@@ -1840,7 +1882,10 @@
           draw(model, L) +
           `<div class="cross" hidden></div><div class="tip" hidden></div>`;
       }
-      if (this._noteEl) this._noteEl.textContent = this._note || "";
+      if (this._noteEl)
+        this._noteEl.textContent = this._error
+          ? `Couldn't refresh: ${this._error}. Trying again shortly.`
+          : this._note || "";
       if (c.legend === false) this._legendEl.innerHTML = "";
       else
         this._legendEl.innerHTML = legendItems(c.series)
@@ -2297,6 +2342,7 @@
     disconnectedCallback() {
       if (this._ro) this._ro.disconnect();
       clearInterval(this._tick);
+      clearTimeout(this._retry);
     }
     // Totals for what's shown, and a label for when; null while loading.
     async _totals() {
@@ -2339,12 +2385,19 @@
         const T = await this._totals();
         if (gen !== this._gen) return;
         if (!T) {
+          // Still loading: ask again, every second at first, then every 10 s,
+          // and after half a minute say what it's waiting for
+          this._waitSince = this._waitSince || Date.now();
+          const long = Date.now() - this._waitSince > 30e3;
           this._F = null;
-          this._msg = "Loading…";
+          this._msg = long
+            ? "Waiting for Solar Energy Insights' day totals…"
+            : "Loading…";
           this._key = null;
           clearTimeout(this._retry);
-          this._retry = setTimeout(() => this._update(), 1000);
+          this._retry = setTimeout(() => this._update(), long ? 10e3 : 1000);
         } else {
+          this._waitSince = null;
           this._F = energyFlows(T.rows);
           this._when = T.when;
           this._msg =
@@ -2354,8 +2407,11 @@
         }
       } catch (e) {
         if (gen !== this._gen) return;
-        this._F = null;
-        this._msg = (e && e.message) || "Couldn't read the totals.";
+        // Keep what's shown if there is something; either way, try again in 30 s
+        if (!this._F) this._msg = (e && e.message) || "Couldn't read the totals.";
+        this._key = null;
+        clearTimeout(this._retry);
+        this._retry = setTimeout(() => this._update(), 30e3);
       }
       this._hot = null;
       this._paint();
@@ -2401,10 +2457,13 @@
         label: `Energy flow, ${this._when || ""}`,
       });
       const b = this._hot !== null ? S.bands[this._hot] : null;
+      // A flow's share of everything that left its source
+      const src = b && S.left.find((n) => n.id === b.from);
+      const what = { solar: "the solar", grid: "what came from the grid", battery: "what the battery gave" };
       this._noteEl.textContent = b
         ? `${b.label}: ${fmtKwh(b.value)} kWh · ${Math.round(
-            (b.value / (b.from === "solar" ? F.solar : F.house || 1)) * 100,
-          )} % of ${b.from === "solar" ? "solar" : "home use"}`
+            (b.value / ((src && src.value) || 1)) * 100,
+          )} % of ${what[b.from] || b.from}`
         : "Tap a flow for its share";
     }
   }
