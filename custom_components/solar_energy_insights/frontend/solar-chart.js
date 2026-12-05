@@ -1141,9 +1141,25 @@
         }
       });
     const waiting = new Map();
+    // The window starts each entity was asked for lately: a top-up trims to
+    // the oldest of them, so a long chart keeps what a short one doesn't need.
+    const asked = new Map();
+    const ASKED_MS = 15 * 60e3;
+    const oldestAsked = (id, a) => {
+      const m = asked.get(id) || new Map();
+      asked.set(id, m);
+      m.set(a, Date.now());
+      let oldest = a;
+      m.forEach((t, start) => {
+        if (Date.now() - t > ASKED_MS) m.delete(start);
+        else oldest = Math.min(oldest, start);
+      });
+      return oldest;
+    };
     // One entity's raw points over [a, b], fetching only what isn't kept yet.
     const one = (hass, id, a, b) => {
       const k = kept.get(id);
+      const oldest = oldestAsked(id, a);
       // Up to now, rounded up to 15 s, so charts asking in the same moment share one request
       const nowR = Math.ceil(Date.now() / 15e3) * 15e3;
       const end = b >= Date.now() - 15e3 ? nowR : b;
@@ -1162,12 +1178,12 @@
             if (q[0] > last) k.raw.push(q);
           });
           k.to = end;
-          // A live chart tops up for days: drop what's well before the window, keeping
-          // the state held at its start
-          if (k.from < a - 2 * DAY) {
-            const i = Math.max(0, indexAt(k.raw, a - DAY));
+          // A live chart tops up for days: drop what's well before any window
+          // asked lately, keeping the state held at its start
+          if (k.from < oldest - 2 * DAY) {
+            const i = Math.max(0, indexAt(k.raw, oldest - DAY));
             k.raw = k.raw.slice(i);
-            k.from = a - DAY;
+            k.from = oldest - DAY;
           }
           return k.raw;
         });

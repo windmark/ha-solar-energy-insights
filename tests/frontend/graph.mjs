@@ -1160,7 +1160,34 @@ nc.disconnectedCallback();
     G.data.history(sh, "sensor.s2", t0s, Date.now() + 3),
   ]);
   assert.equal(sh.n, 1, "asks a few ms apart go out together");
-  // a live chart topping up for days keeps only what's near its window
+  // a short live chart topping up keeps what a long one on the same entity needs
+  const rows = {
+    states: {},
+    n: 0,
+    callWS: async (m) => {
+      rows.n++;
+      const a = new Date(m.start_time).getTime();
+      const b = new Date(m.end_time).getTime();
+      const o = {};
+      m.entity_ids.forEach((id) => {
+        o[id] = [];
+        for (let t = a; t < b; t += HOUR) o[id].push({ s: "1", lu: t / 1000 });
+      });
+      return o;
+    },
+  };
+  const longA = Date.now() - 3 * DAY;
+  await G.data.history(rows, "sensor.both", longA, Date.now());
+  const realNow = Date.now;
+  Date.now = () => realNow() + 60e3;
+  await G.data.history(rows, "sensor.both", Date.now() - 2 * HOUR, Date.now());
+  const asked3 = rows.n;
+  const kept3 = (await G.data.history(rows, "sensor.both", longA, Date.now()))[
+    "sensor.both"
+  ];
+  Date.now = realNow;
+  assert.equal(rows.n, asked3, "the long window is still kept");
+  assert.equal(kept3[0][0], longA, "from its start");
 }
 
 {
