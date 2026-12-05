@@ -10,7 +10,8 @@ from __future__ import annotations
 import statistics
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, tzinfo
+from datetime import date, datetime, time, timedelta, tzinfo
+from functools import cache
 
 from .battery import Rate
 
@@ -86,7 +87,16 @@ class PastDay:
         local = t.astimezone(self.tz)
         key = (local.date() - timedelta(days=self.days_ago), local.hour)
         value = self.use.get(key)
-        return value if value is not None else self.fallback.get(local.hour, 0.0)
+        if value is None:
+            return self.fallback.get(local.hour, 0.0)
+        return value / _real_hours(*key, self.tz)
+
+
+@cache
+def _real_hours(day: date, hour: int, tz: tzinfo) -> int:
+    """2 for the clock hour the autumn change repeats (it holds both), else 1."""
+    t = datetime.combine(day, time(hour), tz)
+    return 2 if t.utcoffset() != t.replace(fold=1).utcoffset() else 1
 
 
 def hourly_means(
@@ -159,11 +169,16 @@ def recent_use(
 
 
 def typical(use: HourlyUse, tz: tzinfo) -> Rate:
-    """The median load at each clock hour, for questions about the day ahead."""
+    """The median load at each clock hour, for questions about the day ahead.
+
+    An hour never seen (a new install knows only today's hours so far) takes the
+    median of all hours: a house doesn't stop using power then.
+    """
     by_hour = typical_by_hour(use)
+    unseen = statistics.median(use.values()) if use else 0.0
 
     def rate(t: datetime) -> float:
-        return by_hour.get(t.astimezone(tz).hour, 0.0)
+        return by_hour.get(t.astimezone(tz).hour, unseen)
 
     return rate
 
@@ -171,13 +186,6 @@ def typical(use: HourlyUse, tz: tzinfo) -> Rate:
 def days_covered(use: HourlyUse) -> int:
     """How many distinct days have any recorded use."""
     return len({day for day, _ in use})
-
-
-def quantile(values: Sequence[float], share: float) -> float:
-    """The value below which *share* of *values* lie (nearest rank)."""
-    ordered = sorted(values)
-    index = min(len(ordered) - 1, max(0, round(share * (len(ordered) - 1))))
-    return ordered[index]
 
 
 # Any hourly series keyed by (local date, clock hour).

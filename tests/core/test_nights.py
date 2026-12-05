@@ -69,6 +69,18 @@ def test_typical_is_the_median_of_each_hour() -> None:
     assert typical(use, TZ)(at(DAY, 8)) == 0.4
 
 
+def test_the_autumn_hour_replays_as_one_hour() -> None:
+    """The repeated hour holds two hours' use, but stands in for one real hour."""
+    autumn = date(2026, 10, 25)
+    after = autumn + timedelta(days=1)
+    use = {(autumn, hour): 0.3 for hour in range(24)} | {(autumn, 2): 0.6}
+
+    day = past_days(use, TZ, 1, today=after)[0]
+
+    assert day.rate(at(after, 2, 30)) == 0.3
+    assert day.rate(at(after, 3, 30)) == 0.3
+
+
 def test_a_meter_total_read_as_one_hour_is_dropped_but_big_real_hours_stay() -> None:
     from custom_components.solar_energy_insights.core.nights import (
         plausible,

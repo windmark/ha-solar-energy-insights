@@ -26,7 +26,8 @@ class Answers:
     grid_from: datetime | None
     spare_kwh: float | None
     full_at: datetime | None
-    # The house energy counter, kWh, and the forecast sun left today, kWh.
+    # The house energy counter, kWh, and the forecast sun left until the next
+    # sunset, kWh: unlike the sun left today, it doesn't jump at midnight.
     house_kwh: float | None
     forecast_kwh: float | None
 
@@ -61,8 +62,10 @@ def _cause(was: Answers, now: Answers, usual_kw: float | None) -> str | None:
     house: tuple[float, str] | None = None
     if was.house_kwh is not None and now.house_kwh is not None and usual_kw is not None:
         hours = (now.at - was.at).total_seconds() / 3600
-        extra = (now.house_kwh - was.house_kwh) - usual_kw * hours
-        if abs(extra) >= HOUSE_STEP_KWH:
+        used = now.house_kwh - was.house_kwh
+        extra = used - usual_kw * hours
+        # A counter that went down was reset (a daily counter at midnight).
+        if used >= 0 and abs(extra) >= HOUSE_STEP_KWH:
             more = "more" if extra > 0 else "less"
             house = (abs(extra), f"house used {abs(extra):.1f} kWh {more} than usual")
     sun: tuple[float, str] | None = None

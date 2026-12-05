@@ -17,14 +17,13 @@ class Checkpoint(NamedTuple):
     name: str
     hour: int
     days_ahead: int
-    from_noon: bool
 
 
 CHECKPOINTS: tuple[Checkpoint, ...] = (
-    Checkpoint("18:00", 18, 1, False),
-    Checkpoint("21:00", 21, 1, False),
-    Checkpoint("06:00", 6, 0, False),
-    Checkpoint("12:00", 12, 0, True),
+    Checkpoint("18:00", 18, 1),
+    Checkpoint("21:00", 21, 1),
+    Checkpoint("06:00", 6, 0),
+    Checkpoint("12:00", 12, 0),
 )
 WINDOW_DAYS = 30
 MIN_DAYS = 10
@@ -33,10 +32,6 @@ LAST_YEAR_SPAN = 30
 # Shares of a clear day's energy: at least SUNNY is sunny, below DULL dull.
 SUNNY, DULL = 0.7, 0.35
 WAITING_PAYS_CUT = 0.2
-
-
-def checkpoint(name: str) -> tuple[str, int, int, bool]:
-    return next(c for c in CHECKPOINTS if c[0] == name)
 
 
 @dataclass(frozen=True, slots=True)

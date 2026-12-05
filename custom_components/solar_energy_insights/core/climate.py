@@ -224,9 +224,14 @@ def fill_year(
             [_day_of_year(d) for d in means], list(means.values()), latitude
         )
         # A borrowed day needs a temperature to move.
-        donors = [d for d in donors if all(h.outdoor_c is not None for h in by_day[d])]
-        if cycle is None or len(donors) < MIN_DONOR_DAYS:
-            return unfilled
+        warm = [d for d in donors if all(h.outdoor_c is not None for h in by_day[d])]
+        if cycle is not None and len(warm) >= MIN_DONOR_DAYS:
+            donors = warm
+        else:
+            # Too short a thermometer record to tell the season: fill on the
+            # sun alone, as without one. Only a heat pump needs the season
+            # (cycle is None then).
+            cycle, means = None, {}
 
     donor_days = np.array([_day_of_year(d) for d in donors])
 

@@ -70,6 +70,7 @@ from .core.live import FullScore, NightScore
 from .core.nights import (
     HourlyUse,
     hourly_use,
+    plausible,
     without,
 )
 from .core.plan import HEAVY_SHARE, Plan, PlanInputs, plan
@@ -213,15 +214,20 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
             for row in house_rows
             if (change := row.get("change")) is not None
         }
-        self.use = hourly_use(changes, self.tz)
+        # Glitches are told by the counter's own typical hour, not a fixed
+        # cap: a wallbox charging all night is a real 22 kWh hour.
+        self.use = hourly_use(plausible(changes), self.tz, max_kwh=None)
         self.appliance_use = {
             entity_id: hourly_use(
-                {
-                    dt_util.utc_from_timestamp(row["start"]): change
-                    for row in rows.get(entity_id, [])
-                    if (change := row.get("change")) is not None
-                },
+                plausible(
+                    {
+                        dt_util.utc_from_timestamp(row["start"]): change
+                        for row in rows.get(entity_id, [])
+                        if (change := row.get("change")) is not None
+                    }
+                ),
                 self.tz,
+                max_kwh=None,
             )
             for entity_id in energies
         }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import MISSING, fields, replace
 
 import pytest
 
@@ -10,6 +11,7 @@ from custom_components.solar_energy_insights.core.backtest import (
     Evening,
     score,
 )
+from custom_components.solar_energy_insights.core.battery import Battery
 from custom_components.solar_energy_insights.core.plan import PlanInputs, plan
 from custom_components.solar_energy_insights.core.snapshot import (
     evenings_from_snapshot,
@@ -95,3 +97,35 @@ def test_an_unknown_format_is_refused_rather_than_misread() -> None:
 
     with pytest.raises(ValueError, match="version"):
         from_snapshot(data)
+
+
+def test_every_input_survives_the_round_trip() -> None:
+    """Every field but the extra load (a question, not an input) is kept."""
+    use = history(SUMMER.day, HOUSES["flat"])
+    base = inputs(SUMMER, at(SUMMER.day, 10), peak_kw=6.0, use=use, soc=35)
+    original = replace(
+        base,
+        battery=Battery(
+            capacity_kwh=12.5,
+            soc_pct=35.0,
+            floor_pct=12.0,
+            max_power_kw=4.2,
+            round_trip=0.9,
+            ceiling_pct=95.0,
+        ),
+        nights=10,
+        export_kw=1.2,
+        standby_kw=0.07,
+        heavy_share=0.75,
+        charge_limit_now_pct=80.0,
+        export_cap_kw=7.5,
+        solar_from_kw=2.0,
+    )
+    for f in fields(PlanInputs):
+        if f.name != "extra" and f.default is not MISSING:
+            assert getattr(original, f.name) != f.default, f.name
+
+    restored = from_snapshot(through_json(to_snapshot(original)))
+
+    assert restored.pv.slots == original.pv.slots
+    assert replace(restored, pv=original.pv) == original

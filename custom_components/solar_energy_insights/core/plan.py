@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, time, timedelta, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from enum import StrEnum
 
 import numpy as np
@@ -21,6 +21,9 @@ from .nights import HourlyUse, PastDay, past_days, recent_use, typical
 FREE_POWER_FULL_WITHIN_PCT = 3.0
 FREE_POWER_MIN_EXPORT_KW = 1.5
 WINDOW_MIN_SPARE_KW = 1.0
+# Where the typical and the heavy night sit among the replayed nights; the
+# heavy share is calibrated on real nights (backtest.py).
+TYPICAL_SHARE = 0.5
 HEAVY_SHARE = 0.8
 HALF_HOUR = timedelta(minutes=30)
 CHARGE_STEP_PCT = 0.5
@@ -42,7 +45,6 @@ class PlanInputs:
     # from how real nights ended.
     standby_kw: float = 0.0
     # Calibrated on real nights so a "heavy" night is exceeded as often as intended.
-    typical_share: float = 0.5
     heavy_share: float = HEAVY_SHARE
     # Where charging stops right now, if lowered below the battery's ceiling
     # for a while, such as to keep room for midday. None: at the ceiling.
@@ -232,10 +234,9 @@ def _today(i: PlanInputs) -> date:
     return i.now.astimezone(i.tz).date()
 
 
-def _days(i: PlanInputs) -> tuple[list[PastDay], Floats]:
-    days = past_days(i.use, i.tz, i.nights, _today(i))
-    # Equal weights: weighting nights by similarity didn't predict better.
-    return days, np.ones(len(days))
+def _days(i: PlanInputs) -> list[PastDay]:
+    # Nights count equally: weighting them by similarity didn't predict better.
+    return past_days(i.use, i.tz, i.nights, _today(i))
 
 
 def _loads(i: PlanInputs, slices: Slices, days: list[PastDay]) -> Floats:
@@ -243,9 +244,7 @@ def _loads(i: PlanInputs, slices: Slices, days: list[PastDay]) -> Floats:
     return np.array([slices.sample(_house(i, day.rate)) for day in days])
 
 
-def _night(
-    i: PlanInputs, days: list[PastDay], weights: Floats, sun: Rate
-) -> Night | None:
+def _night(i: PlanInputs, days: list[PastDay], sun: Rate) -> Night | None:
     """Replay the last nights from now until sunrise, all at once.
 
     By day only what happens after sunset counts: reaching the reserve this
@@ -281,23 +280,21 @@ def _night(
     badness = np.where(runs.grid_kwh > 0, runs.grid_kwh, -runs.spare_kwh)
 
     def at(share: float) -> NightOutcome:
-        target = batch.weighted_quantile(badness, weights, share)
-        k = int(np.argmin(np.abs(badness - target) - weights * 1e-9))
+        target = batch.quantile(badness, share)
+        k = int(np.argmin(np.abs(badness - target)))
         return outcomes[k]
 
     assert runs.levels_pct is not None
     return Night(
         outcomes=outcomes,
-        typical=at(i.typical_share),
+        typical=at(TYPICAL_SHARE),
         heavy=at(i.heavy_share),
         times=(*slices.starts, i.sunrise),
         levels=tuple(tuple(round(float(v), 1) for v in row) for row in runs.levels_pct),
     )
 
 
-def _needed(
-    i: PlanInputs, days: list[PastDay], weights: Floats, sun: Rate
-) -> Needed | None:
+def _needed(i: PlanInputs, days: list[PastDay], sun: Rate) -> Needed | None:
     """The charge needed for the night: at sunset by day, now at night.
 
     Every level from the floor to the charge limit is replayed against every
@@ -327,35 +324,43 @@ def _needed(
     short_from_full = runs.grid_kwh.reshape(len(levels), len(days))[-1]
 
     def pct(share: float) -> float | None:
-        value = batch.weighted_quantile(lowest, weights, share)
+        value = batch.quantile(lowest, share)
         return None if math.isinf(value) else round(value, 1)
 
     def short(share: float) -> float:
-        return batch.weighted_quantile(short_from_full, weights, share)
+        return batch.quantile(short_from_full, share)
 
-    typical, heavy = pct(i.typical_share), pct(i.heavy_share)
+    typical, heavy = pct(TYPICAL_SHARE), pct(i.heavy_share)
     return Needed(
         at=start,
         typical_pct=typical,
         heavy_pct=heavy,
-        typical_short_kwh=short(i.typical_share) if typical is None else 0.0,
+        typical_short_kwh=short(TYPICAL_SHARE) if typical is None else 0.0,
         heavy_short_kwh=short(i.heavy_share) if heavy is None else 0.0,
     )
 
 
-def _day(i: PlanInputs, load: Rate, expected: Simulation, cloudy: Simulation) -> Day:
-    start = _slot(i.now if i.sun_up else i.sunrise)
-    slots = []
-    t = start
+# (start, solar kW, house kW) per half hour.
+type Halves = list[tuple[datetime, float, float]]
+
+
+def _halves(i: PlanInputs, load: Rate) -> Halves:
+    """The half hours from now (or sunrise) until sunset."""
+    out = []
+    t = _slot(i.now if i.sun_up else i.sunrise)
     while t < i.sunset:
-        slots.append((t, round(i.pv.kw_at(t), 3), round(load(t), 3)))
+        out.append((t, i.pv.kw_at(t), load(t)))
         t += HALF_HOUR
+    return out
+
+
+def _day(halves: Halves, expected: Simulation, cloudy: Simulation) -> Day:
     return Day(
         pv_kwh=expected.pv_kwh,
         load_kwh=expected.load_kwh,
         reserve_at=expected.reserve_at,
         curve_cloudy=cloudy.points,
-        slots=tuple(slots),
+        slots=tuple((t, round(pv, 3), round(use, 3)) for t, pv, use in halves),
     )
 
 
@@ -398,14 +403,13 @@ def _slot(t: datetime) -> datetime:
     return t.replace(minute=0 if t.minute < 30 else 30, second=0, microsecond=0)
 
 
-def _best_window(i: PlanInputs, load: Rate) -> Window | None:
+def _best_window(halves: Halves) -> Window | None:
     """The run of half hours before sunset with the most solar to spare."""
-    t = _slot(i.now if i.sun_up else i.sunrise)
     best: Window | None = None
     run_start: datetime | None = None
     run_kwh = 0.0
-    while t < i.sunset:
-        spare = i.pv.kw_at(t) - load(t)
+    for t, pv, use in halves:
+        spare = pv - use
         if spare >= WINDOW_MIN_SPARE_KW:
             if run_start is None:
                 run_start, run_kwh = t, 0.0
@@ -414,23 +418,18 @@ def _best_window(i: PlanInputs, load: Rate) -> Window | None:
                 best = Window(run_start, t + HALF_HOUR, run_kwh)
         else:
             run_start = None
-        t += HALF_HOUR
     return best
 
 
-def _free_in(i: PlanInputs, load: Rate, window: Window, surplus_kwh: float) -> float:
+def _free_in(halves: Halves, window: Window, surplus_kwh: float) -> float:
     """What of the window's spare sun is left once the battery has had its
     share. The battery takes the day's earliest spare sun, so what of the day's
     spare isn't surplus comes off the start; the window's rest is its part of the
     surplus, and the windows and the surplus add up."""
-    t = _slot(i.now if i.sun_up else i.sunrise)
-    halves: list[tuple[datetime, float]] = []
-    while t < i.sunset:
-        halves.append((t, max(i.pv.kw_at(t) - load(t), 0.0) * 0.5))
-        t += HALF_HOUR
-    battery = max(sum(s for _, s in halves) - surplus_kwh, 0.0)
+    spare = [(t, max(pv - use, 0.0) * 0.5) for t, pv, use in halves]
+    battery = max(sum(s for _, s in spare) - surplus_kwh, 0.0)
     free = 0.0
-    for t, s in halves:
+    for t, s in spare:
         take = min(s, battery)
         battery -= take
         if window.start <= t < window.end:
@@ -471,7 +470,8 @@ def _used(i: PlanInputs, day: PastDay, start: datetime, end: datetime) -> float:
         return 0.0
     rate = _house(i, day.rate)
     step = timedelta(minutes=15)
-    total, t = 0.0, start
+    # Step in UTC: local wall-clock steps lose or gain an hour on clock-change nights.
+    total, t = 0.0, start.astimezone(UTC)
     while t < end:
         until = min(t + step, end)
         total += rate(t) * (until - t).total_seconds() / 3600
@@ -492,21 +492,16 @@ def _budget(i: PlanInputs, night: Night, start_pct: float) -> Night:
     )
 
 
-def replay_night(i: PlanInputs) -> Night | None:
-    """Only the night: each of the last nights replayed from now to sunrise."""
-    days, weights = _days(i)
-    return _night(i, days, weights, _sun(i.pv, Quantile.P50))
-
-
 def plan(i: PlanInputs) -> Plan:
     """Answer the questions for the moment in *i*."""
-    days, weights = _days(i)
-    # The same recent days as the night, so the day and the night agree.
-    recent = recent_use(i.use, _today(i), [d.days_ago for d in days])
+    days = _days(i)
+    # The same recent days as the night, so the day and the night agree. With
+    # no full day yet, today's hours so far are better than a house using nothing.
+    recent = recent_use(i.use, _today(i), [d.days_ago for d in days]) if days else i.use
     load = _house(i, typical(recent, i.tz))
     charge, surplus, expected, cloudy = _charge(i, load)
     sun = _sun(i.pv, Quantile.P50)
-    night = _night(i, days, weights, sun)
+    night = _night(i, days, sun)
     if night is not None:
         start_pct = charge.sunset_pct if i.sun_up else i.battery.soc_pct
         night = _budget(
@@ -517,9 +512,10 @@ def plan(i: PlanInputs) -> Plan:
         i.battery.soc_pct >= i.limit_now_pct - FREE_POWER_FULL_WITHIN_PCT
         and i.export_kw >= FREE_POWER_MIN_EXPORT_KW
     )
-    window = _best_window(i, load)
+    halves = _halves(i, load)
+    window = _best_window(halves)
     if window is not None:
-        window = replace(window, free_kwh=_free_in(i, load, window, surplus.total_kwh))
+        window = replace(window, free_kwh=_free_in(halves, window, surplus.total_kwh))
     return Plan(
         now=i.now,
         sunrise=i.sunrise,
@@ -527,14 +523,14 @@ def plan(i: PlanInputs) -> Plan:
         charge=charge,
         surplus=surplus,
         night=night,
-        needed=_needed(i, days, weights, sun),
+        needed=_needed(i, days, sun),
         best_window=window,
         free_power=free,
         free_until=_free_until(i, load) if free else None,
         charge_limit_pct=i.battery.ceiling_pct,
         charge_limit_now_pct=i.limit_now_pct,
         curve=expected.points,
-        day=_day(i, load, expected, cloudy),
+        day=_day(halves, expected, cloudy),
         solar_from=None
         if i.solar_from_kw is None
         else i.pv.first_reach(i.solar_from_kw, i.now),

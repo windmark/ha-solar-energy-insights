@@ -179,6 +179,23 @@ async def test_a_night_no_battery_covers_reads_100_and_says_how_short(
     assert needed.attributes["grid_even_when_full_kwh"] > 0
 
 
+def ev_nights(hour: int) -> float:
+    """A wallbox charging the car at 22 kW for an hour each night."""
+    return 22.0 if hour == 2 else 0.5
+
+
+async def test_a_car_charging_every_night_is_part_of_the_night(
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    await record_house(home, recent(14), ev_nights)
+    freezer.move_to(local(DAY, 21))
+    set_states(home, soc=90)
+
+    await setup_entry(home)
+
+    assert state(home, f"sensor.{PREFIX}night_outlook") == "grid"
+
+
 async def test_an_empty_battery_at_night_still_shows_the_nights_that_lasted(
     home: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
@@ -301,6 +318,25 @@ async def test_a_turned_night_shows_what_it_was_since_when_and_why(
     freezer.tick(timedelta(minutes=35))
     await coordinator.async_refresh()
     assert all(c.was.outlook != before.state for c in coordinator.changes.values())
+
+
+async def test_a_night_turning_over_midnight_is_not_blamed_on_the_forecast(
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """At midnight tomorrow becomes today, but the sun still to come is the same."""
+    await record_house(home, recent(14), evening_load)
+    freezer.move_to(local(DAY, 23, 50))
+    set_states(home, soc=90)
+    entry = await setup_entry(home)
+    coordinator = entry.runtime_data
+
+    freezer.move_to(local(DAY + timedelta(days=1), 0, 10))
+    set_states(home, soc=25)
+    await coordinator.async_refresh()
+
+    changed = coordinator.changes.get("tonight")
+    assert changed is not None
+    assert changed.cause is None or not changed.cause.startswith("Solcast")
 
 
 async def test_this_morning_shows_what_was_said_and_the_sun_so_far(

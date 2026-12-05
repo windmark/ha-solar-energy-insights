@@ -1,4 +1,4 @@
-"""Many runs at once give exactly what one run at a time gives."""
+"""Many runs at once give exactly what each gives alone: rows are independent."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ import pytest
 
 from custom_components.solar_energy_insights.core.batch import (
     Slices,
+    quantile,
     run,
-    weighted_quantile,
 )
 from custom_components.solar_energy_insights.core.battery import Battery, simulate
 from tests.core.helpers import at
@@ -73,12 +73,13 @@ def test_batch_runs_match_single_runs(season, sky_name, start_hour, minute) -> N
             assert abs((reserve_at - one.night_reserve_at).total_seconds()) < 1e-3
 
 
-def test_weighted_quantiles_follow_the_weights() -> None:
-    values = np.array([3.0, 1.0, 2.0])
+def test_quantiles_take_the_nearest_rank_from_below() -> None:
+    values = np.array([3.0, 1.0, 2.0, 4.0])
 
-    assert weighted_quantile(values, np.ones(3), 0.5) == 2.0
-    assert weighted_quantile(values, np.array([0.0, 0.0, 1.0]), 0.5) == 2.0
-    assert weighted_quantile(values, np.array([8.0, 1.0, 1.0]), 0.8) == 3.0
+    assert quantile(values, 0.0) == 1.0
+    assert quantile(values, 0.5) == 2.0
+    assert quantile(values, 0.8) == 4.0
+    assert quantile(values, 1.0) == 4.0
 
 
 def test_recorded_levels_match_the_single_run_curve() -> None:

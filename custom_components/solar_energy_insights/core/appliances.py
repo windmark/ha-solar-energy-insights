@@ -14,11 +14,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, tzinfo
 from statistics import median
 
+from .battery import FULL_WITHIN_PCT
 from .plan import Plan
 
-HALF_HOUR = timedelta(minutes=30)
-# A level this close to the charge limit counts as full.
-FULL_WITHIN_PCT = 0.5
 # Learned figures outside these are a missed or merged run, not a typical one.
 MIN_LEARNED_KWH = 0.05
 MAX_LEARNED_FACTOR = 4.0
@@ -164,17 +162,14 @@ def best_start(plan: Plan, run: Run, tz: tzinfo) -> Start | None:
 
     tomorrow = starts[0].astimezone(tz).date() != plan.now.astimezone(tz).date()
     before_sun = plan.now < starts[0]
-    first = next(
-        (k for k, t in enumerate(starts) if t + HALF_HOUR > plan.now),
-        0,
-    )
-    best, best_share = first, -1.0
-    for k in range(first, len(starts)):
+    # The slots start at the half hour holding now (or at sunrise).
+    best, best_share = 0, -1.0
+    for k in range(len(starts)):
         value = share(k)
         if value > best_share + 1e-9:
             best, best_share = k, value
     return Start(
         at=starts[best],
         free_share=round(best_share, 3),
-        now_share=None if tomorrow or before_sun else round(share(first), 3),
+        now_share=None if tomorrow or before_sun else round(share(0), 3),
     )

@@ -162,11 +162,16 @@ async def _scenario(call: ServiceCall) -> ServiceResponse:
     if len(hours) < MIN_SCENARIO_DAYS * 24:
         raise _refuse("too_little_history")
     year = await lab.async_year() if data["fill_year"] else None
+    # A heat pump needs borrowed days moved to their season's temperature.
+    if year is not None and (
+        not year.filled or (pump is not None and year.cycle is None)
+    ):
+        year = None
     scenario = Scenario(extra_battery_kwh=data["extra_battery_kwh"], heat_pump=pump)
     try:
         result = await call.hass.async_add_executor_job(
             compare,
-            year.hours if year is not None and year.filled else hours,
+            year.hours if year is not None else hours,
             battery,
             scenario,
             coordinator.price,

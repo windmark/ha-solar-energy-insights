@@ -149,6 +149,24 @@ def test_too_few_days_are_not_filled() -> None:
     assert year.hours == part
 
 
+def test_a_new_thermometer_does_not_stop_the_filling() -> None:
+    """Three weeks of temperatures can't tell the season, but the sun alone
+    still fills the year for a battery or the strings."""
+    hours = weather_year()
+    part = [h for h in hours if h.start >= END - timedelta(days=197)]
+    lately = {
+        h.start: h.outdoor_c
+        for h in part
+        if h.outdoor_c is not None and h.start >= END - timedelta(days=21)
+    }
+
+    year = fill_year(part, END, LATITUDE, temperatures=lately)
+
+    assert year.filled
+    assert year.cycle is None
+    assert len(year.hours) == len(fill_year(part, END, LATITUDE).hours)
+
+
 def test_a_filled_half_year_answers_much_like_the_whole_year() -> None:
     """The point of filling: half a year scaled up takes the summer for the
     winter, so the heat pump looks small and sunny. Filled, it comes close."""

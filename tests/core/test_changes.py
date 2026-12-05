@@ -136,3 +136,19 @@ def test_a_longer_look_back_keeps_a_change_shown_longer() -> None:
     # 33 minutes after it: gone with half an hour, still shown with an hour.
     assert detect(series(*points)) == {}
     assert detect(kept, window=hour)["tonight"].since == T0 + timedelta(minutes=22)
+
+
+def test_a_counter_reset_at_midnight_is_no_cause() -> None:
+    """A daily counter that starts again at 0 used nothing less than usual."""
+    before = answers(0, house_kwh=11.6)
+    turned = answers(
+        20,
+        house_kwh=0.2,
+        outlook="grid",
+        grid_from=at(DAY, 3, 10),
+        spare_kwh=0.0,
+    )
+
+    change = detect(series(before, turned), usual_kw=1.2)["tonight"]
+
+    assert change.cause is None

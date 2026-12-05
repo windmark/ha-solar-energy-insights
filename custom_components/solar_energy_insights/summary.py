@@ -53,10 +53,8 @@ def facts_for(c: InsightsCoordinator, p: Plan) -> Facts:
         limit=p.charge_limit_pct,
         outlook=None if night is None else str(night.outlook),
         replayed=None if night is None else len(night.outcomes),
-        lasting=None if night is None else night.lasting,
         recent_nights=recent.get("recent_nights"),
         recent_lasted=recent.get("recent_nights_lasted"),
-        budget=None if night is None else night.budget_kwh,
         evening_budget=None if night is None else night.evening_budget_kwh,
         usual_evening=None
         if night is None

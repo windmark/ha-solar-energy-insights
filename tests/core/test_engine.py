@@ -33,6 +33,7 @@ def days(count: int, seed: int = 7) -> list[tuple]:
             ceiling_pct=rng.choice([100, 90, 80]),
         )
         peak, house = rng.uniform(0, 12), rng.uniform(0.1, 3)
+        cap_kw = rng.choice([None, None, 0.0, 2.5, 6.0])
 
         def pv(t: datetime, peak: float = peak) -> float:
             hour = t.hour + t.minute / 60
@@ -45,7 +46,7 @@ def days(count: int, seed: int = 7) -> list[tuple]:
         def load(t: datetime, house: float = house) -> float:
             return house * (1.8 if 17 <= t.hour < 22 else 1.0)
 
-        out.append((battery, start, end, pv, load, mark))
+        out.append((battery, start, end, pv, load, mark, cap_kw))
     return out
 
 

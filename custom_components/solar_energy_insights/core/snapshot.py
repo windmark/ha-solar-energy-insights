@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from .backtest import Evening
 from .battery import Battery
 from .forecast import PvForecast, Slot
-from .plan import PlanInputs
+from .plan import HEAVY_SHARE, PlanInputs
 
 VERSION = 1
 
@@ -96,7 +96,7 @@ def from_snapshot(data: Mapping[str, Any]) -> PlanInputs:
         export_kw=float(s["export_kw"]),
         # Absent in files saved before the hidden load was learned.
         standby_kw=float(s.get("standby_kw", 0.0)),
-        heavy_share=float(s.get("heavy_share", 0.8)),
+        heavy_share=float(s.get("heavy_share", HEAVY_SHARE)),
         # Absent in files saved before a lowered limit was told apart.
         charge_limit_now_pct=None
         if s.get("charge_limit_now_pct") is None

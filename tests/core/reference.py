@@ -32,13 +32,14 @@ def simulate_steps(
     pv: Rate,
     load: Rate,
     mark_at: datetime | None = None,
+    cap_kw: float | None = None,
 ) -> Simulation:
     """Step the battery from *start* to *end* in slices of at most 30 minutes.
 
     Surplus solar charges the battery up to its power limit, with charging losses,
     and the rest is exported. A deficit is covered from the battery down to the
     reserve floor, then from the grid. *mark_at* records the level at that moment,
-    such as sunset.
+    such as sunset. With *cap_kw*, export above it is counted as clipped.
     """
     cap, eta, p_max = battery.capacity_kwh, battery.eta, battery.max_power_kw
     floor = battery.floor_kwh
@@ -53,6 +54,9 @@ def simulate_steps(
     night_start = mark_at if mark_at is not None else start
     night_reserve_at: datetime | None = None
     night_grid = night_load = 0.0
+    clipped = 0.0
+    clip_from: datetime | None = None
+    clip_until: datetime | None = None
     points: list[tuple[datetime, float]] = [(start, _pct(level, cap))]
 
     t = start
@@ -73,6 +77,19 @@ def simulate_steps(
             charge_kw = min(net, p_max)
             into = max(min(charge_kw * hours, (top - level) / eta), 0.0)
             level = max(min(level + into * eta, top), level)
+            # Charging, only the excess over the power limit goes out; full,
+            # all of the surplus.
+            charging_h = hours
+            if into < charge_kw * hours - 1e-9:
+                charging_h = into / charge_kw
+            if cap_kw is not None:
+                cut = max(net - charge_kw - cap_kw, 0.0) * charging_h + max(
+                    net - cap_kw, 0.0
+                ) * (hours - charging_h)
+                if cut > 1e-9:
+                    clipped += cut
+                    clip_from = clip_from or t
+                    clip_until = nxt
             if into < charge_kw * hours - 1e-9:
                 # The battery filled during this slice.
                 filled_h = into / charge_kw
@@ -132,4 +149,7 @@ def simulate_steps(
         night_grid_kwh=night_grid,
         night_load_kwh=night_load,
         points=tuple(points),
+        clipped_kwh=clipped,
+        clip_from=clip_from,
+        clip_until=clip_until,
     )

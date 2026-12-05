@@ -8,6 +8,7 @@ as arrays. The rules are those of `battery.simulate`, which a test holds this to
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -248,9 +249,7 @@ def _times(start: datetime | None, hours: Floats) -> list[datetime | None]:
     return times
 
 
-def weighted_quantile(values: Floats, weights: Floats, share: float) -> float:
-    """The value at *share* of the total weight (nearest rank from below)."""
-    order = np.argsort(values, kind="stable")
-    cumulative = np.cumsum(weights[order])
-    index = int(np.searchsorted(cumulative, share * cumulative[-1] - 1e-12))
-    return float(values[order][min(index, len(values) - 1)])
+def quantile(values: Floats, share: float) -> float:
+    """The value at *share* of the values (nearest rank from below)."""
+    index = math.ceil(share * len(values) - 1e-12) - 1
+    return float(np.sort(values)[min(max(index, 0), len(values) - 1)])
