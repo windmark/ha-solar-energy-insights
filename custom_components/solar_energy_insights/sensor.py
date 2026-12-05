@@ -18,6 +18,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfEnergy, UnitOfTime
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import (
     async_track_state_change_event,
@@ -373,51 +374,64 @@ CURTAILED = InsightsStatusDescription(
 
 
 async def async_setup_entry(
-    _hass: HomeAssistant,
+    hass: HomeAssistant,
     entry: InsightsConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     coordinator = entry.runtime_data
-    async_add_entities(InsightsSensor(coordinator, d) for d in SENSORS)
-    async_add_entities(InsightsStatusSensor(coordinator, d) for d in STATUS)
+    sensors: list[SensorEntity] = [
+        *(InsightsSensor(coordinator, d) for d in SENSORS),
+        *(InsightsStatusSensor(coordinator, d) for d in STATUS),
+    ]
     if entry.options.get(CONF_FEED_IN_CAP):
-        async_add_entities(
-            [
-                InsightsSensor(coordinator, CLIPPING),
-                InsightsStatusSensor(coordinator, CURTAILED),
-            ]
-        )
-    async_add_entities(InsightsCostSensor(coordinator, d) for d in COSTS)
-    async_add_entities([SummarySensor(coordinator, SUMMARY)])
-    async_add_entities([MorningForecastSensor(coordinator, MORNING)])
-    async_add_entities([CheckpointsSensor(coordinator, CHECKPOINTS_SENSOR)])
-    async_add_entities([TypicalWeekSensor(coordinator, TYPICAL_WEEK)])
+        sensors += [
+            InsightsSensor(coordinator, CLIPPING),
+            InsightsStatusSensor(coordinator, CURTAILED),
+        ]
+    sensors += [
+        *(InsightsCostSensor(coordinator, d) for d in COSTS),
+        SummarySensor(coordinator, SUMMARY),
+        MorningForecastSensor(coordinator, MORNING),
+        CheckpointsSensor(coordinator, CHECKPOINTS_SENSOR),
+        TypicalWeekSensor(coordinator, TYPICAL_WEEK),
+    ]
     if coordinator.achievements.enabled:
-        async_add_entities(
-            [
-                SpikeShareSensor(coordinator, SPIKE_SHARE),
-                PerformanceRatioSensor(coordinator, PERFORMANCE_RATIO),
-                BatterySizingSensor(coordinator, BATTERY_SIZING),
-            ]
-        )
+        sensors += [
+            SpikeShareSensor(coordinator, SPIKE_SHARE),
+            PerformanceRatioSensor(coordinator, PERFORMANCE_RATIO),
+            BatterySizingSensor(coordinator, BATTERY_SIZING),
+        ]
     strings = configured_strings(entry)
     powers = {s["n"]: s["power"] for s in strings}
     for found in strings:
         n, power = found["n"], found["power"]
-        async_add_entities(
-            [
-                StringEnergySensor(coordinator, n, power, powers),
-                StringPowerPerKwpSensor(coordinator, n, power),
-                StringYieldSensor(coordinator, n, power),
-            ]
-        )
+        sensors += [
+            StringEnergySensor(coordinator, n, power, powers),
+            StringPowerPerKwpSensor(coordinator, n, power),
+            StringYieldSensor(coordinator, n, power),
+        ]
     if coordinator.achievements.enabled:
-        async_add_entities(GameSensor(coordinator, d) for d in GAME)
+        sensors += [GameSensor(coordinator, d) for d in GAME]
+    async_add_entities(sensors)
+    _forget_unused(hass, entry.entry_id, {s.unique_id for s in sensors})
     for subentry in appliances(entry):
         async_add_entities(
             [ApplianceStartSensor(coordinator, subentry, APPLIANCE_START)],
             config_subentry_id=subentry.subentry_id,
         )
+
+
+def _forget_unused(hass: HomeAssistant, entry_id: str, made: set[str | None]) -> None:
+    """Sensors an option no longer asks for (the feed-in cap, achievements, a
+    string) leave the registry rather than stay behind as unavailable."""
+    registry = er.async_get(hass)
+    for e in er.async_entries_for_config_entry(registry, entry_id):
+        if (
+            e.domain == "sensor"
+            and e.config_subentry_id is None
+            and e.unique_id not in made
+        ):
+            registry.async_remove(e.entity_id)
 
 
 APPLIANCE_START = SensorEntityDescription(
