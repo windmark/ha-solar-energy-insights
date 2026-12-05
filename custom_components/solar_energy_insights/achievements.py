@@ -442,7 +442,8 @@ class Achievements:
             "crowns": {b.badge.id: b.crowns for b in t.badges if b.crowns},
             "records": {r.id: r.day.isoformat() for r in t.records},
             "quests": sorted(q.id for q in t.quests if q.result),
-            "months": [m.month for m in t.months],
+            # Only closed months: the running one is recapped once it closes.
+            "months": [m.month for m in t.months[:-1]],
         }
         before = memory.announced
         memory.announced = moments.remember(before, state)

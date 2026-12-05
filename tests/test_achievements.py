@@ -167,6 +167,27 @@ async def test_a_new_record_is_announced_when_its_day_closes(
     assert all(m["at"] for m in shown)
 
 
+async def test_a_month_is_recapped_once_it_closes(
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    may = [date(2026, 5, 1) + timedelta(days=n) for n in range(31)]
+    await history(home, may)
+    freezer.move_to(local(date(2026, 6, 1), 9))
+    set_states(home)
+    await setup_entry(home, ON)
+    events: list[Event] = []
+    home.bus.async_listen(const.EVENT_ACHIEVEMENT, events.append)
+
+    # June's first day closes: May is over.
+    await history(home, [date(2026, 6, 1)])
+    freezer.move_to(local(date(2026, 6, 2), 0, 10))
+    async_fire_time_changed(home)
+    await home.async_block_till_done(wait_background_tasks=True)
+
+    recaps = [e.data for e in events if e.data["kind"] == "recap"]
+    assert [r["month"] for r in recaps] == ["2026-05"]
+
+
 async def test_a_quest_is_set_in_the_evening(
     home: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
