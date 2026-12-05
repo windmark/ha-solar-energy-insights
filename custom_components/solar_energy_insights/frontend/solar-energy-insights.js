@@ -6917,5 +6917,5 @@
     );
   };
 
-  window.SolarChart = { v: VER, open, tips, tapped, stats, dur };
+  window.SolarChart = { v: VER, open, tips, tapped, dur };
 })();
