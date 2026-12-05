@@ -4,6 +4,23 @@
 
 ### Fixed
 
+- Two live history charts on the same sensor with different spans no longer take each other's data away.
+- A step line (a sensor holding its value) goes on to now, or to the end of a past window, and a tap there reads it.
+- Change bars over several counters add up hour by hour, instead of counting a missing hour's previous value again.
+- Scrolling the page over a chart no longer opens a bar; with `tooltip: false` a tap opens at once.
+- A readout opened by a tap stays through a live chart's repaints.
+- A history series that falls back to statistics is drawn as a line, not as steps half a bucket off.
+- Seconds before midnight, a live chart that starts at the day no longer loads again on every new state.
+- Bars outside the window no longer stretch a chart's scale.
+- The energy flow card keeps a tapped flow through its refresh, and doesn't refresh in the background.
+- `show: false` no longer shifts the other series' default names and colours; spans of 0 or less are refused.
+
+### Changed
+
+- `SolarGraph.core.bucketMs`, `SolarGraph.data.forget`, `forgetHistory` and `within` are gone; nothing used them.
+
+### Fixed
+
 - A page left open across a month's end reads the month again, so its last days are whole.
 - In a week, month or year in progress, "compared with last week" and "last year" count the matching day only up to the same time of day, instead of a whole day against today so far.
 - A failed price read keeps the prices already known instead of valuing past days at the current price for half an hour.
