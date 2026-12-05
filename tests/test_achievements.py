@@ -167,6 +167,27 @@ async def test_a_new_record_is_announced_when_its_day_closes(
     assert all(m["at"] for m in shown)
 
 
+async def test_a_record_moving_back_to_an_older_day_is_not_news(
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    await history(home, recent(40))
+    set_states(home)
+    entry = await setup_entry(home, ON)
+    announced = entry.runtime_data.achievements.memory.announced
+    # As if a later day had held the record until a rebuild lowered it.
+    later = (DAY - timedelta(days=1)).isoformat()
+    assert announced["records"]["best_day"] < later
+    announced["records"]["best_day"] = later
+    events: list[Event] = []
+    home.bus.async_listen(const.EVENT_ACHIEVEMENT, events.append)
+
+    freezer.move_to(local(DAY + timedelta(days=1), 0, 10))
+    async_fire_time_changed(home)
+    await home.async_block_till_done(wait_background_tasks=True)
+
+    assert [e.data for e in events if e.data["kind"] == "record"] == []
+
+
 async def test_a_month_is_recapped_once_it_closes(
     home: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:

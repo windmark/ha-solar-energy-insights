@@ -505,10 +505,12 @@ class Achievements:
             for b in t.badges
             if b.crowns > before.get("crowns", {}).get(b.badge.id, 0)
         ]
+        # Only a record set on a later day: a rebuild can move one back to an
+        # older day, which is no news.
         found += [
             moments.record(r, since)
             for r in t.records
-            if before.get("records", {}).get(r.id) != r.day.isoformat()
+            if r.day.isoformat() > before.get("records", {}).get(r.id, "")
         ]
         found += [
             moments.quest(q, t.quest_level, quest_rules.MAX_LEVEL)
