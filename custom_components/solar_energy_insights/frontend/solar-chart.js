@@ -342,13 +342,15 @@
   /* Bars on top of each other: per stack, positive values build up from zero and
      negative ones down, each bar keeping its base. Returns, per series index,
      [t, v, base] points. */
+  // The stack a bar series is in: its own, without a `stack` setting.
+  const stackKey = (s, i) =>
+    s.stack === undefined || s.stack === null ? "#" + i : String(s.stack);
   const stackBars = (series) => {
     const out = series.map(() => null);
     const groups = {};
     series.forEach((s, i) => {
       if (s.type !== "bar" || s.hidden) return;
-      const g =
-        s.stack === undefined || s.stack === null ? "#" + i : String(s.stack);
+      const g = stackKey(s, i);
       (groups[g] = groups[g] || []).push(i);
     });
     Object.values(groups).forEach((idx) => {
@@ -365,7 +367,7 @@
         });
       });
     });
-    return { bars: out, groups: Object.keys(groups) };
+    return { bars: out };
   };
 
   // How long one bar's bucket is, from its period or, for points from a
@@ -388,7 +390,6 @@
           ? "day"
           : g;
   };
-  const bucketMs = (b) => (typeof b === "number" ? b : STEP[b] || HOUR);
   /* Points from a function at the start (or end) of their bucket, moved to its
      middle, where bars and readouts expect them. */
   const centre = (pts, align, bucket) => {
@@ -527,8 +528,6 @@
     const barSeries = model.series
       .map((s, i) => ({ s, i }))
       .filter(({ s }) => s.type === "bar" && !s.hidden);
-    const stackKey = (s, i) =>
-      s.stack === undefined || s.stack === null ? "#" + i : String(s.stack);
     const slots = [...new Set(barSeries.map(({ s, i }) => stackKey(s, i)))];
     return {
       width,
@@ -672,7 +671,6 @@
       const bk = bucketOf(se);
       const slot = L.slots.indexOf(L.stackKey(se, i));
       const pts = L.bars[i] || [];
-      const y0 = Y(ax, 0);
       for (const [t, v, base0] of pts) {
         if (v === null || !Number.isFinite(v)) continue;
         // centred on its bucket (points from statistics are moved to the middle)
@@ -699,7 +697,6 @@
           se.opacity !== undefined ? ` fill-opacity="${se.opacity}"` : ""
         }/>`;
       }
-      void y0;
     });
     // Bands: the area between a low and a high line, under the lines
     model.series.forEach((se) => {
@@ -904,7 +901,6 @@
     thin,
     stackBars,
     bucketOf,
-    bucketMs,
     centre,
     layout,
     draw,
@@ -1060,8 +1056,7 @@
     // When kept answers for a window go stale, so a chart can ask again then.
     const nextChange = (a, b, period, now) =>
       freshness(b, period, now || Date.now());
-    const forget = () => kept.clear();
-    return { statistics, nextChange, forget, _kept: kept };
+    return { statistics, nextChange };
   })();
 
   /* Converts a state's number to the unit asked for: W to kW, Wh to kWh, … */
@@ -1245,9 +1240,7 @@
       });
       return out;
     };
-    // Keeps memory bounded: forget what no chart has asked for lately.
-    const forget = (id) => (id ? kept.delete(id) : kept.clear());
-    return { get, forget, convert, _kept: kept };
+    return { get, convert };
   })();
 
   /* One series' points [[t, v], …] from the recorder: the mean (lines, areas) or
@@ -2748,8 +2741,6 @@
   Object.assign(core, { coverage, coverageSvg, calendarSvg, heatSvg });
 
   data.history = history.get;
-  data.within = within;
-  data.forgetHistory = history.forget;
   root.SolarGraph = {
     v: VER,
     core,
