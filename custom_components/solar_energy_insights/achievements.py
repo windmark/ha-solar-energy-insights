@@ -62,6 +62,14 @@ _LOGGER = logging.getLogger(__name__)
 # 5: the inverter's trickle excused, and the day judged from sunrise.
 FACTS_VERSION = 5
 SPIKE_DAYS = 30
+SOURCES = (
+    CONF_HOUSE_ENERGY,
+    CONF_SOLAR_ENERGY,
+    CONF_GRID_IMPORT_ENERGY,
+    CONF_GRID_EXPORT_ENERGY,
+    CONF_BATTERY_SOC,
+    CONF_SOLAR_POWER,
+)
 # Raise when the same history would earn different tiers: the room is then
 # taken as it stands, without announcing it again. 2: ladders and editions.
 RULES_VERSION = 2
@@ -99,6 +107,10 @@ class Achievements:
             key
         )
         return str(value) if value else None
+
+    def _sources(self) -> list[str]:
+        """The counters and sensors the facts are built from."""
+        return sorted(e for key in SOURCES if (e := self._entity(key)))
 
     async def _series(
         self, start: datetime, end: datetime
@@ -251,6 +263,12 @@ class Achievements:
             return
         memory = self.memory
         rebuild_all = not memory.facts
+        if memory.facts_from is None:
+            memory.facts_from = self._sources()
+        if memory.facts_from != self._sources():
+            # A counter added (or removed): its whole history goes into the facts.
+            rebuild_all = True
+            memory.facts_from = self._sources()
         if memory.facts_version != FACTS_VERSION:
             # Rebuilt over the old facts, which keep what the recorder and
             # memory no longer have: older days, forecasts and answers.
@@ -451,6 +469,8 @@ class Achievements:
             # Whether the clear sky was known: badges ranked by it change when
             # the array's planes come or go.
             "sky": self._clear_for is not None,
+            # Badges and records a new counter brings are already earned.
+            "sources": self._sources(),
             "level": t.level.level,
             "tiers": {b.badge.id: b.tier for b in t.badges},
             "crowns": {b.badge.id: b.crowns for b in t.badges if b.crowns},
@@ -466,9 +486,10 @@ class Achievements:
             before is None
             or before.get("rules") != RULES_VERSION
             or before.get("sky", state["sky"]) != state["sky"]
+            or before.get("sources", state["sources"]) != state["sources"]
         ):
-            # The first replay of history, of new rules, or with or without
-            # the clear sky: everything is already earned.
+            # The first replay of history, of new rules, with or without the
+            # clear sky, or with other counters: everything is already earned.
             return
         since = t.scores[0][0] if t.scores else None
         found: list[dict[str, Any]] = []

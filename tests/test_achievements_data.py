@@ -132,6 +132,25 @@ async def test_each_new_day_rebuilds_only_the_last_few_days(
     assert memory.facts[recent_day]["house_kwh"] > 0
 
 
+async def test_a_counter_added_later_fills_in_its_whole_history_quietly(
+    home: HomeAssistant,
+) -> None:
+    await history(home, DAYS)
+    set_states(home)
+    without_solar = {k: v for k, v in ON.items() if k != const.CONF_SOLAR_ENERGY}
+    entry = await setup_entry(home, without_solar)
+    assert "solar_kwh" not in entry.runtime_data.memory.memory.facts[FIRST.isoformat()]
+    events: list[Event] = []
+    home.bus.async_listen(const.EVENT_ACHIEVEMENT, events.append)
+
+    home.config_entries.async_update_entry(entry, options=ON)
+    await home.async_block_till_done(wait_background_tasks=True)
+
+    facts = entry.runtime_data.memory.memory.facts
+    assert facts[FIRST.isoformat()]["solar_kwh"] > 0
+    assert events == []
+
+
 async def test_load_spikes_are_learned_and_allowed(
     home: HomeAssistant, hass_ws_client: WebSocketGenerator
 ) -> None:
