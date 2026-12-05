@@ -4611,16 +4611,8 @@
       }
     });
   }
-  // The timer is cleared once the request settles, so none is left running.
-  const timeout = (p, ms) => {
-    let timer;
-    return Promise.race([
-      p,
-      new Promise((_, rej) => {
-        timer = setTimeout(() => rej(new Error("timeout")), ms);
-      }),
-    ]).finally(() => clearTimeout(timer));
-  };
+  // A request that never answers fails after ms (SolarDash.within).
+  const timeout = (p, ms) => window.SolarDash.within(p, ms);
   const startMs = (x) =>
     typeof x.start === "number" ? x.start : Date.parse(x.start);
 
@@ -4856,14 +4848,18 @@
       c = box[mk],
       now = Date.now(),
       cur = mk === mKey(todayIso());
+    const [s, e] = monthBounds(mk);
     if (c && c.p) return c.p;
-    if (c && c.rows && (!cur || now - c.t < TTL)) return Promise.resolve(c);
+    // A month read once it was over (plus the recorder's lag) is final; one
+    // read while it ran is read again after TTL, also once it has ended.
+    const final = c && c.t >= e.getTime() + 2 * 3600e3;
+    if (c && c.rows && !c.err && (final || now - c.t < TTL))
+      return Promise.resolve(c);
     if (c && c.err && now - c.t < 15e3)
       return Promise.resolve(c.rows ? c : null);
     const I = ids();
     if (!I || !hass || !hass.callWS) return Promise.resolve(null);
-    const [s, e] = monthBounds(mk);
-    if (s > new Date() || mk < historyStart().slice(0, 7)) {
+    if (mk < historyStart().slice(0, 7)) {
       box[mk] = { rows: {}, hours: {}, t: now };
       return Promise.resolve(box[mk]);
     }
@@ -5022,8 +5018,8 @@
     const start = new Date(historyStart() + "T00:00").toISOString(),
       end = new Date().toISOString();
     const p = Promise.all([
-      hass
-        .callWS({
+      timeout(
+        hass.callWS({
           type: "history/history_during_period",
           start_time: start,
           end_time: end,
@@ -5031,19 +5027,27 @@
           minimal_response: true,
           no_attributes: true,
           significant_changes_only: false,
-        })
-        .catch(() => null),
-      hass
-        .callWS({
+        }),
+        60e3,
+      ).catch(() => null),
+      timeout(
+        hass.callWS({
           type: "recorder/statistics_during_period",
           start_time: start,
           end_time: end,
           statistic_ids: [id],
           period: "day",
           types: ["mean"],
-        })
-        .catch(() => null),
+        }),
+        60e3,
+      ).catch(() => null),
     ]).then(([h, st]) => {
+      if (!h && !st) {
+        // Both failed: the prices known so far stand, asked for again in 5 min.
+        C.pr[id] = { ...(c || {}), t: Date.now() - 25 * 60e3 };
+        wake();
+        return;
+      }
       const steps = [],
         days = {};
       ((h && h[id]) || []).forEach((x) => {
@@ -5124,16 +5128,12 @@
     let missing = false;
     monthsIn(start, end).forEach((mk) => {
       if (mk > t) return;
-      const c = C.m[mk];
-      if (!c || !c.rows || c.p || (mk === t && Date.now() - c.t > TTL))
-        ensure(hass, mk);
+      ensure(hass, mk);
       if (!C.m[mk] || !C.m[mk].rows) missing = true;
     });
     const t0 = todayIso();
     if (kind === "rows" && t0 >= start && t0 < end) {
-      const c = C.today;
-      if (!c || c.d !== t0 || (!c.p && Date.now() - c.t > TODAY_TTL))
-        ensureToday(hass);
+      ensureToday(hass);
       if (el && !(C.today && C.today.row)) C.waiters.add(el);
     }
     if (missing) {
@@ -5313,8 +5313,32 @@
         : Number(S.start.slice(0, 4)) - 1 + S.start.slice(4);
     const lyEndFull = range(S.P, lyStart).end;
     const lyE = minS(addD(lyStart, S.elapsed), lyEndFull);
-    const prevRows = daysSync(hass, pS, pE, el);
-    const lyRows = S.P === "Year" ? null : daysSync(hass, lyStart, lyE, el);
+    // The day matching today only up to this time of day: today so far isn't
+    // compared with a whole day.
+    const soFar = (rows, s, e) => {
+      if (!rows || !S.inProg || addD(s, S.elapsed) !== e) return rows;
+      const d = addD(e, -1),
+        c = C.m[mKey(d)],
+        raw = c && c.rows && c.rows[d],
+        hrs = c && c.hours && c.hours[d];
+      if (!raw || !hrs) return rows;
+      const now = new Date(),
+        h = now.getHours(),
+        part = now.getMinutes() / 60;
+      const cut = { ...raw };
+      HOURLY.forEach((k) => {
+        if (!hrs[k]) return;
+        cut[k] =
+          hrs[k].slice(0, h).reduce((a, v) => a + (v || 0), 0) +
+          (hrs[k][h] || 0) * part;
+      });
+      return { ...rows, [d]: valueOf(hass, d, cut) };
+    };
+    const prevRows = soFar(daysSync(hass, pS, pE, el), pS, pE);
+    const lyRows =
+      S.P === "Year"
+        ? null
+        : soFar(daysSync(hass, lyStart, lyE, el), lyStart, lyE);
     const lyFullRows =
       S.P === "Year" ? daysSync(hass, pS, range("Year", pS).end, el) : null;
     if (!rows) return { ...base, loading: true };
@@ -5503,8 +5527,15 @@
             ];
         }
       }
-      const t = new Date(base);
-      t.setHours(h, 30, 0, 0);
+      // On today's axis; the hour the clocks skip in spring isn't there.
+      const t = new Date(
+        base.getFullYear(),
+        base.getMonth(),
+        base.getDate(),
+        h,
+        30,
+      );
+      if (t.getHours() !== h) continue;
       out.push([t.getTime(), v === null ? null : r2(v)]);
     }
     return out;
@@ -6888,5 +6919,5 @@
     );
   };
 
-  window.SolarChart = { v: VER, open, tips, tapped, stats, dur };
+  window.SolarChart = { v: VER, open, tips, tapped, dur };
 })();

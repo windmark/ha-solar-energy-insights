@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Fixed
+
+- A page left open across a month's end reads the month again, so its last days are whole.
+- In a week, month or year in progress, "compared with last week" and "last year" count the matching day only up to the same time of day, instead of a whole day against today so far.
+- A failed price read keeps the prices already known instead of valuing past days at the current price for half an hour.
+- The typical day no longer stamps two hours at 03:30 on the day the clocks go forward.
+
+### Changed
+
+- `SolarChart.stats` is no longer exported; nothing used it.
+
 ## [0.41.0] - 2026-12-05
 
 ### Fixed
