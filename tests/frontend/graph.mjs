@@ -467,6 +467,38 @@ const sp = await G.statPoints(
 );
 assert.deepEqual(sp[0], [pa + HOUR / 2, 2000]);
 
+// two counters' changes add up per hour: one missing an hour gave nothing then
+{
+  const t0 = at("2025-06-10T00:00:00+02:00");
+  const gappy = {
+    states: {},
+    callWS: async (m) => ({
+      "sensor.ca": [0, 1, 2, 3].map((h) => ({
+        start: t0 + h * HOUR,
+        end: t0 + (h + 1) * HOUR,
+        change: 1,
+      })),
+      "sensor.cb": [1, 3].map((h) => ({
+        start: t0 + h * HOUR,
+        end: t0 + (h + 1) * HOUR,
+        change: 5,
+      })),
+    }),
+  };
+  const both = await G.statPoints(
+    gappy,
+    { entities: ["sensor.ca", "sensor.cb"], type: "bar" },
+    t0,
+    t0 + 4 * HOUR,
+    "hour",
+  );
+  assert.deepEqual(
+    both.map((p) => p[1]),
+    [1, 6, 1, 6],
+    "changes add up hour by hour",
+  );
+}
+
 // ── settings ─────────────────────────────────────────────────────────────────
 assert.throws(() => G.normalise({}), /at least one series/);
 assert.throws(() => G.normalise({ series: [{}] }), /needs an entity/);

@@ -1275,7 +1275,18 @@
         return [(t0 + t1) / 2, v === null || v === undefined ? null : v * k];
       }),
     );
-    return sumSteps(each);
+    if (kind !== "change") return sumSteps(each);
+    // Changes add up per bucket: an entity missing an hour gave nothing then
+    // (not its hour before again); null only where all are missing.
+    if (each.length === 1) return each[0];
+    const by = new Map();
+    each.forEach((l) =>
+      l.forEach(([t, v]) => {
+        const was = by.has(t) ? by.get(t) : null;
+        by.set(t, v === null ? was : (was || 0) + v);
+      }),
+    );
+    return [...by.entries()].sort((x, y) => x[0] - y[0]);
   };
 
   /* One series' raw points from history: every state, its entities added up. */
