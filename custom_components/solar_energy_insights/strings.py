@@ -29,7 +29,7 @@ from homeassistant.components.recorder.statistics import (
 from homeassistant.const import UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant, State
 from homeassistant.util import dt as dt_util
-from homeassistant.util.unit_conversion import PowerConverter
+from homeassistant.util.unit_conversion import EnergyConverter, PowerConverter
 
 from .core.nights import plausible
 from .core.split import split
@@ -52,6 +52,21 @@ def power_kw(state: State | None) -> float | None:
     unit = state.attributes.get("unit_of_measurement") or UnitOfPower.WATT
     try:
         return float(PowerConverter.convert(value, unit, UnitOfPower.KILO_WATT))
+    except Exception:  # an odd unit is a missing reading
+        return None
+
+
+def energy_kwh(state: State | None) -> float | None:
+    """An energy sensor's state in kWh, while it reports one."""
+    if state is None:
+        return None
+    try:
+        value = float(state.state)
+    except ValueError:
+        return None
+    unit = state.attributes.get("unit_of_measurement") or UnitOfEnergy.KILO_WATT_HOUR
+    try:
+        return float(EnergyConverter.convert(value, unit, UnitOfEnergy.KILO_WATT_HOUR))
     except Exception:  # an odd unit is a missing reading
         return None
 
