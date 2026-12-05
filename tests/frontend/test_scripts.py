@@ -17,6 +17,9 @@ SCRIPTS = (
     "cards.mjs",
     # The zoomable charts open, load and keep their scale.
     "charts.mjs",
+    # Panned back past the five-minute statistics, the hourly means still
+    # draw and read.
+    "chart_history.mjs",
     # The chart module (solar-chart.js) lays out, shares requests and draws.
     "graph.mjs",
     # The history is asked for two months at a time, the newest first, and

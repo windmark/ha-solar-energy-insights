@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- The zoomable chart (`SolarChart.open`) draws and reads the hourly history behind the last ten days' five-minute statistics, and a history read that never answers no longer leaves it loading for good.
+
 ## [0.42.0] - 2026-12-05
 
 ### Fixed

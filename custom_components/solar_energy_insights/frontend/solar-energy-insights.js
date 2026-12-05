@@ -5844,16 +5844,22 @@
   };
 
   /* ── Statistics ── */
+  // A request that never answers fails, so the chart says so instead of loading
+  // for good.
   const stats = (hass, ids, a, b, period, types, units) =>
-    hass.callWS({
-      type: "recorder/statistics_during_period",
-      start_time: new Date(a).toISOString(),
-      end_time: new Date(b).toISOString(),
-      statistic_ids: ids,
-      period,
-      types,
-      units: units || { power: "kW", energy: "kWh" },
-    });
+    window.SolarDash.within(
+      hass.callWS({
+        type: "recorder/statistics_during_period",
+        start_time: new Date(a).toISOString(),
+        end_time: new Date(b).toISOString(),
+        statistic_ids: ids,
+        period,
+        types,
+        units: units || { power: "kW", energy: "kWh" },
+      }),
+      45e3,
+      "The history",
+    );
   const tOf = (x) => (typeof x === "number" ? x : new Date(x).getTime());
 
   /* ── The chart ── */
@@ -5880,6 +5886,9 @@
     const clip = "sei-clip-" + ++uid;
     let range = RANGES.find((r) => r.key === spec.initial) || RANGES[0],
       data = {},
+      // Each line point's bucket length, by series: five-minute means and,
+      // further back, hourly ones in the same line.
+      lens = {},
       view = [0, 1],
       ext = [0, 1],
       v0 = 0,
@@ -6225,17 +6234,22 @@
         const m = 2 * (STEP[period] || HOUR);
         return a.filter((p) => p[0] >= v0 - m && p[0] <= v1 + m);
       };
-      // a gap of more than a few of the series' own steps breaks the line
-      const path = (a, Y, i = 1, step = 0) => {
+      // a gap of more than a few of the points' own buckets breaks the line
+      const path = (a, Y, i = 1, step = 0, len = null) => {
         let d = "",
           pen = false,
           prev = null;
-        const gap = Math.max(STEP[period] || HOUR, step) * 3.5;
+        const own = (t) => (len && len.get(t)) || 0;
+        const base = Math.max(STEP[period] || HOUR, step);
         a.forEach((p) => {
           if (p[i] === null || p[i] === undefined || !isFinite(p[i])) {
             pen = false;
             return;
           }
+          const gap =
+            prev === null
+              ? 0
+              : (len ? Math.max(own(prev), own(p[0])) || base : base) * 3.5;
           if (prev !== null && p[0] - prev > gap) pen = false;
           d += `${pen ? "L" : "M"}${f1(X(p[0]))} ${f1(Y(p[i]))}`;
           pen = true;
@@ -6273,8 +6287,11 @@
           Y = Yof(s);
         if (a.length < 1) return;
         if (s.type === "band") {
-          const fw = path(a, Y, 2, s._step),
-            bw = path([...a].reverse(), Y, 1, s._step).replace(/^M/, "L");
+          const fw = path(a, Y, 2, s._step, lens[s.key]),
+            bw = path([...a].reverse(), Y, 1, s._step, lens[s.key]).replace(
+              /^M/,
+              "L",
+            );
           if (fw)
             gl.push(
               `<path d="${fw} ${bw} Z" fill="${s.color}" fill-opacity="${
@@ -6283,7 +6300,7 @@
             );
           return;
         }
-        const d = path(a, Y, 1, s._step);
+        const d = path(a, Y, 1, s._step, lens[s.key]);
         if (!d) return;
         if (s.type === "area") {
           // fill each unbroken run down to the zero line
@@ -6376,7 +6393,10 @@
       if (!s) return null;
       const a = data[s.key] || [];
       if (isBar(s)) return a.find((q) => q[0] <= t && t < q[1]) || null;
-      const tol = (s._step || STEP[period]) * 0.75;
+      const len = lens[s.key];
+      // Within three quarters of the point's own bucket, where it is known
+      const tol = (q) =>
+        ((len && len.get(q[0])) || s._step || STEP[period]) * 0.75;
       let p = null,
         bd = Infinity;
       a.forEach((q) => {
@@ -6386,7 +6406,7 @@
           p = q;
         }
       });
-      return bd <= tol ? p : null;
+      return p && bd <= tol(p) ? p : null;
     };
     // What every series says at the marker
     const readout = (hov) => {
@@ -6486,6 +6506,7 @@
       loading = true;
       failed = false;
       data = {};
+      lens = {};
       draw();
       const end = Math.min(ext[1], now);
       const jobs = [];
@@ -6513,7 +6534,10 @@
                   if (s.integrate) v = (v * (t1 - t0)) / HOUR;
                   v *= s.scale ?? 1;
                   if (s.min !== undefined) v = Math.max(v, s.min);
-                  return isBar(s) ? [t0, t1, v] : [t0 + (t1 - t0) / 2, v];
+                  if (isBar(s)) return [t0, t1, v];
+                  const t = t0 + (t1 - t0) / 2;
+                  (lens[s.key] = lens[s.key] || new Map()).set(t, t1 - t0);
+                  return [t, v];
                 })
                 .filter(Boolean);
               data[s.key] = (data[s.key] || []).concat(out);
