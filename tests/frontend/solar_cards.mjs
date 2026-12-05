@@ -819,7 +819,9 @@ delete window.SolarDash.config().entities.battery_discharged;
 delete window.SolarDash.config().entities.battery_charged;
 // Two cards with other appliances each keep their own answers, asked once.
 const washer = {
-  appliances: [{ name: "Washer", icon: "mdi:washing-machine", kwh: 1, hours: 2 }],
+  appliances: [
+    { name: "Washer", icon: "mdi:washing-machine", kwh: 1, hours: 2 },
+  ],
 };
 const dryer = {
   appliances: [{ name: "Dryer", icon: "mdi:tumble-dryer", kwh: 3, hours: 2 }],

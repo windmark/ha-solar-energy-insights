@@ -129,10 +129,7 @@ card.isConnected = false;
 delete W().gone;
 ui().ws("gone", "solar_energy_insights/plan", 60);
 await tick(0);
-check(
-  "a card off the page is let go",
-  drawn === 0 && !W().cards.has(card),
-);
+check("a card off the page is let go", drawn === 0 && !W().cards.has(card));
 
 // Settings that never come give up too, and are asked for again later.
 const G = window.__solarDash;

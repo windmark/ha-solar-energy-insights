@@ -792,10 +792,7 @@
               error: readable(e),
               retryS,
             };
-            setTimeout(
-              () => wake(),
-              retryS * 1000 + 50,
-            );
+            setTimeout(() => wake(), retryS * 1000 + 50);
           })
           .finally(() => wake());
       }
@@ -2609,7 +2606,10 @@
     const heavyPct =
       num(
         attr(
-          SDX.own("night_error", "sensor.solar_energy_insights_night_prediction_error"),
+          SDX.own(
+            "night_error",
+            "sensor.solar_energy_insights_night_prediction_error",
+          ),
           "heavy_share_pct",
         ),
       ) ?? 80;
@@ -2681,9 +2681,7 @@
           } is running – already in the battery level`
         : "",
       (() => {
-        const sh =
-          attr(SDX.own("night_outlook"), "short_nights") ||
-          [];
+        const sh = attr(SDX.own("night_outlook"), "short_nights") || [];
         return sh.length
           ? "Ran short: " +
               sh
