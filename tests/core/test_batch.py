@@ -1,4 +1,4 @@
-"""Many runs at once give exactly what one run at a time gives."""
+"""Many runs at once give exactly what each gives alone: rows are independent."""
 
 from __future__ import annotations
 
