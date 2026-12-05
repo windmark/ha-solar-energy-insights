@@ -1256,6 +1256,14 @@
       get hass() {
         return this._hass;
       }
+      // Back on the page: drawn again, which also signs it up for data again.
+      connectedCallback() {
+        if (this._hass) this.requestUpdate();
+      }
+      // Off the page: nothing keeps it awake.
+      disconnectedCallback() {
+        clearTimeout(this.__momT);
+      }
       // Also how the shared helpers ask for a redraw when data arrives.
       requestUpdate() {
         if (this._queued) return;
