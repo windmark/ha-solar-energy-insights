@@ -343,6 +343,61 @@ for (const [w, h] of [
   assert.equal(r.rows.find((x) => x.name === "Used").value, bars[12][1]);
   assert.equal(C.readAt(model, L, -50), null);
 }
+// a sensor that went to 0 and stayed there: its step line goes on to now,
+// and a tap later on still reads it
+{
+  const sa = at("2025-06-18T20:00:00+02:00");
+  const stepModel = {
+    window: [sa, sa + 100 * 60e3],
+    now: sa + 90 * 60e3,
+    series: [
+      {
+        type: "line",
+        step: true,
+        color: "#f0f",
+        name: "Heat",
+        pts: [
+          [sa, 5],
+          [sa + 20 * 60e3, 0],
+        ],
+      },
+    ],
+  };
+  const SL = C.layout(stepModel, 360, 200);
+  const stepPath = C.draw(stepModel, SL)
+    .split('stroke="#f0f"')[0]
+    .split('<path d="')
+    .pop();
+  const lastX = +stepPath.match(/H([\d.]+)[^H]*$/)[1];
+  assert.ok(
+    Math.abs(lastX - SL.X(stepModel.now)) < 1,
+    "a step line is held to now",
+  );
+  const late = C.readAt(stepModel, SL, SL.X(sa + 80 * 60e3));
+  assert.equal(late.rows[0].value, 0, "and read there");
+}
+// a bar outside the window doesn't stretch the scale
+{
+  const ba = at("2025-06-18T00:00:00+02:00");
+  const outside = {
+    window: [ba, ba + 3 * HOUR],
+    series: [
+      {
+        type: "bar",
+        period: "hour",
+        pts: [
+          [ba + HOUR / 2, 5],
+          [ba + 1.5 * HOUR, 6],
+          [ba + 10.5 * HOUR, 50],
+        ],
+      },
+    ],
+  };
+  assert.ok(
+    C.layout(outside, 360, 200).ys.left.max < 20,
+    "scaled to what shows",
+  );
+}
 // hidden series aren't drawn or read
 const hid = {
   ...model,
@@ -434,6 +489,38 @@ const sp = await G.statPoints(
 );
 assert.deepEqual(sp[0], [pa + HOUR / 2, 2000]);
 
+// two counters' changes add up per hour: one missing an hour gave nothing then
+{
+  const t0 = at("2025-06-10T00:00:00+02:00");
+  const gappy = {
+    states: {},
+    callWS: async (m) => ({
+      "sensor.ca": [0, 1, 2, 3].map((h) => ({
+        start: t0 + h * HOUR,
+        end: t0 + (h + 1) * HOUR,
+        change: 1,
+      })),
+      "sensor.cb": [1, 3].map((h) => ({
+        start: t0 + h * HOUR,
+        end: t0 + (h + 1) * HOUR,
+        change: 5,
+      })),
+    }),
+  };
+  const both = await G.statPoints(
+    gappy,
+    { entities: ["sensor.ca", "sensor.cb"], type: "bar" },
+    t0,
+    t0 + 4 * HOUR,
+    "hour",
+  );
+  assert.deepEqual(
+    both.map((p) => p[1]),
+    [1, 6, 1, 6],
+    "changes add up hour by hour",
+  );
+}
+
 // ── settings ─────────────────────────────────────────────────────────────────
 assert.throws(() => G.normalise({}), /at least one series/);
 assert.throws(() => G.normalise({ series: [{}] }), /needs an entity/);
@@ -453,6 +540,24 @@ assert.equal(
   G.normalise({ series: [{ entity: "a", show: false }, { entity: "b" }] })
     .series.length,
   1,
+);
+assert.throws(
+  () => G.normalise({ span: "0h", series: [{ entity: "s" }] }),
+  /isn't a length/,
+);
+assert.throws(
+  () => G.normalise({ span: "-1d", series: [{ entity: "s" }] }),
+  /isn't a length/,
+);
+// series keep the numbers they're written with when one is left out
+assert.throws(
+  () => G.normalise({ series: [{ entity: "a", show: false }, {}] }),
+  /Series 2 needs/,
+);
+assert.equal(
+  G.normalise({ series: [{ entity: "a", show: false }, { data: "return []" }] })
+    .series[0].name,
+  "Series 2",
 );
 assert.throws(
   () => G.normalise({ series: [{ entity: "a", show: "false" }] }),
@@ -519,7 +624,7 @@ assert.ok(!/<rect [^>]*rx=/.test(plot.innerHTML), "the hidden bars are gone");
 // a tap shows the readout
 card._legendEl.listeners.click[0]({ target: { dataset: { i: "1" } } });
 await tick();
-plot.listeners.pointerdown[0]({
+plot.listeners.click[0]({
   pointerType: "touch",
   clientX: card._L.X(card._window[0] + 36e5),
 });
@@ -546,10 +651,11 @@ const off = new G.Card();
 off.connectedCallback();
 off._visible = false;
 off.setConfig({ span: "24h", series: [{ entity: "sensor.yy" }] });
+const offCalls = calls.length;
 off.hass = hass;
 await tick();
-assert.equal(off._stale, true);
-assert.equal(off._pts, null);
+assert.equal(calls.length, offCalls, "nothing is asked while off screen");
+assert.ok(!off._plotEl.innerHTML.includes("<svg"), "and draws nothing yet");
 [card, bad, off].forEach((c) => c.disconnectedCallback());
 
 // ── raw history ──────────────────────────────────────────────────────────────
@@ -688,7 +794,7 @@ live.hass = hh;
 await tick();
 await tick();
 assert.ok(live._plotEl.innerHTML.startsWith("<svg"), "a raw series draws");
-assert.equal(live._config.series[0].step, true);
+assert.ok(/H[\d.]+V/.test(live._plotEl.innerHTML), "drawn in steps");
 const lp = live._pts[0].pts;
 assert.equal(lp[lp.length - 1][1], 3.5, "1.5 kW + 2 kW");
 const n0len = lp.length;
@@ -959,13 +1065,21 @@ assert.ok(
 // one legend chip for the group, which hides both
 assert.equal((rc._legendEl.innerHTML.match(/<button/g) || []).length, 2);
 rc._legendEl.listeners.click[0]({ target: { dataset: { i: "0,1" } } });
-assert.ok(rc._hidden.has(0) && rc._hidden.has(1));
+await tick();
+assert.equal(
+  (rc._legendEl.innerHTML.match(/aria-pressed="false"/g) || []).length,
+  1,
+  "the group's chip is off",
+);
 rc._legendEl.listeners.click[0]({ target: { dataset: { i: "0,1" } } });
-assert.ok(!rc._hidden.has(0) && !rc._hidden.has(1));
+await tick();
+assert.ok(!rc._legendEl.innerHTML.includes('aria-pressed="false"'));
 await tick();
 // a tap shows the readout, a second tap on the same bar opens it
 const xOf = (k) => rc._L.X(rc._window[0] + k * 864e5 + 432e5);
-rc._plotEl.listeners.pointerdown[0]({ pointerType: "touch", clientX: xOf(1) });
+const touch = (k) =>
+  rc._plotEl.listeners.click[0]({ pointerType: "touch", clientX: xOf(k) });
+touch(1);
 assert.equal(opened, null, "the first tap only reads");
 assert.ok(
   rc._plotEl.querySelector(".tip").innerHTML.includes("Tap again to open"),
@@ -974,19 +1088,19 @@ assert.ok(
   rc._plotEl.querySelector(".tip").innerHTML.includes("1.00–3.00"),
   "a band reads low–high",
 );
-rc._plotEl.listeners.pointerdown[0]({ pointerType: "touch", clientX: xOf(1) });
+touch(1);
 await tick();
 assert.equal(opened, "Day|day1", "the second tap opens that day");
 opened = null;
-rc._plotEl.listeners.pointerdown[0]({ pointerType: "touch", clientX: xOf(0) });
-rc._plotEl.listeners.pointerdown[0]({ pointerType: "touch", clientX: xOf(2) });
+touch(0);
+touch(2);
 assert.equal(opened, null, "a tap on another bar reads it instead");
-// a touch's click doesn't open; a mouse click does
-rc._plotEl.listeners.click[0]({ pointerType: "touch", clientX: xOf(2) });
-assert.equal(opened, null);
-rc._plotEl.listeners.click[0]({ pointerType: "mouse", clientX: xOf(2) });
+// a pan gives the browser no click: only a pointerdown, which does nothing
+assert.equal(rc._plotEl.listeners.pointerdown, undefined);
+// a mouse click opens at once
+rc._plotEl.listeners.click[0]({ pointerType: "mouse", clientX: xOf(0) });
 await tick();
-assert.equal(opened, "Day|day2");
+assert.equal(opened, "Day|day0");
 rc.disconnectedCallback();
 assert.throws(
   () => G.normalise({ rows: "return [", series: [{ field: "x" }] }),
@@ -1160,7 +1274,34 @@ nc.disconnectedCallback();
     G.data.history(sh, "sensor.s2", t0s, Date.now() + 3),
   ]);
   assert.equal(sh.n, 1, "asks a few ms apart go out together");
-  // a live chart topping up for days keeps only what's near its window
+  // a short live chart topping up keeps what a long one on the same entity needs
+  const rows = {
+    states: {},
+    n: 0,
+    callWS: async (m) => {
+      rows.n++;
+      const a = new Date(m.start_time).getTime();
+      const b = new Date(m.end_time).getTime();
+      const o = {};
+      m.entity_ids.forEach((id) => {
+        o[id] = [];
+        for (let t = a; t < b; t += HOUR) o[id].push({ s: "1", lu: t / 1000 });
+      });
+      return o;
+    },
+  };
+  const longA = Date.now() - 3 * DAY;
+  await G.data.history(rows, "sensor.both", longA, Date.now());
+  const realNow = Date.now;
+  Date.now = () => realNow() + 60e3;
+  await G.data.history(rows, "sensor.both", Date.now() - 2 * HOUR, Date.now());
+  const asked3 = rows.n;
+  const kept3 = (await G.data.history(rows, "sensor.both", longA, Date.now()))[
+    "sensor.both"
+  ];
+  Date.now = realNow;
+  assert.equal(rows.n, asked3, "the long window is still kept");
+  assert.equal(kept3[0][0], longA, "from its start");
 }
 
 {
@@ -1248,8 +1389,8 @@ nc.disconnectedCallback();
   roll.hass = hh;
   await tick();
   await tick();
+  const today0 = roll._window[0];
   roll._window = [roll._window[0] - DAY, roll._window[1] - DAY];
-  const g0 = roll._gen;
   roll.hass = {
     ...hh,
     states: {
@@ -1261,8 +1402,59 @@ nc.disconnectedCallback();
       },
     },
   };
-  assert.equal(roll._gen, g0 + 1, "the new day is loaded");
+  await tick();
+  await tick();
+  assert.equal(roll._window[0], today0, "the new day is loaded");
   roll.disconnectedCallback();
+
+  // seconds before midnight, loading and following live see the same day
+  const realNow = Date.now;
+  const midnight = C.startOf(realNow(), "day") + DAY;
+  Date.now = () => midnight - 10e3;
+  const late = new G.Card();
+  late.connectedCallback();
+  late.setConfig({
+    span: "1d",
+    start: "day",
+    series: [{ entity: "sensor.p1", source: "history" }],
+  });
+  let lateAsks = 0;
+  const lh = {
+    ...hh,
+    callWS: (m) => {
+      lateAsks++;
+      return hh.callWS(m);
+    },
+  };
+  late.hass = lh;
+  await tick();
+  await tick();
+  const lateWindow = late._window[0];
+  const asksBefore = lateAsks;
+  let reloads = 0;
+  const load = late._load.bind(late);
+  late._load = () => {
+    reloads++;
+    return load();
+  };
+  for (let k = 1; k <= 3; k++)
+    late.hass = {
+      ...lh,
+      states: {
+        ...hh.states,
+        "sensor.p1": {
+          ...hh.states["sensor.p1"],
+          state: String(900 + k),
+          last_updated: new Date(Date.now() + k * 1000).toISOString(),
+        },
+      },
+    };
+  await tick();
+  assert.equal(late._window[0], lateWindow, "the day it loaded");
+  assert.equal(lateAsks, asksBefore, "nothing asked again");
+  assert.equal(reloads, 0, "and no new load for each new state");
+  Date.now = realNow;
+  late.disconnectedCallback();
 }
 {
   // the flow card keeps its diagram when a refresh fails, and shares are of each flow's source

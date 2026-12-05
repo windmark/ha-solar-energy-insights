@@ -342,13 +342,15 @@
   /* Bars on top of each other: per stack, positive values build up from zero and
      negative ones down, each bar keeping its base. Returns, per series index,
      [t, v, base] points. */
+  // The stack a bar series is in: its own, without a `stack` setting.
+  const stackKey = (s, i) =>
+    s.stack === undefined || s.stack === null ? "#" + i : String(s.stack);
   const stackBars = (series) => {
     const out = series.map(() => null);
     const groups = {};
     series.forEach((s, i) => {
       if (s.type !== "bar" || s.hidden) return;
-      const g =
-        s.stack === undefined || s.stack === null ? "#" + i : String(s.stack);
+      const g = stackKey(s, i);
       (groups[g] = groups[g] || []).push(i);
     });
     Object.values(groups).forEach((idx) => {
@@ -365,7 +367,7 @@
         });
       });
     });
-    return { bars: out, groups: Object.keys(groups) };
+    return { bars: out };
   };
 
   // How long one bar's bucket is, from its period or, for points from a
@@ -388,7 +390,6 @@
           ? "day"
           : g;
   };
-  const bucketMs = (b) => (typeof b === "number" ? b : STEP[b] || HOUR);
   /* Points from a function at the start (or end) of their bucket, moved to its
      middle, where bars and readouts expect them. */
   const centre = (pts, align, bucket) => {
@@ -464,6 +465,13 @@
         if (p[1] === null || p[1] === undefined || !Number.isFinite(p[1]))
           continue;
         if (s.type !== "bar" && (p[0] < a || p[0] > b)) continue;
+        // A bar counts while any of its bucket is in the window.
+        if (s.type === "bar") {
+          const bk = bucketOf(s);
+          const half =
+            (typeof bk === "string" ? bucketEnd(p[0], bk) - p[0] : bk) / 2;
+          if (p[0] + half <= a || p[0] - half >= b) continue;
+        }
         const top = p[2] + p[1];
         r[0] = Math.min(r[0], top, p[2]);
         r[1] = Math.max(r[1], top, p[2]);
@@ -521,8 +529,6 @@
     const barSeries = model.series
       .map((s, i) => ({ s, i }))
       .filter(({ s }) => s.type === "bar" && !s.hidden);
-    const stackKey = (s, i) =>
-      s.stack === undefined || s.stack === null ? "#" + i : String(s.stack);
     const slots = [...new Set(barSeries.map(({ s, i }) => stackKey(s, i)))];
     return {
       width,
@@ -541,6 +547,15 @@
     };
   };
 
+  // A sensor holds its last value: a step line goes on to now, or to the
+  // window's end once it is over.
+  const held = (se, a, b, now) => {
+    const last = se.pts[se.pts.length - 1];
+    if (!se.step || !last || last[1] === null || last[1] === undefined)
+      return se.pts;
+    const end = Math.min(b, now || b);
+    return last[0] < end ? [...se.pts, [end, last[1]]] : se.pts;
+  };
   // A path through points, broken at gaps; areas close down to their base.
   const linePath = (pts, X, Yv, step) => {
     let d = "",
@@ -657,7 +672,6 @@
       const bk = bucketOf(se);
       const slot = L.slots.indexOf(L.stackKey(se, i));
       const pts = L.bars[i] || [];
-      const y0 = Y(ax, 0);
       for (const [t, v, base0] of pts) {
         if (v === null || !Number.isFinite(v)) continue;
         // centred on its bucket (points from statistics are moved to the middle)
@@ -684,7 +698,6 @@
           se.opacity !== undefined ? ` fill-opacity="${se.opacity}"` : ""
         }/>`;
       }
-      void y0;
     });
     // Bands: the area between a low and a high line, under the lines
     model.series.forEach((se) => {
@@ -712,7 +725,7 @@
     model.series.forEach((se, i) => {
       if (se.type === "bar" || se.type === "band" || se.hidden) return;
       const ax = se.axis === "right" ? "right" : "left";
-      const pts = thin(se.pts, a, b, plot.w);
+      const pts = thin(held(se, a, b, model.now), a, b, plot.w);
       const Yv = (v) => Y(ax, v);
       if (se.type === "area") {
         runs(pts).forEach((run) => {
@@ -804,7 +817,11 @@
         if (
           best &&
           (se.step
-            ? t <= se.pts[se.pts.length - 1][0] + 15 * MIN
+            ? t <=
+              Math.max(
+                se.pts[se.pts.length - 1][0] + 15 * MIN,
+                Math.min(b, model.now || b),
+              )
             : dist <= Math.max(spacing, ((b - a) / plot.w) * 8))
         )
           hit = best;
@@ -885,7 +902,6 @@
     thin,
     stackBars,
     bucketOf,
-    bucketMs,
     centre,
     layout,
     draw,
@@ -941,8 +957,11 @@
       return Math.min(now + soon, next + 2 * MIN);
     };
     const trim = () => {
+      // Answers gone stale go first: rolling windows make a new key each time.
+      const now = Date.now();
+      for (const [k, v] of kept) if (v.until <= now) kept.delete(k);
       if (kept.size <= MAX_KEPT) return;
-      // Forget the oldest answers first (a Map keeps the order they came in).
+      // Then the oldest answers (a Map keeps the order they came in).
       for (const k of kept.keys()) {
         kept.delete(k);
         if (kept.size <= MAX_KEPT * 0.8) break;
@@ -1038,8 +1057,7 @@
     // When kept answers for a window go stale, so a chart can ask again then.
     const nextChange = (a, b, period, now) =>
       freshness(b, period, now || Date.now());
-    const forget = () => kept.clear();
-    return { statistics, nextChange, forget, _kept: kept };
+    return { statistics, nextChange };
   })();
 
   /* Converts a state's number to the unit asked for: W to kW, Wh to kWh, … */
@@ -1141,9 +1159,25 @@
         }
       });
     const waiting = new Map();
+    // The window starts each entity was asked for lately: a top-up trims to
+    // the oldest of them, so a long chart keeps what a short one doesn't need.
+    const asked = new Map();
+    const ASKED_MS = 15 * 60e3;
+    const oldestAsked = (id, a) => {
+      const m = asked.get(id) || new Map();
+      asked.set(id, m);
+      m.set(a, Date.now());
+      let oldest = a;
+      m.forEach((t, start) => {
+        if (Date.now() - t > ASKED_MS) m.delete(start);
+        else oldest = Math.min(oldest, start);
+      });
+      return oldest;
+    };
     // One entity's raw points over [a, b], fetching only what isn't kept yet.
     const one = (hass, id, a, b) => {
       const k = kept.get(id);
+      const oldest = oldestAsked(id, a);
       // Up to now, rounded up to 15 s, so charts asking in the same moment share one request
       const nowR = Math.ceil(Date.now() / 15e3) * 15e3;
       const end = b >= Date.now() - 15e3 ? nowR : b;
@@ -1162,12 +1196,12 @@
             if (q[0] > last) k.raw.push(q);
           });
           k.to = end;
-          // A live chart tops up for days: drop what's well before the window, keeping
-          // the state held at its start
-          if (k.from < a - 2 * DAY) {
-            const i = Math.max(0, indexAt(k.raw, a - DAY));
+          // A live chart tops up for days: drop what's well before any window
+          // asked lately, keeping the state held at its start
+          if (k.from < oldest - 2 * DAY) {
+            const i = Math.max(0, indexAt(k.raw, oldest - DAY));
             k.raw = k.raw.slice(i);
-            k.from = a - DAY;
+            k.from = oldest - DAY;
           }
           return k.raw;
         });
@@ -1207,9 +1241,7 @@
       });
       return out;
     };
-    // Keeps memory bounded: forget what no chart has asked for lately.
-    const forget = (id) => (id ? kept.delete(id) : kept.clear());
-    return { get, forget, convert, _kept: kept };
+    return { get, convert };
   })();
 
   /* One series' points [[t, v], …] from the recorder: the mean (lines, areas) or
@@ -1246,7 +1278,18 @@
         return [(t0 + t1) / 2, v === null || v === undefined ? null : v * k];
       }),
     );
-    return sumSteps(each);
+    if (kind !== "change") return sumSteps(each);
+    // Changes add up per bucket: an entity missing an hour gave nothing then
+    // (not its hour before again); null only where all are missing.
+    if (each.length === 1) return each[0];
+    const by = new Map();
+    each.forEach((l) =>
+      l.forEach(([t, v]) => {
+        const was = by.has(t) ? by.get(t) : null;
+        by.set(t, v === null ? was : (was || 0) + v);
+      }),
+    );
+    return [...by.entries()].sort((x, y) => x[0] - y[0]);
   };
 
   /* One series' raw points from history: every state, its entities added up. */
@@ -1310,82 +1353,89 @@
         "Add at least one series: an entity, or data from a function.",
       );
     // `show: false` leaves a series out, for settings that change with the page.
-    const shown = series.filter(
-      (s) => !s || (s.show !== false && s.show !== "false"),
-    );
-    if (!shown.length) throw new Error("Every series has show: false.");
-    const out = shown.map((s, i) => {
-      if (!s || typeof s !== "object")
-        throw new Error(`Series ${i + 1} is empty.`);
-      if (
-        (!s.entity || (Array.isArray(s.entity) && !s.entity.length)) &&
-        !s.data &&
-        !(s.field && config.rows)
-      )
-        throw new Error(
-          `Series ${
-            i + 1
-          } needs an entity (a statistic), data, or a field of the chart's rows.`,
-        );
-      if (
-        s.type === "band" &&
-        !s.data &&
-        !(Array.isArray(s.field) && s.field.length === 2)
-      )
-        throw new Error(
-          `Series ${
-            i + 1
-          }: a band needs data returning [time, low, high] or field: [low, high].`,
-        );
-      const type = s.type || "line";
-      if (!TYPES.includes(type))
-        throw new Error(
-          `Series ${i + 1}: type is one of ${TYPES.join(", ")}, not "${type}".`,
-        );
-      let fn = null;
-      if (s.data) {
-        try {
-          fn = new AsyncFunction(
-            "hass",
-            "start",
-            "end",
-            "entity",
-            "ctx",
-            String(s.data),
-          );
-        } catch (e) {
+    // Numbered as written, so names, colours and messages don't shift with it.
+    const hidden = (s) => s && (s.show === false || s.show === "false");
+    if (series.every(hidden)) throw new Error("Every series has show: false.");
+    const out = series
+      .map((s, i) => {
+        if (hidden(s)) return null;
+        if (!s || typeof s !== "object")
+          throw new Error(`Series ${i + 1} is empty.`);
+        if (
+          (!s.entity || (Array.isArray(s.entity) && !s.entity.length)) &&
+          !s.data &&
+          !(s.field && config.rows)
+        )
           throw new Error(
-            `Series ${i + 1}: its data function doesn't read as JavaScript (${
-              e.message
-            }).`,
+            `Series ${
+              i + 1
+            } needs an entity (a statistic), data, or a field of the chart's rows.`,
           );
+        if (
+          s.type === "band" &&
+          !s.data &&
+          !(Array.isArray(s.field) && s.field.length === 2)
+        )
+          throw new Error(
+            `Series ${
+              i + 1
+            }: a band needs data returning [time, low, high] or field: [low, high].`,
+          );
+        const type = s.type || "line";
+        if (!TYPES.includes(type))
+          throw new Error(
+            `Series ${i + 1}: type is one of ${TYPES.join(
+              ", ",
+            )}, not "${type}".`,
+          );
+        let fn = null;
+        if (s.data) {
+          try {
+            fn = new AsyncFunction(
+              "hass",
+              "start",
+              "end",
+              "entity",
+              "ctx",
+              String(s.data),
+            );
+          } catch (e) {
+            throw new Error(
+              `Series ${i + 1}: its data function doesn't read as JavaScript (${
+                e.message
+              }).`,
+            );
+          }
         }
-      }
-      const source = s.source || "statistics";
-      if (!["statistics", "history"].includes(source))
-        throw new Error(
-          `Series ${i + 1}: source is statistics or history, not "${source}".`,
-        );
-      return {
-        ...s,
-        source,
-        // A sensor holds its value until it changes: raw history is drawn in steps.
-        step: s.step === undefined ? source === "history" && !s.data : !!s.step,
-        entities: s.entity
-          ? Array.isArray(s.entity)
-            ? s.entity
-            : [s.entity]
-          : [],
-        type,
-        name:
-          s.name ||
-          (Array.isArray(s.entity) ? s.entity.join(" + ") : s.entity) ||
-          `Series ${i + 1}`,
-        color: s.color || PALETTE[i % PALETTE.length],
-        axis: s.axis === "right" ? "right" : "left",
-        fn,
-      };
-    });
+        const source = s.source || "statistics";
+        if (!["statistics", "history"].includes(source))
+          throw new Error(
+            `Series ${
+              i + 1
+            }: source is statistics or history, not "${source}".`,
+          );
+        return {
+          ...s,
+          source,
+          // A sensor holds its value until it changes: raw history is drawn in steps.
+          step:
+            s.step === undefined ? source === "history" && !s.data : !!s.step,
+          entities: s.entity
+            ? Array.isArray(s.entity)
+              ? s.entity
+              : [s.entity]
+            : [],
+          type,
+          name:
+            s.name ||
+            (Array.isArray(s.entity) ? s.entity.join(" + ") : s.entity) ||
+            `Series ${i + 1}`,
+          color: s.color || PALETTE[i % PALETTE.length],
+          axis: s.axis === "right" ? "right" : "left",
+          fn,
+        };
+      })
+      .filter(Boolean);
     const compile = (what, args, body) => {
       if (!body) return null;
       try {
@@ -1401,7 +1451,8 @@
     );
     const tapFn = compile("tap", ["hass", "t", "row", "ctx"], config.tap);
     const noteFn = compile("note", ["hass", "series", "ctx"], config.note);
-    if (config.span && !parseSpan(config.span))
+    // A span is a length of time ahead: 0h or -1d draws nothing sensible.
+    if (config.span && !((parseSpan(config.span) || { n: 0 }).n > 0))
       throw new Error(
         `span "${config.span}" isn't a length of time like 24h, 7d or 1y.`,
       );
@@ -1465,6 +1516,10 @@
     .legend i.l{height:3px;border-radius:2px;width:14px}
   `;
 
+  /* The card's clock: now rounded up to 15 s, so charts loading in the same
+     moment ask for the same window, and a live chart sees the window its
+     load chose. */
+  const clock = () => Math.ceil(Date.now() / 15e3) * 15e3;
   class SolarChartCard extends HTMLElement {
     constructor() {
       super();
@@ -1520,7 +1575,7 @@
         }
       });
       if (!moved) return false;
-      const w = windowOf(c, Date.now());
+      const w = windowOf(c, clock());
       // A window from the start of the day (or week…) that moved on: load the new one
       if (
         c.start &&
@@ -1614,32 +1669,35 @@
           read(ev);
         }
       });
-      this._plotEl.addEventListener("pointerdown", (ev) => {
-        if (ev.pointerType === "mouse") return;
+      // A click, not a pointerdown: none follows a pan, so scrolling the page
+      // over the chart neither reads nor opens it.
+      this._plotEl.addEventListener("click", (ev) => {
+        const tapFn = this._config.tapFn;
+        if (!this._L) return;
+        const mouse =
+          ev.pointerType === "mouse" || (!ev.pointerType && this._mouse);
+        // A mouse click opens at once, as does a tap without a readout to show
+        if (mouse || this._config.tooltip === false) {
+          if (!tapFn) return;
+          const r = readAt(
+            this._M,
+            this._L,
+            ev.clientX - this._plotEl.getBoundingClientRect().left,
+          );
+          if (r && r.rows.length) this._tap(r);
+          return;
+        }
+        // A tap shows the readout; the same bar again within a few seconds opens it
         const before = this._lastRead;
         const r = read(ev);
-        // The same bar tapped again within a few seconds: open it
         if (
           r &&
           before &&
           before.t === r.t &&
           Date.now() - before.at < 6000 &&
-          this._config.tapFn
+          tapFn
         )
           this._tap(r);
-      });
-      this._plotEl.addEventListener("click", (ev) => {
-        // Only a mouse click opens at once; a tap shows the readout first
-        if (!(ev.pointerType === "mouse" || (!ev.pointerType && this._mouse)))
-          return;
-        // Nothing to open: no tap set, or nothing drawn yet
-        if (!this._config.tapFn || !this._L) return;
-        const r = readAt(
-          this._M,
-          this._L,
-          ev.clientX - this._plotEl.getBoundingClientRect().left,
-        );
-        if (r && r.rows.length && this._config.tapFn) this._tap(r);
       });
       this._plotEl.addEventListener("pointerleave", (ev) => {
         if (ev.pointerType === "mouse") this._hideTip();
@@ -1684,8 +1742,7 @@
       this._stale = false;
       clearTimeout(this._timer);
       const gen = ++this._gen;
-      // Rounded up to 15 s: charts loading in the same moment ask for the same window
-      const now = Math.ceil(Date.now() / 15e3) * 15e3;
+      const now = clock();
       const [a, b] = windowOf(c, now);
       this._window = [a, b];
       let next = Infinity;
@@ -1769,11 +1826,15 @@
         if (c.noteFn) {
           const byName = {};
           c.series.forEach((se, i) => (byName[se.name] = pts[i].pts));
+          let note = "";
           try {
-            this._note = String((await c.noteFn(h, byName, ctxOf())) || "");
+            note = String((await c.noteFn(h, byName, ctxOf())) || "");
           } catch (e) {
-            this._note = "";
+            note = "";
           }
+          // A newer load started while the note was worked out: it is that one's.
+          if (gen !== this._gen) return;
+          this._note = note;
         }
       } catch (e) {
         if (gen !== this._gen) return;
@@ -1821,6 +1882,10 @@
           ...se,
           pts: (this._pts && this._pts[i] && this._pts[i].pts) || [],
           period: (this._pts && this._pts[i] && this._pts[i].period) || null,
+          // Fallen back to statistics, a history series is bucket means, not
+          // states held until the next change.
+          step:
+            !!se.step && !(this._pts && this._pts[i] && this._pts[i].period),
           hidden: this._hidden.has(i),
         })),
       };
@@ -1888,11 +1953,20 @@
         )}</div>`;
       } else {
         const L = layout(model, W, H);
+        // A readout showing (a tap on a live chart) is shown again over the
+        // new drawing, rather than vanish with the old one.
+        const tip = this._plotEl.querySelector(".tip");
+        const showing = tip && !tip.hidden && this._tipAt ? this._tipAt : null;
         this._L = L;
         this._M = model;
         this._plotEl.innerHTML =
           draw(model, L) +
           `<div class="cross" hidden></div><div class="tip" hidden></div>`;
+        if (showing) {
+          const last = this._lastRead;
+          this._read(showing);
+          this._lastRead = last;
+        }
       }
       if (this._noteEl)
         this._noteEl.textContent = this._error
@@ -1949,6 +2023,7 @@
       if (!this._L || this._config.tooltip === false) return null;
       const box = this._plotEl.getBoundingClientRect();
       const x = ev.clientX - box.left;
+      this._tipAt = { clientX: ev.clientX };
       const r = readAt(this._M, this._L, x);
       const tip = this._plotEl.querySelector(".tip"),
         cross = this._plotEl.querySelector(".cross");
@@ -2346,6 +2421,8 @@
         this._ro.observe(this._plotEl);
       } catch (x) {}
       this._tick = setInterval(() => {
+        // Not while the page is in the background: it reads again when back.
+        if (typeof document !== "undefined" && document.hidden) return;
         this._key = null;
         this._update();
       }, 120e3);
@@ -2426,7 +2503,9 @@
         clearTimeout(this._retry);
         this._retry = setTimeout(() => this._update(), 30e3);
       }
-      this._hot = null;
+      // A flow tapped stays picked through a refresh of the same period.
+      if (key !== this._hotFor) this._hot = null;
+      this._hotFor = key;
       this._paint();
     }
     _paint() {
@@ -2469,7 +2548,7 @@
         sub: v("--secondary-text-color", "#8e8e93"),
         label: `Energy flow, ${this._when || ""}`,
       });
-      const b = this._hot !== null ? S.bands[this._hot] : null;
+      const b = (this._hot !== null && S.bands[this._hot]) || null;
       // A flow's share of everything that left its source
       const src = b && S.left.find((n) => n.id === b.from);
       const what = {
@@ -2671,8 +2750,6 @@
   Object.assign(core, { coverage, coverageSvg, calendarSvg, heatSvg });
 
   data.history = history.get;
-  data.within = within;
-  data.forgetHistory = history.forget;
   root.SolarGraph = {
     v: VER,
     core,
