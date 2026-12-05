@@ -13,6 +13,7 @@ from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
 from custom_components.solar_energy_insights import const
 from custom_components.solar_energy_insights.achievements import RULES_VERSION
+from custom_components.solar_energy_insights.core.achievements.quests import Quest
 from tests.common import (
     DAY,
     local,
@@ -226,6 +227,33 @@ async def test_a_month_is_recapped_once_it_closes(
 
     recaps = [e.data for e in events if e.data["kind"] == "recap"]
     assert [r["month"] for r in recaps] == ["2026-05"]
+
+
+async def test_a_quest_that_can_never_be_judged_expires(
+    home: HomeAssistant,
+) -> None:
+    await history(home, recent(40))
+    set_states(home)
+    entry = await setup_entry(home, ON)
+    # Set for a day the recorder holds nothing for.
+    lost = DAY - timedelta(days=60)
+    entry.runtime_data.memory.memory.quests[f"fill-{lost}"] = Quest(
+        f"fill-{lost}",
+        lost,
+        "fill_before",
+        "Fill the battery before 11:00",
+        660,
+        50,
+        lost,
+    ).as_dict()
+
+    await entry.runtime_data.async_refresh_history()
+    await entry.runtime_data.async_refresh()
+
+    assert state(home, f"sensor.{PREFIX}quest") != "Fill the battery before 11:00"
+    quest = home.states.get(f"sensor.{PREFIX}quest")
+    assert quest is not None
+    assert all(r["met"] is not None for r in quest.attributes["recent"])
 
 
 async def test_a_quest_is_set_in_the_evening(

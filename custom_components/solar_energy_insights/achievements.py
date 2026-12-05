@@ -358,7 +358,7 @@ class Achievements:
             kwp=array.kwp,
             relative_yield=array.relative_yield,
         )
-        self._judge_quests(history)
+        self._judge_quests(history, today)
         self._set_quests(history, profile, local)
         quests = self._quests()
         key = (
@@ -407,16 +407,23 @@ class Achievements:
             for raw in sorted(
                 self.memory.quests.values(), key=lambda q: (q["day"], q["id"])
             )
+            if not raw.get("expired")
         ]
 
-    def _judge_quests(self, facts: list[DayFacts]) -> None:
+    def _judge_quests(self, facts: list[DayFacts], today: date) -> None:
         """Judges the quests whose days have closed, before new ones are set:
-        their results decide the quest level."""
+        their results decide the quest level. One that still can't be judged
+        once its days are no longer rebuilt never will be (a night that was
+        never known): it expires, without XP or a change of level."""
+        expired = today - timedelta(days=REBUILD_DAYS + 1)
         for quest in self._quests():
             if quest.result is not None:
                 continue
             result = quest_rules.judge(quest, facts, self.c.tz)
-            if result is not None:
+            if result is None and quest.until < expired:
+                self.memory.quests[quest.id]["expired"] = True
+                self.c.memory.async_save_later()
+            elif result is not None:
                 self.memory.quests[quest.id] = {
                     **self.memory.quests[quest.id],
                     "result": result,
