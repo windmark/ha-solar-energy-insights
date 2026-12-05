@@ -1359,11 +1359,11 @@
         "Add at least one series: an entity, or data from a function.",
       );
     // `show: false` leaves a series out, for settings that change with the page.
-    const shown = series.filter(
-      (s) => !s || (s.show !== false && s.show !== "false"),
-    );
-    if (!shown.length) throw new Error("Every series has show: false.");
-    const out = shown.map((s, i) => {
+    // Numbered as written, so names, colours and messages don't shift with it.
+    const hidden = (s) => s && (s.show === false || s.show === "false");
+    if (series.every(hidden)) throw new Error("Every series has show: false.");
+    const out = series.map((s, i) => {
+      if (hidden(s)) return null;
       if (!s || typeof s !== "object")
         throw new Error(`Series ${i + 1} is empty.`);
       if (
@@ -1434,7 +1434,7 @@
         axis: s.axis === "right" ? "right" : "left",
         fn,
       };
-    });
+    }).filter(Boolean);
     const compile = (what, args, body) => {
       if (!body) return null;
       try {
@@ -1450,7 +1450,8 @@
     );
     const tapFn = compile("tap", ["hass", "t", "row", "ctx"], config.tap);
     const noteFn = compile("note", ["hass", "series", "ctx"], config.note);
-    if (config.span && !parseSpan(config.span))
+    // A span is a length of time ahead: 0h or -1d draws nothing sensible.
+    if (config.span && !((parseSpan(config.span) || { n: 0 }).n > 0))
       throw new Error(
         `span "${config.span}" isn't a length of time like 24h, 7d or 1y.`,
       );

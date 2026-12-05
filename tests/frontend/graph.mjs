@@ -539,6 +539,24 @@ assert.equal(
   1,
 );
 assert.throws(
+  () => G.normalise({ span: "0h", series: [{ entity: "s" }] }),
+  /isn't a length/,
+);
+assert.throws(
+  () => G.normalise({ span: "-1d", series: [{ entity: "s" }] }),
+  /isn't a length/,
+);
+// series keep the numbers they're written with when one is left out
+assert.throws(
+  () => G.normalise({ series: [{ entity: "a", show: false }, {}] }),
+  /Series 2 needs/,
+);
+assert.equal(
+  G.normalise({ series: [{ entity: "a", show: false }, { data: "return []" }] })
+    .series[0].name,
+  "Series 2",
+);
+assert.throws(
   () => G.normalise({ series: [{ entity: "a", show: "false" }] }),
   /show: false/,
 );
