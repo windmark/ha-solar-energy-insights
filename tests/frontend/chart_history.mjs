@@ -147,9 +147,13 @@ eval(
 
 const settle = () => new Promise((r) => setTimeout(r, 5));
 const SC = window.SolarChart;
-const now = Date.now(), D = 864e5;
-SC.open({ id: "mix", ranges: [{ key: "x", view: () => [now - 9 * D, now - 8.5 * D] }],
-  series: [{ key: "a", name: "Solar", color: "#f00", stat: "sensor.a" }] });
+const now = Date.now(),
+  D = 864e5;
+SC.open({
+  id: "mix",
+  ranges: [{ key: "x", view: () => [now - 9 * D, now - 8.5 * D] }],
+  series: [{ key: "a", name: "Solar", color: "#f00", stat: "sensor.a" }],
+});
 await settle();
 const ov = body.children.find((c) => c.id === "sei-chart-mix");
 const ch = ov.parts.chart;
