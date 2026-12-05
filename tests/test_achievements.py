@@ -86,7 +86,7 @@ async def test_switched_on_the_history_is_replayed_quietly(home: HomeAssistant) 
 
 
 async def test_new_rules_are_taken_as_they_stand_without_announcing(
-    home: HomeAssistant,
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     await history(home, recent(40))
     set_states(home)
@@ -96,10 +96,11 @@ async def test_new_rules_are_taken_as_they_stand_without_announcing(
     home.bus.async_listen(const.EVENT_ACHIEVEMENT, events.append)
     # As a version before ladders left it: no tier earned yet.
     achievements.memory.announced = {"level": 1, "tiers": {}, "records": {}}
-    achievements._computed_key = None
 
-    await achievements.async_update()
-    await home.async_block_till_done()
+    # The room is computed again with the next day.
+    freezer.move_to(local(DAY + timedelta(days=1), 0, 10))
+    async_fire_time_changed(home)
+    await home.async_block_till_done(wait_background_tasks=True)
 
     assert events == []
     assert achievements.memory.announced["rules"] == RULES_VERSION
