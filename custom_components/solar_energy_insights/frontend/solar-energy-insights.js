@@ -5525,8 +5525,15 @@
             ];
         }
       }
-      const t = new Date(base);
-      t.setHours(h, 30, 0, 0);
+      // On today's axis; the hour the clocks skip in spring isn't there.
+      const t = new Date(
+        base.getFullYear(),
+        base.getMonth(),
+        base.getDate(),
+        h,
+        30,
+      );
+      if (t.getHours() !== h) continue;
       out.push([t.getTime(), v === null ? null : r2(v)]);
     }
     return out;

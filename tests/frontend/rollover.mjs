@@ -118,4 +118,15 @@ check(
   "a failed read keeps the rows it had",
   !!SP.daysSync(hass, "2026-12-01", "2026-12-03", null),
 );
+// The typical day on the day the clocks go forward: one point an hour that
+// exists, in order.
+NOW = new RealDate(2026, 2, 29, 12, 0).getTime();
+fail = false;
+hass.states["input_datetime.solar_day"] = { state: "2026-03-29" };
+const day = await SP.profile(hass, "h");
+const times = day.map(([t]) => t);
+check(
+  "the typical day's hours are in order",
+  times.every((t, k) => k === 0 || t > times[k - 1]),
+);
 console.log("ok");
