@@ -5336,7 +5336,9 @@
     };
     const prevRows = soFar(daysSync(hass, pS, pE, el), pS, pE);
     const lyRows =
-      S.P === "Year" ? null : soFar(daysSync(hass, lyStart, lyE, el), lyStart, lyE);
+      S.P === "Year"
+        ? null
+        : soFar(daysSync(hass, lyStart, lyE, el), lyStart, lyE);
     const lyFullRows =
       S.P === "Year" ? daysSync(hass, pS, range("Year", pS).end, el) : null;
     if (!rows) return { ...base, loading: true };
