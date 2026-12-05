@@ -49,7 +49,8 @@ class BadgeState:
 
     @property
     def rarity_name(self) -> str | None:
-        if self.rarity is None or self.count == 0:
+        # count is the progress to the next tier: 0 after reaching one.
+        if self.rarity is None or not self.earned_on:
             return None
         if self.rarity < LEGENDARY:
             return "legendary"

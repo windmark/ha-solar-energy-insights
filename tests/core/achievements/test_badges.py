@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta
 
 from custom_components.solar_energy_insights.core.achievements.badges import (
     CATALOGUE,
+    BadgeState,
     evaluate,
 )
 from custom_components.solar_energy_insights.core.achievements.facts import (
@@ -393,3 +394,11 @@ def test_an_unchanged_home_is_rarely_crowned_by_the_weather() -> None:
     # Badges ranked against your own days are never crowned.
     for badge_id in ("low_sun_hero", "early_bird", "midsummer"):
         assert got[badge_id].crowns == 0
+
+
+def test_an_earned_badge_keeps_its_rarity_before_the_next_tier() -> None:
+    bronze = BadgeState(CATALOGUE[0], 0, 1, 5, 0.05, earned_on=(END,), tier_days=(END,))
+    none_yet = replace(bronze, count=0, tier=0, earned_on=(), tier_days=())
+
+    assert bronze.rarity_name == "rare"
+    assert none_yet.rarity_name is None
