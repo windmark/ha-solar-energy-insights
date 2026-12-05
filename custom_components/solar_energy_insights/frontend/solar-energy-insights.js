@@ -11,54 +11,74 @@
       waiters: new Set(),
     });
     g.hourlyP = g.hourlyP || {};
+    // Read by dashboards' own cards, as are stats, fc and waiters.
     g.hourly = g.hourly || {};
-    g.weekP = g.weekP || {};
-    g.week = g.week || {};
     g.hourlyFail = g.hourlyFail || {};
     g.strH = g.strH || {};
     return g;
   };
   const RETRY_CONFIG_MS = 30000;
-  const notify = function () {
-    G().waiters.forEach(function (f) {
+  // Appliances' learned runs and changed options reach a page left open.
+  const CONFIG_TTL_MS = 10 * 60e3;
+  /* Every card drawn with ui() is drawn again when shared data arrives. One
+     taken off the page is dropped here, and added again when next drawn. */
+  const wake = function () {
+    const cards = (window.__sei || {}).cards;
+    if (!cards) return;
+    cards.forEach(function (el) {
+      if (el.isConnected === false) {
+        cards.delete(el);
+        return;
+      }
       try {
-        f();
-      } catch (x) {}
-    });
-    ((window.__sei || {}).listeners || []).forEach(function (f) {
-      try {
-        f();
+        el.requestUpdate("_config");
       } catch (x) {}
     });
   };
+  const notify = wake;
   const config = function () {
     return G().cfg || null;
   };
   const loadConfig = function (hass) {
     const g = G();
-    if (g.cfg) return Promise.resolve(g.cfg);
+    const fresh = g.cfg && Date.now() - (g.cfgT || 0) < CONFIG_TTL_MS;
+    if (fresh || (g.cfg && g.cfgP)) return Promise.resolve(g.cfg);
     if (g.cfgP) return g.cfgP;
     if (
       !hass ||
       !hass.callWS ||
       (g.cfgFail && Date.now() - g.cfgFail < RETRY_CONFIG_MS)
     )
-      return Promise.resolve(null);
-    g.cfgP = hass
-      .callWS({ type: "solar_energy_insights/config" })
+      return Promise.resolve(g.cfg || null);
+    g.cfgP = within(
+      hass.callWS({ type: "solar_energy_insights/config" }),
+      20e3,
+      "The settings",
+    )
       .then(function (c) {
         g.cfg = c;
+        g.cfgT = Date.now();
         notify();
         return c;
       })
       .catch(function () {
         g.cfgFail = Date.now();
-        return null;
+        return g.cfg || null;
       })
       .finally(function () {
         delete g.cfgP;
       });
-    return g.cfgP;
+    // Settings already read stand while they are read again.
+    return g.cfg ? Promise.resolve(g.cfg) : g.cfgP;
+  };
+  /* One of the integration's own entities, as it is named now (renamed or
+     not); `fallback` is its id as created, while the settings aren't read. */
+  const own = function (key, fallback) {
+    return (
+      ((config() || {}).own || {})[key] ||
+      fallback ||
+      "sensor.solar_energy_insights_" + key
+    );
   };
   const hid = function () {
     const e = (config() || {}).entities || {};
@@ -193,6 +213,8 @@
         });
         delete g.hourlyFail[d];
         g.hourly[d] = out;
+        // A day not over (or only just) keeps coming: the next ask reads it again.
+        if (Date.now() < r0[1].getTime() + 3600e3) delete g.hourlyP[d];
         return out;
       })
       .catch(function () {
@@ -202,6 +224,29 @@
       });
     g.hourlyP[d] = p;
     return p;
+  };
+
+  /* Today's hours, as loadHourly gives them, for every card that shows them:
+     read again every five minutes (15 s while there is nothing), and only
+     today's, so a card never shows yesterday's after midnight. A failed read
+     keeps the last good hours and tries again soon. */
+  const todayHours = function (hass) {
+    const W = (window.__sei = window.__sei || {});
+    const day = isoDay(new Date());
+    const c = W.todayH && W.todayH.day === day ? W.todayH : null;
+    const due = !c || Date.now() - c.t > (c.r && !c.retry ? 300e3 : 15e3);
+    if (due && !W.todayHP && hass && hass.callWS) {
+      W.todayHP = loadHourly(hass, day)
+        .then(function (r) {
+          W.todayH = { day, t: Date.now(), r: r || (c && c.r), retry: !r };
+        })
+        .catch(function () {})
+        .finally(function () {
+          W.todayHP = null;
+          wake();
+        });
+    }
+    return W.todayH && W.todayH.day === day ? W.todayH.r || null : null;
   };
 
   /* Energy-dashboard solar forecast (all configured forecasts summed), cached 30 min */
@@ -256,7 +301,8 @@
 
   /* Per-string kWh per hour for one day: { 1: [24], 2: [24], 3: [24] }, from PowerOcean's
      per-string power. The recorder's hourly mean in kW is the hour's energy in kWh; the hour
-     in progress comes from the five-minute statistics. */
+     in progress comes from the five-minute statistics. A read that fails rejects
+     rather than give empty strings, so a caller keeps what it showed and asks again. */
   const stringHours = async function (hass, day, isToday, now) {
     const g = G();
     const zero = function () {
@@ -283,15 +329,19 @@
         return s.power;
       });
       const ask = function (from, to, period) {
-        return hass.callWS({
-          type: "recorder/statistics_during_period",
-          start_time: from.toISOString(),
-          end_time: to.toISOString(),
-          statistic_ids: ids,
-          period: period,
-          types: ["mean"],
-          units: { power: "kW" },
-        });
+        return within(
+          hass.callWS({
+            type: "recorder/statistics_during_period",
+            start_time: from.toISOString(),
+            end_time: to.toISOString(),
+            statistic_ids: ids,
+            period: period,
+            types: ["mean"],
+            units: { power: "kW" },
+          }),
+          45e3,
+          "The strings' statistics",
+        );
       };
       const hourNow = new Date(now);
       hourNow.setMinutes(0, 0, 0);
@@ -330,7 +380,8 @@
       };
     }
     const v = await c.p;
-    return v || out;
+    if (!v) throw new Error("The strings' hours could not be read");
+    return v;
   };
 
   /* A counter that comes back after reporting 0 (or appears for the first time)
@@ -365,95 +416,64 @@
   };
 
   /* ── Day totals for a whole month: { 'YYYY-MM-DD': { y, h, i, e } } ─────────────
-     y solar · h house · i bought · e exported (kWh), from the first day with statistics.
-     Summed from hourly statistics so that counter jumps can be dropped; the daily
-     ones keep them. Past months are cached for the session, the current month for 30 min. */
+     y solar · h house · i bought · e exported (kWh), for the days with
+     statistics: the same day rows as the period cards (SolarPeriod), read once
+     for both, with counter jumps dropped. */
   const isoDay = function (d) {
     const p = function (n) {
       return String(n).padStart(2, "0");
     };
     return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
   };
-  const monthDays = function (hass, y, m) {
-    const g = G();
-    g.month = g.month || {};
-    g.monthP = g.monthP || {};
-    const key = y + "-" + m,
-      c = g.month[key];
-    const now = new Date(),
-      isCur = y === now.getFullYear() && m === now.getMonth();
-    if (c && !c.failed && (!isCur || Date.now() - c.t < 30 * 60e3))
-      return Promise.resolve(c.v);
-    if (c && c.failed && Date.now() - c.t < 60e3) return Promise.resolve(c.v);
-    if (g.monthP[key]) return g.monthP[key];
-    const s = new Date(y, m, 1),
-      e = new Date(y, m + 1, 1);
-    if (s.getTime() > Date.now()) return Promise.resolve({});
-    const p = (async function () {
-      const out = {};
-      await loadConfig(hass);
-      const HID = hid(),
-        START = start();
-      const ids = [].concat(HID.solar, HID.house, HID.imp, HID.exp);
-      if (ids.length && e.getTime() > START && hass && hass.callWS) {
-        const st = new Date(Math.max(s.getTime(), START));
-        const r = await hass.callWS({
-          type: "recorder/statistics_during_period",
-          start_time: st.toISOString(),
-          end_time: e.toISOString(),
-          statistic_ids: ids,
-          period: "hour",
-          types: ["change"],
-        });
-        const K = { y: HID.solar, h: HID.house, i: HID.imp, e: HID.exp };
-        Object.keys(K).forEach(function (k) {
-          const id = K[k].find(function (x) {
-            return r && r[x] && r[x].length;
-          });
-          if (!id) return;
-          // Days with statistics, even when all their hours were dropped
-          r[id].forEach(function (row) {
-            const d = isoDay(new Date(row.start));
-            const o = (out[d] = out[d] || {});
-            if (o[k] === undefined) o[k] = 0;
-          });
-          plausible(r[id], 1).forEach(function (row) {
-            out[isoDay(new Date(row.start))][k] += row.change;
-          });
-        });
-      }
-      g.month[key] = { t: Date.now(), v: out };
-      return out;
-    })()
-      .catch(function () {
-        g.month[key] = { t: Date.now(), v: (c && c.v) || {}, failed: true };
-        return g.month[key].v;
-      })
-      .finally(function () {
-        delete g.monthP[key];
-      });
-    g.monthP[key] = p;
-    return p;
+  /* A date without a time ("2026-11-02", or a month "2026-11") is midnight
+     here: parsed as it is, it is midnight in UTC, the day before west of it. */
+  const localDate = function (s) {
+    const t = String(s || "");
+    if (/^\d{4}-\d{2}$/.test(t)) return new Date(t + "-01T00:00");
+    return new Date(/^\d{4}-\d{2}-\d{2}$/.test(t) ? t + "T00:00" : t);
   };
-  /* Synchronous view for button-card: returns cached data (possibly stale) or null, and calls
-     onLoad once fresh data has arrived so the card can re-render. */
+  const DAY_KEYS = ["y", "h", "i", "e"];
+  const monthRange = function (y, m) {
+    return [isoDay(new Date(y, m, 1)), isoDay(new Date(y, m + 1, 1))];
+  };
+  const dayTotals = function (rows) {
+    const out = {};
+    Object.keys(rows || {}).forEach(function (d) {
+      const o = {};
+      DAY_KEYS.forEach(function (k) {
+        if (typeof rows[d][k] === "number") o[k] = rows[d][k];
+      });
+      if (Object.keys(o).length) out[d] = o;
+    });
+    return out;
+  };
+  const monthDays = function (hass, y, m) {
+    const P = window.SolarPeriod;
+    if (!P) return Promise.resolve({});
+    const r = monthRange(y, m);
+    return P.daysAsync(hass, r[0], r[1])
+      .then(dayTotals)
+      .catch(function () {
+        return {};
+      });
+  };
+  /* Synchronous view for button-card: the month's days, or null while they
+     load; onLoad is called once they have arrived, so the card can redraw. */
   const monthDaysSync = function (hass, y, m, onLoad) {
-    const g = G();
-    g.month = g.month || {};
-    const c = g.month[y + "-" + m];
-    const now = new Date(),
-      isCur = y === now.getFullYear() && m === now.getMonth();
-    const fresh = c && !c.failed && (!isCur || Date.now() - c.t < 30 * 60e3);
-    if (!fresh && !(c && c.failed && Date.now() - c.t < 60e3)) {
-      monthDays(hass, y, m).then(function () {
+    const P = window.SolarPeriod;
+    if (!P) return null;
+    const r = monthRange(y, m);
+    const waiter = {
+      requestUpdate: function () {
         if (onLoad) {
           try {
             onLoad();
           } catch (x) {}
         }
-      });
-    }
-    return c ? c.v : null;
+      },
+    };
+    const rows = P.daysSync(hass, r[0], r[1], waiter);
+    return rows ? dayTotals(rows) : null;
   };
 
   /* Tap handlers used from inline onclick="" in button-card HTML */
@@ -693,11 +713,15 @@
     if (!conn || conn.__seiWatched || !conn.addEventListener) return;
     conn.__seiWatched = true;
     conn.addEventListener("ready", () => {
+      // Back online: ask again at once for what failed or never answered,
+      // and for the settings.
       const W = window.__sei || {};
       Object.keys(W).forEach((k) => {
-        if (W[k] && W[k].error) W[k] = { ...W[k], t: 0 };
+        if (W[k] && (W[k].error || W[k].pending))
+          W[k] = { ...W[k], t: 0, pending: false };
       });
-      (W.listeners || []).forEach((f) => f());
+      G().cfgT = 0;
+      wake();
     });
   };
   const ui = (el, hass, states) => {
@@ -739,14 +763,7 @@
       <div style="font-size:12px;color:${C.muted}">${right || ""}</div></div>`;
     const pill = (text, color) =>
       `<span style="font-size:12px;padding:2px 10px;border-radius:10px;background:${color}22;color:${color}">${text}</span>`;
-    if (el && !el.__seiListen) {
-      el.__seiListen = true;
-      (W.listeners = W.listeners || []).push(() => {
-        try {
-          el.requestUpdate("_config");
-        } catch (x) {}
-      });
-    }
+    if (el && el.requestUpdate) (W.cards = W.cards || new Set()).add(el);
     // A failed request keeps the last good answer, so tiles show slightly older
     // data instead of an error while it retries.
     const ws = (key, type, maxAgeS) => {
@@ -758,8 +775,7 @@
       if (due && hass?.callWS) {
         W[key] = { ...(c || {}), t: Date.now(), pending: true };
         watchConnection(hass);
-        hass
-          .callWS({ type })
+        within(hass.callWS({ type }), 30e3)
           .then((d) => {
             W[key] = { t: Date.now(), data: d };
           })
@@ -776,12 +792,9 @@
               error: readable(e),
               retryS,
             };
-            setTimeout(
-              () => (W.listeners || []).forEach((f) => f()),
-              retryS * 1000 + 50,
-            );
+            setTimeout(() => wake(), retryS * 1000 + 50);
           })
-          .finally(() => (W.listeners || []).forEach((f) => f()));
+          .finally(() => wake());
       }
       return W[key]?.data;
     };
@@ -800,9 +813,11 @@
     ui,
     config,
     loadConfig,
+    own,
     stringKwp,
     dayRange,
     loadHourly,
+    todayHours,
     within,
     loadFc,
     fcHourly,
@@ -1206,6 +1221,14 @@
       get hass() {
         return this._hass;
       }
+      // Back on the page: drawn again, which also signs it up for data again.
+      connectedCallback() {
+        if (this._hass) this.requestUpdate();
+      }
+      // Off the page: nothing keeps it awake.
+      disconnectedCallback() {
+        clearTimeout(this.__momT);
+      }
       // Also how the shared helpers ask for a redraw when data arrives.
       requestUpdate() {
         if (this._queued) return;
@@ -1305,7 +1328,7 @@
       }px"></div></div>`;
     const dmy = (d) =>
       d
-        ? new Date(d).toLocaleDateString("en-GB", {
+        ? localDate(d).toLocaleDateString("en-GB", {
             day: "numeric",
             month: "short",
             year: "2-digit",
@@ -1411,7 +1434,7 @@
           : open.kind === "grid_free_night"
             ? "Tonight"
             : "Quest for " +
-              new Date(open.day).toLocaleDateString("en-GB", {
+              localDate(open.day).toLocaleDateString("en-GB", {
                 weekday: "long",
               })
       }</span>
@@ -1514,8 +1537,8 @@
   }
   ${
     month
-      ? `<div style="font-size:11px;color:var(--disabled-text-color, #636366);margin-top:12px;white-space:normal">${new Date(
-          month.month + "-01",
+      ? `<div style="font-size:11px;color:var(--disabled-text-color, #636366);margin-top:12px;white-space:normal">${localDate(
+          month.month,
         ).toLocaleDateString("en-GB", { month: "long" })}: average ${
           month.score
         }, ${month.nights_lasted} of ${month.nights} nights without the grid${
@@ -1931,7 +1954,7 @@
               return;
             ev.stopPropagation();
             UI.spot = d.hit.dataset.badge;
-            (W.listeners || []).forEach((f) => f());
+            wake();
           },
           true,
         );
@@ -2282,104 +2305,14 @@
       // Solar status: four answers that change with the time of day, from Solar Energy Insights.
       // Tap a row → the card that explains it.
       const el = this;
-      window.__tapHook =
-        window.__tapHook && window.__tapHook.v === 3
-          ? window.__tapHook
-          : Object.assign(
-              (el) => {
-                if (!el || el.__tap) return;
-                el.__tap = true;
-                try {
-                  const st = document.createElement("style");
-                  st.textContent =
-                    "[data-more-info],[data-tap]{pointer-events:auto!important;cursor:pointer}";
-                  (el.shadowRoot || el).appendChild(st);
-                } catch (x) {}
-                let sx = 0,
-                  sy = 0,
-                  hit = null;
-                const find = (ev) =>
-                  ev
-                    .composedPath()
-                    .find(
-                      (n) =>
-                        n && n.dataset && (n.dataset.moreInfo || n.dataset.tap),
-                    );
-                const run = (h) => {
-                  const d = h.dataset,
-                    SD = window.SolarDash;
-                  if (d.moreInfo)
-                    el.dispatchEvent(
-                      new CustomEvent("hass-more-info", {
-                        bubbles: true,
-                        composed: true,
-                        detail: { entityId: d.moreInfo },
-                      }),
-                    );
-                  else if (d.tap === "jump" && SD) SD.jump(d.arg);
-                  else if (d.tap === "pick" && SD) SD.pickDay(d.arg);
-                  else if (d.tap === "calmode" && SD) SD.setCalMode(h, d.arg);
-                };
-                el.addEventListener(
-                  "touchstart",
-                  (ev) => {
-                    hit = find(ev);
-                    if (!hit) return;
-                    const t = ev.touches[0];
-                    sx = t.clientX;
-                    sy = t.clientY;
-                    ev.stopPropagation();
-                  },
-                  { capture: true, passive: true },
-                );
-                el.addEventListener(
-                  "touchend",
-                  (ev) => {
-                    const h = hit;
-                    hit = null;
-                    if (!h) return;
-                    ev.stopPropagation();
-                    const t = ev.changedTouches[0];
-                    if (
-                      Math.abs(t.clientX - sx) > 10 ||
-                      Math.abs(t.clientY - sy) > 10
-                    )
-                      return;
-                    if (ev.cancelable) ev.preventDefault();
-                    run(h);
-                  },
-                  { capture: true },
-                );
-                el.addEventListener(
-                  "click",
-                  (ev) => {
-                    const h = find(ev);
-                    if (!h) return;
-                    ev.stopPropagation();
-                    ev.preventDefault();
-                    run(h);
-                  },
-                  { capture: true },
-                );
-              },
-              { v: 3 },
-            );
-      window.__tapHook(this);
+      if (window.SolarPeriod) window.SolarPeriod.tapHook(this);
 
       // The words come from the integration's Summary sensor: rows of a headline and
       // at most two clauses, chosen by the time of day. Here they are only drawn.
-      const P = "solar_energy_insights_";
-      const st = (id) => states[id];
-      const val = (id) => {
-        const s = st(id);
-        return !s || ["unknown", "unavailable", ""].includes(s.state)
-          ? null
-          : s.state;
-      };
-      const attr = (id, a) => st(id)?.attributes?.[a];
-      const num = (v) =>
-        v === null || v === undefined || v === "" || isNaN(+v) ? null : +v;
-      const summary = st("sensor." + P + "summary")?.attributes || null;
+      const SDX = window.SolarDash;
+      const { st, val, num } = SDX.ui(el, hass, states);
+      const SUMMARY = SDX.own("summary");
+      const summary = st(SUMMARY)?.attributes || null;
       const lines = (summary?.rows || []).map((r) => ({
         ...r,
         detail: (r.detail || []).join(" · "),
@@ -2402,12 +2335,11 @@
           ...wanted.flatMap((k) => lines.filter((l) => ROW_KEY[l.label] === k)),
         );
       const targets = lines.map((r) => r.target);
-      const SDX = window.SolarDash,
-        ENT = ((SDX.config && SDX.config()) || {}).entities || {};
+      const ENT = ((SDX.config && SDX.config()) || {}).entities || {};
       const soc = summary?.soc ?? num(val(ENT.soc || ""));
       const g = summary
         ? {
-            phase: summary.phase || st("sensor." + P + "summary")?.state,
+            phase: summary.phase || st(SUMMARY)?.state,
             lines,
             targets,
             ring: summary.ring,
@@ -2444,41 +2376,9 @@
       const pill = (txt, c) =>
         `<span style="font-size:12px;color:${c[0]};background:${c[1]};border-radius:8px;padding:3px 9px;white-space:nowrap">${txt}</span>`;
       // Today's energy from the configured counters, hour by hour.
-      const W = (window.__sei = window.__sei || {});
-      if (!el.__seiListen) {
-        el.__seiListen = true;
-        (W.listeners = W.listeners || []).push(
-          () => el.requestUpdate && el.requestUpdate(),
-        );
-      }
-      const d0 = new Date(),
-        todayIso = `${d0.getFullYear()}-${String(d0.getMonth() + 1).padStart(
-          2,
-          "0",
-        )}-${String(d0.getDate()).padStart(2, "0")}`;
-      if (
-        (!W.todayH ||
-          W.todayH.day !== todayIso ||
-          Date.now() - W.todayH.t > (W.todayH.r ? 300e3 : 15e3)) &&
-        !W.todayHP &&
-        hass?.callWS &&
-        SDX.loadHourly
-      ) {
-        W.todayHP = within(
-          SDX.loadHourly(hass, todayIso),
-          60e3,
-          "Today's counters",
-        )
-          .then((r) => {
-            W.todayH = { day: todayIso, t: Date.now(), r };
-          })
-          .finally(() => {
-            W.todayHP = null;
-            (W.listeners || []).forEach((f) => f());
-          });
-      }
+      const today = SDX.todayHours(hass);
       const dayTotal = (k) => {
-        const a = W.todayH?.r?.[k];
+        const a = today?.[k];
         return a ? a.reduce((s, v) => s + (v || 0), 0) : null;
       };
       const house = dayTotal("house");
@@ -2568,14 +2468,10 @@
   // Until sunrise and best time to run, each a card of its own and the two views of
   // the appliances card. Embedded, the host card draws the title and passes the
   // status line up through `el.__status`.
-  const untilSunrise = function (states, hass) {
-    const el = this;
-    const embedded = !!el.__embedded;
-    const { W, C, st, val, attr, num, hm, kwh, sub, head, pill, ws, waiting } =
-      window.SolarDash.ui(this, hass, states);
-
-    // Appliances from the card's settings; a sensor that learns energy per run beats the typical figures.
-    const APPS = cardAppliances(el).map((a, i) => {
+  // The card's appliances, each with its run: a sensor that learns energy per
+  // run beats the typical figures.
+  const applianceList = (el, st) =>
+    cardAppliances(el).map((a, i) => {
       const e = a.energy_per_run ? st(a.energy_per_run) : null;
       const typical = +a.kwh || 1;
       let k = parseFloat(e?.state);
@@ -2603,29 +2499,40 @@
             : +a.hours || 2,
       };
     });
+
+  const untilSunrise = function (states, hass) {
+    const el = this;
+    const embedded = !!el.__embedded;
+    const SDX = window.SolarDash;
+    const { W, C, st, val, attr, num, hm, sub, head, ws, waiting } = SDX.ui(
+      this,
+      hass,
+      states,
+    );
+
+    const APPS = applianceList(el, st);
+    // Each appliance's night, and all of them together. Kept by what was
+    // asked, so cards with other appliances each keep their own answers.
+    const ask = APPS.map((a) => [+a.kwh.toFixed(2), +a.h.toFixed(2), a.energy]);
+    const level = num(attr(SDX.own("summary"), "soc"));
+    const key = JSON.stringify([
+      Math.round(level ?? -1),
+      val(SDX.own("night_outlook")),
+      ask,
+    ]);
+    const runs = (W.applianceRuns = W.applianceRuns || {});
     const sims = () => {
       if (!APPS.length) return null;
-      const socNow = num(attr("sensor.solar_energy_insights_summary", "soc"));
-      const key = [
-        Math.round(socNow ?? -1),
-        ...APPS.map((a) => a.kwh.toFixed(2)),
-        val("sensor.solar_energy_insights_night_outlook"),
-      ].join("|");
-      const c = W.applianceRuns;
-      if (
-        (!c || c.key !== key || (!c.pending && Date.now() - c.t > 300e3)) &&
-        !(c && c.pending && c.key === key) &&
-        hass?.callWS
-      ) {
-        W.applianceRuns = {
-          key,
-          t: Date.now(),
-          pending: true,
-          data: c?.data,
-        };
+      const c = runs[key];
+      if ((!c || (!c.pending && Date.now() - c.t > 300e3)) && hass?.callWS) {
+        // Only the latest few: the battery's level moves the key all day.
+        Object.keys(runs)
+          .filter((k) => k !== key && Date.now() - runs[k].t > 600e3)
+          .forEach((k) => delete runs[k]);
+        runs[key] = { ...(c || {}), t: Date.now(), pending: true };
         const call = (list) =>
-          hass
-            .callWS({
+          within(
+            hass.callWS({
               type: "call_service",
               domain: "solar_energy_insights",
               service: "simulate",
@@ -2636,15 +2543,16 @@
                 without_runs: list.map((a) => a.energy).filter(Boolean),
               },
               return_response: true,
-            })
-            .then((r) => r.response);
+            }),
+            60e3,
+            "The simulation",
+          ).then((r) => r.response);
         Promise.all([
           ...APPS.map((a) => call([a])),
           APPS.length > 1 ? call(APPS) : null,
         ])
           .then((res) => {
-            W.applianceRuns = {
-              key,
+            runs[key] = {
               t: Date.now(),
               data: {
                 each: res.slice(0, APPS.length),
@@ -2653,15 +2561,18 @@
             };
           })
           .catch((e) => {
-            W.applianceRuns = {
-              key,
-              t: Date.now(),
-              error: String(e?.message || e),
-            };
+            runs[key] = { t: Date.now(), error: String(e?.message || e) };
           })
-          .finally(() => (W.listeners || []).forEach((f) => f()));
+          .finally(() => wake());
       }
-      return W.applianceRuns?.data;
+      // While this battery level is asked, the card's last answer for the
+      // same appliances.
+      const data = runs[key]?.data;
+      if (data) el.__runs = { ask: JSON.stringify(ask), data };
+      return (
+        data ||
+        (el.__runs?.ask === JSON.stringify(ask) ? el.__runs.data : undefined)
+      );
     };
 
     // Until sunrise, from Solar Energy Insights: your recent nights replayed from the battery as it
@@ -2695,7 +2606,10 @@
     const heavyPct =
       num(
         attr(
-          "sensor.solar_energy_insights_night_prediction_error",
+          SDX.own(
+            "night_error",
+            "sensor.solar_energy_insights_night_prediction_error",
+          ),
           "heavy_share_pct",
         ),
       ) ?? 80;
@@ -2767,16 +2681,14 @@
           } is running – already in the battery level`
         : "",
       (() => {
-        const sh =
-          attr("sensor.solar_energy_insights_night_outlook", "short_nights") ||
-          [];
+        const sh = attr(SDX.own("night_outlook"), "short_nights") || [];
         return sh.length
           ? "Ran short: " +
               sh
                 .slice(0, 4)
                 .map(
                   (x) =>
-                    `${new Date(x.date).toLocaleDateString("en-GB", {
+                    `${localDate(x.date).toLocaleDateString("en-GB", {
                       weekday: "short",
                       day: "numeric",
                       month: "short",
@@ -2796,8 +2708,8 @@
         ? "Started now, in daylight, the sun covers them and the battery still fills: tonight is the same."
         : "",
       `Replays your last ${n.nights} nights from the battery as it is now; ${n.lasting} of them last`,
-      S === undefined && W.applianceRuns?.error
-        ? "Could not simulate the appliances: " + W.applianceRuns.error
+      S === undefined && runs[key]?.error
+        ? "Could not simulate the appliances: " + runs[key].error
         : "",
     ]
       .filter(Boolean)
@@ -2813,8 +2725,8 @@
     <div style="font-size:13px">${headline}</div></div>`
     }
   <div style="font-size:12px;color:${C.muted};margin-top:2px">
-    ${hm(rise)} · ${Math.floor(hours)} h ${String(
-      Math.round((hours % 1) * 60),
+    ${hm(rise)} · ${Math.floor(Math.round(hours * 60) / 60)} h ${String(
+      Math.round(hours * 60) % 60,
     ).padStart(2, "0")} min · ${
       socNow !== undefined ? Math.round(socNow) + "% now" : ""
     }${
@@ -2853,99 +2765,13 @@
   const bestTime = function (states, hass) {
     const el = this;
     const embedded = !!el.__embedded;
-    const { W, C, st, val, attr, num, hm, kwh, sub, head, pill, ws, waiting } =
-      window.SolarDash.ui(this, hass, states);
+    const { C, st, hm, sub, head, ws, waiting } = window.SolarDash.ui(
+      this,
+      hass,
+      states,
+    );
 
-    // Appliances from the card's settings; a sensor that learns energy per run beats the typical figures.
-    const APPS = cardAppliances(el).map((a, i) => {
-      const e = a.energy_per_run ? st(a.energy_per_run) : null;
-      const typical = +a.kwh || 1;
-      let k = parseFloat(e?.state);
-      const est = !(k > 0.05 && k <= 4 * typical);
-      if (est) k = typical;
-      const hrs = (e?.attributes?.hours || [])
-        .filter((h) => h > 0.2 && h < 8)
-        .slice(-5);
-      // The integration's appliances come with their run learned from their
-      // energy counter; "learned" false is still the typical figures.
-      const fromIntegration = a.learned !== undefined;
-      return {
-        id: "a" + i,
-        energy: a.energy || null,
-        name: a.name || "Appliance",
-        icon: a.icon || "mdi:power-plug-outline",
-        kwh: fromIntegration ? +a.kwh || typical : k,
-        est: fromIntegration
-          ? !a.learned && !!a.energy
-          : est && !!a.energy_per_run,
-        h: fromIntegration
-          ? +a.hours || 2
-          : hrs.length
-            ? hrs.reduce((s, h) => s + h, 0) / hrs.length
-            : +a.hours || 2,
-      };
-    });
-    const sims = () => {
-      if (!APPS.length) return null;
-      const socNow = num(attr("sensor.solar_energy_insights_summary", "soc"));
-      const key = [
-        Math.round(socNow ?? -1),
-        ...APPS.map((a) => a.kwh.toFixed(2)),
-        val("sensor.solar_energy_insights_night_outlook"),
-      ].join("|");
-      const c = W.applianceRuns;
-      if (
-        (!c || c.key !== key || (!c.pending && Date.now() - c.t > 300e3)) &&
-        !(c && c.pending && c.key === key) &&
-        hass?.callWS
-      ) {
-        W.applianceRuns = {
-          key,
-          t: Date.now(),
-          pending: true,
-          data: c?.data,
-        };
-        const call = (list) =>
-          hass
-            .callWS({
-              type: "call_service",
-              domain: "solar_energy_insights",
-              service: "simulate",
-              service_data: {
-                extra_kwh: +list.reduce((s, a) => s + a.kwh, 0).toFixed(2),
-                extra_hours: +Math.max(...list.map((a) => a.h)).toFixed(2),
-                // Their past runs out of the nights, so tonight's isn't counted twice
-                without_runs: list.map((a) => a.energy).filter(Boolean),
-              },
-              return_response: true,
-            })
-            .then((r) => r.response);
-        Promise.all([
-          ...APPS.map((a) => call([a])),
-          APPS.length > 1 ? call(APPS) : null,
-        ])
-          .then((res) => {
-            W.applianceRuns = {
-              key,
-              t: Date.now(),
-              data: {
-                each: res.slice(0, APPS.length),
-                all: APPS.length > 1 ? res[APPS.length] : null,
-              },
-            };
-          })
-          .catch((e) => {
-            W.applianceRuns = {
-              key,
-              t: Date.now(),
-              error: String(e?.message || e),
-            };
-          })
-          .finally(() => (W.listeners || []).forEach((f) => f()));
-      }
-      return W.applianceRuns?.data;
-    };
-
+    const APPS = applianceList(el, st);
     // Best time to run: spare sun per half hour until sunset, and for each appliance the start that
     // takes the most from sun that would otherwise be exported, against starting now.
     const title = (right) =>
@@ -3151,7 +2977,7 @@
         JSON.stringify(W.applianceView),
       );
     } catch (x) {}
-    (W.listeners || []).forEach((f) => f());
+    wake();
   };
   // The Now card's tonight row lands on tonight.
   if (window.addEventListener)
@@ -3228,7 +3054,7 @@
     function (states, hass) {
       const el = this;
       const { C, attr, head, sub } = window.SolarDash.ui(this, hass, states);
-      const ID = "sensor.solar_energy_insights_forecast_checkpoints";
+      const ID = own("forecast_checkpoints");
       const v = states[ID]?.attributes;
       if (!v)
         return (
@@ -3510,25 +3336,37 @@
       const key = JSON.stringify(params);
       const cache = (W.scenarios = W.scenarios || {});
       const c = cache[key];
-      if ((!c || (!c.pending && Date.now() - c.t > 3600e3)) && hass?.callWS) {
+      // A failed replay is tried again after 5 s, then twice as long each time.
+      const age = c?.error ? c.retryS * 1000 : 3600e3;
+      if ((!c || (!c.pending && Date.now() - c.t > age)) && hass?.callWS) {
+        // Answers for other settings are dropped once old: each card keeps its
+        // last answer itself (el._labLast).
+        Object.keys(cache)
+          .filter((k) => !cache[k].pending && Date.now() - cache[k].t > 600e3)
+          .forEach((k) => delete cache[k]);
         cache[key] = { ...(c || {}), t: Date.now(), pending: true };
-        hass
-          .callWS({
+        within(
+          hass.callWS({
             type: "call_service",
             domain: "solar_energy_insights",
             service: "scenario",
             service_data: params,
             return_response: true,
-          })
+          }),
+          120e3,
+          "The replay",
+        )
           .then((x) => (cache[key] = { t: Date.now(), data: x.response }))
-          .catch(
-            (e) =>
-              (cache[key] = {
-                t: Date.now(),
-                error: String(e?.message || e),
-              }),
-          )
-          .finally(() => (W.listeners || []).forEach((f) => f()));
+          .catch((e) => {
+            const retryS = Math.min(c?.error ? c.retryS * 2 : 5, 600);
+            cache[key] = {
+              t: Date.now(),
+              error: String(e?.message || e),
+              retryS,
+            };
+            setTimeout(() => wake(), retryS * 1000 + 50);
+          })
+          .finally(() => wake());
       }
       // While a new answer comes, the last one stays, so the card doesn't jump.
       if (c?.data) el._labLast = c.data;
@@ -4046,7 +3884,7 @@
         states,
       );
       const ENT = (config() || {}).entities || {};
-      const summary = states["sensor.solar_energy_insights_summary"];
+      const summary = states[own("summary")];
       const rows = summary?.attributes?.rows || [];
       const phase = summary?.state || "day";
       const plan = ws("plan", "solar_energy_insights/plan", 60);
@@ -4160,10 +3998,11 @@
         val((tomorrow ? ENT.solcast_tomorrow : ENT.solcast_today) || ""),
       );
       const forecast = fc ?? (tomorrow ? null : plan.day?.pv_kwh ?? null);
-      const hours = (window.__sei || {}).todayH;
+      // Today's hours, read once for this card and the Today's energy card.
+      const hours = tomorrow ? null : todayHours(hass);
       const madeToday =
-        hours && hours.r && hours.r.solar
-          ? hours.r.solar.reduce((s, v) => s + (v || 0), 0)
+        hours && hours.solar
+          ? hours.solar.reduce((s, v) => s + (v || 0), 0)
           : null;
       const n1 = (v) => (v >= 10 ? Math.round(v) : (+v).toFixed(1));
       let sLabel, sValue, sNote, sBar;
@@ -4194,36 +4033,6 @@
             : "forecast";
         sBar = { fill: [[pctBar(charge.peak_pct), ENERGY_COLOURS.solar]] };
       }
-      // Today's hours, read once for this card and the Today's energy card.
-      if (!tomorrow && hass?.callWS) {
-        const W2 = window.__sei || (window.__sei = {});
-        const d0 = new Date();
-        const day = `${d0.getFullYear()}-${String(d0.getMonth() + 1).padStart(
-          2,
-          "0",
-        )}-${String(d0.getDate()).padStart(2, "0")}`;
-        if (
-          (!W2.todayH ||
-            W2.todayH.day !== day ||
-            now - W2.todayH.t > (W2.todayH.r ? 300e3 : 15e3)) &&
-          !W2.todayHP
-        ) {
-          delete G().hourlyP[day];
-          W2.todayHP = within(
-            window.SolarDash.loadHourly(hass, day),
-            60e3,
-            "Today's counters",
-          )
-            .then((r) => {
-              W2.todayH = { day, t: Date.now(), r };
-            })
-            .finally(() => {
-              W2.todayHP = null;
-              (W2.listeners || []).forEach((f) => f());
-            });
-        }
-      }
-
       const tap = cfg.tap !== "none";
       const bar = (b) =>
         `<div class="b">${
@@ -4450,31 +4259,8 @@
       const cfg = el._config || {};
       const SD = window.SolarDash;
       const { W, C } = SD.ui(el, hass, states);
-      const d0 = new Date();
-      const day = `${d0.getFullYear()}-${String(d0.getMonth() + 1).padStart(
-        2,
-        "0",
-      )}-${String(d0.getDate()).padStart(2, "0")}`;
-      // The same cache as the Now card: one request for both.
-      if (
-        (!W.todayH ||
-          W.todayH.day !== day ||
-          Date.now() - W.todayH.t > (W.todayH.r ? 300e3 : 15e3)) &&
-        !W.todayHP &&
-        hass?.callWS
-      ) {
-        // Today's hours keep coming: ask again rather than reuse the first answer.
-        delete G().hourlyP[day];
-        W.todayHP = within(SD.loadHourly(hass, day), 60e3, "Today's counters")
-          .then((r) => {
-            W.todayH = { day, t: Date.now(), r };
-          })
-          .finally(() => {
-            W.todayHP = null;
-            (W.listeners || []).forEach((f) => f());
-          });
-      }
-      const r = W.todayH?.day === day ? W.todayH.r : null;
+      // The same hours as the Now card: one request for both.
+      const r = todayHours(hass);
       const total = (k) =>
         r && r[k] ? r[k].reduce((s, v) => s + (v || 0), 0) : null;
       const title = `<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span style="font-size:17px;font-weight:600;color:${
@@ -5751,7 +5537,7 @@
   }
 
   // ── navigation (from taps) ───────────────────────────────────────────────
-  /** Tap handling for HTML inside button-card custom fields (data-tap="go|calmode|pick", data-more-info). */
+  /** Tap handling for HTML inside cards (data-tap="go|jump|calmode|pick", data-more-info). */
   function tapHook(el) {
     if (!el || el.__tapP) return;
     el.__tapP = true;
@@ -5782,6 +5568,7 @@
           }),
         );
       else if (d.tap === "go") go(d.arg);
+      else if (d.tap === "jump" && SD && SD.jump) SD.jump(d.arg);
       else if (d.tap === "calmode" && SD && SD.setCalMode)
         SD.setCalMode(h, d.arg);
       else if (d.tap === "pick" && SD && SD.pickDay) SD.pickDay(d.arg);

@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Fixed
+
+- Two Until sunrise or Appliances cards with different appliances no longer ask for simulations without end, and each shows its own.
+- Cards removed from the page (previews, editors, cards rebuilt after saving) are no longer kept and redrawn in the background.
+- "% own power today" and "today X kWh" on the Now card follow the day instead of keeping the first reading, and no card shows yesterday's totals after midnight.
+- A request or the settings that never answer give up after a while and are asked again, instead of leaving a card "Reading…" for the session; the settings are also read again every ten minutes, so new appliance runs and options reach an open page.
+- A failed scenario replay is tried again instead of showing the error for an hour.
+- West of UTC, quest days, recap months and record dates no longer show a day or a month early.
+- Until sunrise no longer shows "2 h 60 min".
+- Cards find the integration's sensors when they have been renamed.
+- `SolarDash.stringHours` rejects when the strings' statistics can't be read, instead of giving zero for every string.
+
+### Changed
+
+- `SolarDash.monthDays` and `monthDaysSync` read the same day rows as the period cards. `SolarDash.own(key)` gives one of the integration's entities as it is named now, and `SolarDash.todayHours(hass)` today's hours.
+
 ## [0.40.0] - 2026-12-05
 
 ### Fixed
