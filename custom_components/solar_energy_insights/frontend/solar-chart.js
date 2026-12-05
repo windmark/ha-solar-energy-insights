@@ -1931,11 +1931,20 @@
         )}</div>`;
       } else {
         const L = layout(model, W, H);
+        // A readout showing (a tap on a live chart) is shown again over the
+        // new drawing, rather than vanish with the old one.
+        const tip = this._plotEl.querySelector(".tip");
+        const showing = tip && !tip.hidden && this._tipAt ? this._tipAt : null;
         this._L = L;
         this._M = model;
         this._plotEl.innerHTML =
           draw(model, L) +
           `<div class="cross" hidden></div><div class="tip" hidden></div>`;
+        if (showing) {
+          const last = this._lastRead;
+          this._read(showing);
+          this._lastRead = last;
+        }
       }
       if (this._noteEl)
         this._noteEl.textContent = this._error
@@ -1992,6 +2001,7 @@
       if (!this._L || this._config.tooltip === false) return null;
       const box = this._plotEl.getBoundingClientRect();
       const x = ev.clientX - box.left;
+      this._tipAt = { clientX: ev.clientX };
       const r = readAt(this._M, this._L, x);
       const tip = this._plotEl.querySelector(".tip"),
         cross = this._plotEl.querySelector(".cross");
