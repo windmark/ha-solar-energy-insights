@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Fixed
+
+- Saving the options no longer brings back discovered sensors you cleared, nor appliance suggestions you rejected.
+- "House used X kWh more than usual" compares with the usual use of the most recent days.
+- A charge limit held for more than a day and then lowered still counts as the day's limit.
+- Forecast checkpoints are judged only on days the solar counter recorded in full, so a missed day or a counter glitch no longer reads as a day without sun or a huge one.
+- The "full at" score no longer gets one day wrong where the five-minute statistics start.
+- String energy history rebuilt after setting the solar counter no longer gets a spike or a negative hour.
+- Renamed string sensors keep working: the yield sensor and the dashboard find them by their unique id. The dashboard settings (`solar_energy_insights/config`) also list the integration's own entities as they are named now (`own`).
+- Reconfiguring checks the Solcast forecast sensors, as setting up does.
+- Diagnostics can be downloaded while setup is being retried.
+- Removing the integration also removes each string's backfill record and its repairs.
+- Free power is announced when it starts, not again on each restart or reload during it.
+- The options show Solcast's array size instead of filling it in, so Solcast's later changes still count.
+- Sensors an option no longer asks for (feed-in cap, achievements, a string) are removed instead of staying unavailable.
+
 ## [0.39.0] - 2026-12-05
 
 ### Fixed
