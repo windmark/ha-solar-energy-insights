@@ -224,6 +224,19 @@ class Achievements:
             said["outlook"] = night["outlook"]
         return said
 
+    def _remembered(self, day: date) -> dict[str, Any]:
+        """The morning's forecast and the plan's answers for *day*. Memory
+        keeps them 90 days; after that, the day's stored facts still have them."""
+        forecast, said = self._forecast(day), self._said(day)
+        kept = self.memory.facts.get(day.isoformat(), {})
+        if forecast is None:
+            forecast = kept.get("forecast_kwh")
+        if "full_at" not in said and "said_full" in kept:
+            said["full_at"] = kept.get("said_full_at")
+        if "outlook" not in said and kept.get("said_outlook"):
+            said["outlook"] = kept["said_outlook"]
+        return {"forecast_kwh": forecast, "said": said}
+
     async def async_update(self) -> None:
         """Called with each history read: closes days, sets and judges quests,
         computes the room and announces what is new."""
@@ -237,16 +250,20 @@ class Achievements:
         except UpdateFailed:
             return
         memory = self.memory
+        rebuild_all = not memory.facts
         if memory.facts_version != FACTS_VERSION:
-            memory.facts.clear()
+            # Rebuilt over the old facts, which keep what the recorder and
+            # memory no longer have: older days, forecasts and answers.
+            rebuild_all = True
             memory.announced = None
             memory.facts_version = FACTS_VERSION
-            self._built_for = None
             self._computed_key = None
-        if self._built_for != today or not memory.facts:
+        if self._built_for != today or rebuild_all:
             build_from = today - timedelta(
-                days=REBUILD_DAYS + 1 if memory.facts else BACKFILL_DAYS
+                days=BACKFILL_DAYS if rebuild_all else REBUILD_DAYS + 1
             )
+            if rebuild_all and memory.facts:
+                build_from = min(build_from, date.fromisoformat(min(memory.facts)))
             # At least a month to learn the load spikes' share from, though only
             # the last few days are built again.
             start_day = min(build_from, today - timedelta(days=SPIKE_DAYS))
@@ -268,8 +285,7 @@ class Achievements:
                     floor_pct=battery.floor_pct,
                     capacity_kwh=battery.capacity_kwh,
                     evening=self._evening(day, lows),
-                    forecast_kwh=self._forecast(day),
-                    said=self._said(day),
+                    **self._remembered(day),
                     spike_share=self.spike_share,
                     trickle_kwh=self.trickle_kwh,
                     sunrise_hour=self._sunrise_hour(day),

@@ -86,16 +86,26 @@ async def test_stored_facts_from_an_older_version_are_rebuilt_quietly(
     set_states(home)
     entry = await setup_entry(home, ON)
     memory = entry.runtime_data.memory.memory
-    # Facts saved by an older version, with a day that is wrong.
+    # Facts saved by an older version, with a day that is wrong, a day the
+    # recorder no longer has, and what memory has forgotten after 90 days.
     memory.facts_version = FACTS_VERSION - 1
-    memory.facts[FIRST.isoformat()]["solar_kwh"] = 11_671.0
+    first = memory.facts[FIRST.isoformat()]
+    first["solar_kwh"] = 11_671.0
+    first["forecast_kwh"] = 9.5
+    first["said_outlook"] = "lasts"
+    long_ago = {"day": "2024-03-01", "house_kwh": 9.0, "solar_kwh": 4.0}
+    memory.facts["2024-03-01"] = dict(long_ago)
     events: list[Event] = []
     home.bus.async_listen(const.EVENT_ACHIEVEMENT, events.append)
 
     await entry.runtime_data.async_refresh_history()
 
     assert memory.facts_version == FACTS_VERSION
-    assert memory.facts[FIRST.isoformat()]["solar_kwh"] < 50
+    rebuilt = memory.facts[FIRST.isoformat()]
+    assert rebuilt["solar_kwh"] < 50
+    assert rebuilt["forecast_kwh"] == 9.5
+    assert rebuilt["said_outlook"] == "lasts"
+    assert memory.facts["2024-03-01"] == long_ago
     assert events == []
 
 
