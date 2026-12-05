@@ -889,6 +889,26 @@
     SHORT_TERM,
   };
 
+  /* A request that never answers (the app sent to the background mid-request, a
+     dropped connection) fails after `ms` instead, so whoever asked can ask again. */
+  const within = (p, ms, what) =>
+    new Promise((resolve, reject) => {
+      const t = setTimeout(
+        () => reject(new Error((what || "The recorder") + " took too long")),
+        ms,
+      );
+      p.then(
+        (v) => {
+          clearTimeout(t);
+          resolve(v);
+        },
+        (e) => {
+          clearTimeout(t);
+          reject(e);
+        },
+      );
+    });
+
   /* ══ data ═════════════════════════════════════════════════════════════════════ */
 
   /* Statistics from the recorder, shared by every chart on the page. A request
@@ -950,7 +970,8 @@
         const ids = [...new Set(g.items.map((q) => q.id))];
         let call;
         try {
-          call = Promise.resolve(
+          call = within(
+            Promise.resolve(
             g.hass.callWS({
               type: "recorder/statistics_during_period",
               start_time: new Date(g.a).toISOString(),
@@ -960,6 +981,9 @@
               types: g.types,
               units: g.units || { energy: "kWh", power: "kW" },
             }),
+          ),
+            45e3,
+            "The statistics",
           );
         } catch (e) {
           call = Promise.reject(e);
@@ -1058,7 +1082,8 @@
         const ids = [...new Set(g.items.map((q) => q.id))];
         let call;
         try {
-          call = Promise.resolve(
+          call = within(
+            Promise.resolve(
             g.hass.callWS({
               type: "history/history_during_period",
               start_time: new Date(g.a).toISOString(),
@@ -1068,6 +1093,9 @@
               no_attributes: true,
               significant_changes_only: false,
             }),
+          ),
+            60e3,
+            "The history",
           );
         } catch (e) {
           call = Promise.reject(e);
@@ -2567,6 +2595,7 @@
   Object.assign(core, { coverage, coverageSvg, calendarSvg, heatSvg });
 
   data.history = history.get;
+  data.within = within;
   data.forgetHistory = history.forget;
   root.SolarGraph = {
     v: VER,
