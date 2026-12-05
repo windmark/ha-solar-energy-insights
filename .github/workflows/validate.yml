@@ -63,10 +63,9 @@ jobs:
           cache-dependency-glob: requirements-*.txt
       - name: Install test dependencies
         run: uv pip install -r requirements-test.txt
-      # One worker per core. Each test file stays on one worker, so its
-      # module-scoped fixtures are built once.
+      # One worker per core; pyproject keeps each test file on one worker.
       - name: Run unit tests
-        run: python -m pytest -n auto --dist loadfile --durations=10
+        run: python -m pytest -n auto --durations=10
 
   validate-hacs:
     name: Validate HACS
