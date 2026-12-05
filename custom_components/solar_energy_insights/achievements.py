@@ -81,7 +81,7 @@ RULES_VERSION = 3
 class Achievements:
     """Keeps the day facts current and the trophy room computed."""
 
-    # None until learned.
+    # 0 until learned.
     spike_share: float = 0.0
     trickle_kwh: float = 0.0
     spike_hours: int = 0

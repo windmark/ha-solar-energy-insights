@@ -336,10 +336,6 @@ def _dawn(
     return {"dawn_house_kwh": round(house, 3), "dawn_own_import_kwh": round(own, 3)}
 
 
-def yesterday_of(day: date) -> date:
-    return day - timedelta(days=1)
-
-
 def _hour_off(
     s: Series,
     key: tuple[date, int],
