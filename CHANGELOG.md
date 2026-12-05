@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Fixed
+
+- Solar charts keep their last data when a refresh fails, saying so under the chart, instead of replacing it with the error.
+- Live charts fill in what they missed while off screen or in the background, break the line when a sensor is unavailable, and move on to the new day at midnight.
+- Charts and tiles asking for the same history at the same moment share one request; a window still to come asks for nothing; long-running pages no longer keep days of history they don't show.
+- Hour labels stay on whole hours on the days the clocks change, and hourly statistics start at the local hour.
+- Bars from a single point keep their width (series `bucket`), and bands keep their high when aligned.
+- The energy flow card keeps its diagram when a refresh fails, retries, says what it's waiting for after half a minute, and gives each flow's share of its own source.
+
 ## [0.36.0] - 2026-12-05
 
 ### Fixed
