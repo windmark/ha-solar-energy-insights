@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Fixed
+
+- On the nights the clocks change, the evening's budget counts the real hours until morning.
+- A change that spans midnight is no longer blamed on Solcast, nor on a house counter that resets at midnight.
+- Right after installing, the day ahead is planned on today's use so far instead of a house using nothing.
+- A thermometer added recently no longer stops the scenario lab from filling the year for battery and string comparisons.
+- Nights with a wallbox charging the car above 15 kWh an hour count in full instead of being dropped as a glitch.
+- For two weeks after the clocks go back, the replayed night no longer doubles its 02:00 hour.
+
 ## [0.37.0] - 2026-12-05
 
 ### Fixed
