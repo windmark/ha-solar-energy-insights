@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.38.0] - 2026-12-05
+
 ### Fixed
 
 - On the nights the clocks change, the evening's budget counts the real hours until morning.
