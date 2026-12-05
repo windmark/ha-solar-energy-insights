@@ -14,6 +14,7 @@ import pytest
 
 from custom_components.solar_energy_insights.core.plan import Plan, PlanInputs, plan
 from tests.core import checks
+from tests.core.helpers import at
 from tests.core.scenarios import HOUSES, SEASONS, SKIES, history, inputs, moments
 
 SOCS = (6.0, 50.0, 100.0)
@@ -38,6 +39,15 @@ def cases() -> list[tuple[str, PlanInputs]]:
             out.append(
                 (name, inputs(season, now, peak_kw=peak, use=use, soc=50, ceiling=80))
             )
+    # Full and exporting around midday: free power, and until when.
+    for season, (sky_name, peak) in itertools.product(SEASONS, SKIES.items()):
+        use = history(season.day, HOUSES["flat"])
+        for hour in (11, 13, 15):
+            now = at(season.day, hour)
+            name = f"{season.name}-{sky_name}-exporting-{now:%H:%M}"
+            out.append(
+                (name, inputs(season, now, peak_kw=peak, use=use, soc=100, export_kw=3))
+            )
     return out
 
 
@@ -49,6 +59,7 @@ def plans() -> list[tuple[str, PlanInputs, Plan]]:
 def test_the_grid_is_big_enough_to_mean_something(plans) -> None:
     assert len(plans) > 850
     assert all(p.night is not None and p.needed is not None for _, _, p in plans)
+    assert any(p.free_until is not None for _, _, p in plans)
 
 
 @pytest.mark.parametrize("check", checks.ALL, ids=lambda c: c.__name__)
