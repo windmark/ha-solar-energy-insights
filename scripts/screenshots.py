@@ -118,8 +118,13 @@ def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=os.environ.get("CHROME") or None)
+        # The recorded morning's own time zone, so the pictures show the same
+        # times on any machine.
         page = browser.new_page(
-            viewport={"width": WIDTH, "height": 900}, device_scale_factor=2
+            viewport={"width": WIDTH, "height": 900},
+            device_scale_factor=2,
+            timezone_id="Europe/Berlin",
+            locale="en-GB",
         )
         page.set_content(html)
         for key, config in CARDS:
