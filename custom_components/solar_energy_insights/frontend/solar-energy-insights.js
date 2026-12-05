@@ -4856,14 +4856,18 @@
       c = box[mk],
       now = Date.now(),
       cur = mk === mKey(todayIso());
+    const [s, e] = monthBounds(mk);
     if (c && c.p) return c.p;
-    if (c && c.rows && (!cur || now - c.t < TTL)) return Promise.resolve(c);
+    // A month read once it was over (plus the recorder's lag) is final; one
+    // read while it ran is read again after TTL, also once it has ended.
+    const final = c && c.t >= e.getTime() + 2 * 3600e3;
+    if (c && c.rows && !c.err && (final || now - c.t < TTL))
+      return Promise.resolve(c);
     if (c && c.err && now - c.t < 15e3)
       return Promise.resolve(c.rows ? c : null);
     const I = ids();
     if (!I || !hass || !hass.callWS) return Promise.resolve(null);
-    const [s, e] = monthBounds(mk);
-    if (s > new Date() || mk < historyStart().slice(0, 7)) {
+    if (mk < historyStart().slice(0, 7)) {
       box[mk] = { rows: {}, hours: {}, t: now };
       return Promise.resolve(box[mk]);
     }
@@ -5124,16 +5128,12 @@
     let missing = false;
     monthsIn(start, end).forEach((mk) => {
       if (mk > t) return;
-      const c = C.m[mk];
-      if (!c || !c.rows || c.p || (mk === t && Date.now() - c.t > TTL))
-        ensure(hass, mk);
+      ensure(hass, mk);
       if (!C.m[mk] || !C.m[mk].rows) missing = true;
     });
     const t0 = todayIso();
     if (kind === "rows" && t0 >= start && t0 < end) {
-      const c = C.today;
-      if (!c || c.d !== t0 || (!c.p && Date.now() - c.t > TODAY_TTL))
-        ensureToday(hass);
+      ensureToday(hass);
       if (el && !(C.today && C.today.row)) C.waiters.add(el);
     }
     if (missing) {
