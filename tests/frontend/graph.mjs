@@ -648,10 +648,11 @@ const off = new G.Card();
 off.connectedCallback();
 off._visible = false;
 off.setConfig({ span: "24h", series: [{ entity: "sensor.yy" }] });
+const offCalls = calls.length;
 off.hass = hass;
 await tick();
-assert.equal(off._stale, true);
-assert.equal(off._pts, null);
+assert.equal(calls.length, offCalls, "nothing is asked while off screen");
+assert.ok(!off._plotEl.innerHTML.includes("<svg"), "and draws nothing yet");
 [card, bad, off].forEach((c) => c.disconnectedCallback());
 
 // ── raw history ──────────────────────────────────────────────────────────────
@@ -790,7 +791,7 @@ live.hass = hh;
 await tick();
 await tick();
 assert.ok(live._plotEl.innerHTML.startsWith("<svg"), "a raw series draws");
-assert.equal(live._config.series[0].step, true);
+assert.ok(/H[\d.]+V/.test(live._plotEl.innerHTML), "drawn in steps");
 const lp = live._pts[0].pts;
 assert.equal(lp[lp.length - 1][1], 3.5, "1.5 kW + 2 kW");
 const n0len = lp.length;
@@ -1061,9 +1062,15 @@ assert.ok(
 // one legend chip for the group, which hides both
 assert.equal((rc._legendEl.innerHTML.match(/<button/g) || []).length, 2);
 rc._legendEl.listeners.click[0]({ target: { dataset: { i: "0,1" } } });
-assert.ok(rc._hidden.has(0) && rc._hidden.has(1));
+await tick();
+assert.equal(
+  (rc._legendEl.innerHTML.match(/aria-pressed="false"/g) || []).length,
+  1,
+  "the group's chip is off",
+);
 rc._legendEl.listeners.click[0]({ target: { dataset: { i: "0,1" } } });
-assert.ok(!rc._hidden.has(0) && !rc._hidden.has(1));
+await tick();
+assert.ok(!rc._legendEl.innerHTML.includes('aria-pressed="false"'));
 await tick();
 // a tap shows the readout, a second tap on the same bar opens it
 const xOf = (k) => rc._L.X(rc._window[0] + k * 864e5 + 432e5);
