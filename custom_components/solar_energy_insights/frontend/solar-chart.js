@@ -242,7 +242,8 @@
       // so the day the clocks change still reads 00, 06, 12, 18.
       t = startOf(a, "hour");
       if (t < a) t += HOUR;
-      for (; t <= b; t += HOUR) if (new Date(t).getHours() % n === 0) ticks.push(t);
+      for (; t <= b; t += HOUR)
+        if (new Date(t).getHours() % n === 0) ticks.push(t);
     } else if (u === "d") {
       t = startOf(a, "day");
       if (t < a) t = addSpan(t, { n: 1, unit: "d" });
@@ -1118,7 +1119,9 @@
                         ? x.lu * 1000
                         : x.lc !== undefined
                           ? x.lc * 1000
-                          : new Date(x.last_updated || x.last_changed).getTime();
+                          : new Date(
+                              x.last_updated || x.last_changed,
+                            ).getTime();
                     const v = parseFloat(x.s !== undefined ? x.s : x.state);
                     return [t, Number.isFinite(v) ? v : null];
                   })
@@ -1220,9 +1223,9 @@
         : period === "hour"
           ? startOf(a, "hour")
           : startOf(
-            a,
-            period === "month" ? "month" : period === "week" ? "week" : "day",
-          );
+              a,
+              period === "month" ? "month" : period === "week" ? "week" : "day",
+            );
     const ids = se.entities || [se.entity];
     const lists = await Promise.all(
       ids.map((id) =>
@@ -1519,7 +1522,12 @@
       if (!moved) return false;
       const w = windowOf(c, Date.now());
       // A window from the start of the day (or week…) that moved on: load the new one
-      if (c.start && c.start !== "now" && this._window && w[0] !== this._window[0]) {
+      if (
+        c.start &&
+        c.start !== "now" &&
+        this._window &&
+        w[0] !== this._window[0]
+      ) {
         this._load();
         return true;
       }
@@ -1563,7 +1571,10 @@
             if (v && !this._visible) {
               this._visible = true;
               // Live series missed states while away: top them up
-              if (this._stale || (this._pts && this._pts.some((p) => p && p.live)))
+              if (
+                this._stale ||
+                (this._pts && this._pts.some((p) => p && p.live))
+              )
                 this._load();
             } else this._visible = v;
           },
@@ -1842,7 +1853,8 @@
       }
       const html =
         (c.title ? `<span class="title">${esc(c.title)}</span>` : "") + value;
-      if (html !== this._headHtml) this._header.innerHTML = this._headHtml = html;
+      if (html !== this._headHtml)
+        this._header.innerHTML = this._headHtml = html;
     }
     _paint() {
       if (!this._plotEl || !this._config) return;
@@ -2408,7 +2420,8 @@
       } catch (e) {
         if (gen !== this._gen) return;
         // Keep what's shown if there is something; either way, try again in 30 s
-        if (!this._F) this._msg = (e && e.message) || "Couldn't read the totals.";
+        if (!this._F)
+          this._msg = (e && e.message) || "Couldn't read the totals.";
         this._key = null;
         clearTimeout(this._retry);
         this._retry = setTimeout(() => this._update(), 30e3);
@@ -2459,7 +2472,11 @@
       const b = this._hot !== null ? S.bands[this._hot] : null;
       // A flow's share of everything that left its source
       const src = b && S.left.find((n) => n.id === b.from);
-      const what = { solar: "the solar", grid: "what came from the grid", battery: "what the battery gave" };
+      const what = {
+        solar: "the solar",
+        grid: "what came from the grid",
+        battery: "what the battery gave",
+      };
       this._noteEl.textContent = b
         ? `${b.label}: ${fmtKwh(b.value)} kWh · ${Math.round(
             (b.value / ((src && src.value) || 1)) * 100,
