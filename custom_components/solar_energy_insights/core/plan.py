@@ -21,6 +21,9 @@ from .nights import HourlyUse, PastDay, past_days, recent_use, typical
 FREE_POWER_FULL_WITHIN_PCT = 3.0
 FREE_POWER_MIN_EXPORT_KW = 1.5
 WINDOW_MIN_SPARE_KW = 1.0
+# Where the typical and the heavy night sit among the replayed nights; the
+# heavy share is calibrated on real nights (backtest.py).
+TYPICAL_SHARE = 0.5
 HEAVY_SHARE = 0.8
 HALF_HOUR = timedelta(minutes=30)
 CHARGE_STEP_PCT = 0.5
@@ -42,7 +45,6 @@ class PlanInputs:
     # from how real nights ended.
     standby_kw: float = 0.0
     # Calibrated on real nights so a "heavy" night is exceeded as often as intended.
-    typical_share: float = 0.5
     heavy_share: float = HEAVY_SHARE
     # Where charging stops right now, if lowered below the battery's ceiling
     # for a while, such as to keep room for midday. None: at the ceiling.
@@ -285,7 +287,7 @@ def _night(i: PlanInputs, days: list[PastDay], sun: Rate) -> Night | None:
     assert runs.levels_pct is not None
     return Night(
         outcomes=outcomes,
-        typical=at(i.typical_share),
+        typical=at(TYPICAL_SHARE),
         heavy=at(i.heavy_share),
         times=(*slices.starts, i.sunrise),
         levels=tuple(tuple(round(float(v), 1) for v in row) for row in runs.levels_pct),
@@ -328,12 +330,12 @@ def _needed(i: PlanInputs, days: list[PastDay], sun: Rate) -> Needed | None:
     def short(share: float) -> float:
         return batch.quantile(short_from_full, share)
 
-    typical, heavy = pct(i.typical_share), pct(i.heavy_share)
+    typical, heavy = pct(TYPICAL_SHARE), pct(i.heavy_share)
     return Needed(
         at=start,
         typical_pct=typical,
         heavy_pct=heavy,
-        typical_short_kwh=short(i.typical_share) if typical is None else 0.0,
+        typical_short_kwh=short(TYPICAL_SHARE) if typical is None else 0.0,
         heavy_short_kwh=short(i.heavy_share) if heavy is None else 0.0,
     )
 
