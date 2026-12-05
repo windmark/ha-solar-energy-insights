@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import Event, HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 from pytest_homeassistant_custom_component.components.recorder.common import (
     async_wait_recording_done,
@@ -50,6 +52,31 @@ async def test_sets_up_and_unloads(home: HomeAssistant) -> None:
     assert entry.state is ConfigEntryState.LOADED
     assert state(home, FULL_AT) not in ("unknown", "unavailable")
     assert await home.config_entries.async_unload(entry.entry_id)
+
+
+async def test_removing_it_leaves_nothing_behind(
+    home: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    set_states(home)
+    entry = await setup_entry(home)
+    built = f"{const.DOMAIN}.{entry.entry_id}.pv1_energy"
+    hass_storage[built] = {"version": 1, "key": built, "data": {"basis": {}}}
+    ir.async_create_issue(
+        home,
+        const.DOMAIN,
+        "appliance_found_dishwasher",
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="appliance_found",
+        translation_placeholders={"name": "Dishwasher", "energy": "sensor.dw"},
+    )
+
+    await home.config_entries.async_remove(entry.entry_id)
+    await home.async_block_till_done()
+
+    assert built not in hass_storage
+    assert f"{const.DOMAIN}.{entry.entry_id}" not in hass_storage
+    assert not [i for d, i in ir.async_get(home).issues if d == const.DOMAIN]
 
 
 async def test_waits_for_a_battery_it_has_never_seen(home: HomeAssistant) -> None:
@@ -286,3 +313,18 @@ async def test_free_power_is_announced(
 
     assert state(home, "binary_sensor.solar_energy_insights_free_power") == "on"
     assert len(events) == 1
+
+
+async def test_free_power_already_on_at_a_restart_is_not_announced_again(
+    home: HomeAssistant,
+) -> None:
+    events: list[Event] = []
+    home.bus.async_listen(const.EVENT_FREE_POWER, events.append)
+    set_states(home, soc=100, grid_w=-3000)
+
+    entry = await setup_entry(home)
+    await home.config_entries.async_reload(entry.entry_id)
+    await home.async_block_till_done()
+
+    assert state(home, "binary_sensor.solar_energy_insights_free_power") == "on"
+    assert events == []

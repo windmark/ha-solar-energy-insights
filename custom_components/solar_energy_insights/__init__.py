@@ -6,6 +6,8 @@ from __future__ import annotations
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
 from .config_flow import OPTIONS_SCHEMA
@@ -112,4 +114,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: InsightsConfigEntry) ->
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: InsightsConfigEntry) -> None:
+    """Leave nothing behind: the memory, each string's backfill record, and
+    the repairs raised (there is only ever one entry)."""
     await MemoryStore(hass, entry.entry_id).async_remove()
+    for n in STRINGS:
+        await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.pv{n}_energy").async_remove()
+    for domain, issue in list(ir.async_get(hass).issues):
+        if domain == DOMAIN:
+            ir.async_delete_issue(hass, DOMAIN, issue)

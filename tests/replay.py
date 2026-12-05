@@ -14,6 +14,7 @@ asserts what the answer should have been:
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,7 @@ from custom_components.solar_energy_insights.core.plan import Plan, PlanInputs, 
 from custom_components.solar_energy_insights.core.snapshot import (
     evenings_from_snapshot,
     from_snapshot,
+    reported_floor_from_snapshot,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -49,11 +51,18 @@ def replay_calibration(path: Path) -> Calibration:
     inputs = from_snapshot(data)
     # The evenings the integration scores now: a file may hold more.
     evenings = evenings_from_snapshot(data)[-BACKTEST_EVENINGS:]
+    # Scored against the floor the battery reports, as the integration does.
+    reported = reported_floor_from_snapshot(data)
+    battery = (
+        inputs.battery
+        if reported is None
+        else replace(inputs.battery, floor_pct=reported)
+    )
     return calibrate(
         inputs.use,
         inputs.tz,
         evenings,
-        inputs.battery,
+        battery,
         inputs.nights,
     )
 

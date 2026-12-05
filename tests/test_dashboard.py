@@ -86,6 +86,31 @@ async def test_the_dashboard_gets_this_homes_settings(
     assert isinstance(cfg["forecasts"], dict)
 
 
+async def test_the_dashboard_finds_the_integrations_entities_when_renamed(
+    home: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    await record_house(home, recent(3), evening_load)
+    powerocean_strings(home)
+    set_states(home)
+    await setup_entry(home)
+    registry = er.async_get(home)
+    registry.async_update_entity(
+        "sensor.solar_energy_insights_pv1_energy_today",
+        new_entity_id="sensor.roof_east_energy",
+    )
+    registry.async_update_entity(
+        "sensor.solar_energy_insights_summary",
+        new_entity_id="sensor.solar_summary",
+    )
+    await home.async_block_till_done()
+
+    cfg = await config_of(home, hass_ws_client)
+
+    assert cfg["strings"][0]["energy"] == "sensor.roof_east_energy"
+    assert cfg["own"]["summary"] == "sensor.solar_summary"
+    assert cfg["own"]["night_outlook"] == "sensor.solar_energy_insights_night_outlook"
+
+
 async def test_no_strings_for_a_battery_that_is_not_a_powerocean(
     home: HomeAssistant, hass_ws_client: WebSocketGenerator
 ) -> None:

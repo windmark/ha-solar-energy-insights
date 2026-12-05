@@ -112,6 +112,28 @@ async def test_a_limit_lowered_for_a_while_is_not_the_days(
     assert needed.attributes["charge_limit_now"] == 70
 
 
+async def test_a_limit_held_for_days_and_then_lowered_is_still_the_days(
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """100 % set two days ago and in force until a minute ago: lowering it now
+    doesn't make 70 % the day's limit."""
+    await record_house(home, recent(14), evening_load)
+    freezer.move_to(local(DAY, 6) - timedelta(days=2))
+    set_states(home)
+    home.states.async_set(LIMIT, "100", {"unit_of_measurement": "%"})
+    entry = await setup_with_limit(home)
+
+    freezer.move_to(local(DAY, 8))
+    set_states(home)
+    home.states.async_set(LIMIT, "70", {"unit_of_measurement": "%"})
+    await home.async_block_till_done(wait_background_tasks=True)
+
+    plan = entry.runtime_data.plan
+    assert plan is not None
+    assert plan.charge_limit_pct == 100
+    assert plan.charge_limit_now_pct == 70
+
+
 async def test_a_restart_while_the_limit_is_lowered_keeps_the_days(
     home: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:

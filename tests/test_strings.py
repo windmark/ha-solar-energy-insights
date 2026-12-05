@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from itertools import pairwise
 from typing import Any
 
 import pytest
@@ -394,6 +395,20 @@ async def days_of(home: HomeAssistant, energy: str, start: date) -> list[float]:
     return [round(r["change"], 2) for r in rows.get(energy) or []]
 
 
+async def hourly_sums(home: HomeAssistant, energy: str, start: date) -> list[float]:
+    rows: dict[str, Any] = await get_instance(home).async_add_executor_job(
+        statistics_during_period,
+        home,
+        dt_util.as_utc(local(start, 0)),
+        dt_util.utcnow(),
+        {energy},
+        "hour",
+        None,
+        {"sum"},
+    )
+    return [r["sum"] for r in rows.get(energy) or [] if r.get("sum") is not None]
+
+
 async def test_the_strings_add_up_to_the_solar_counter(
     home: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
@@ -442,4 +457,14 @@ async def test_history_is_rebuilt_once_the_counter_is_set(
 
     built = hass_storage[f"solar_energy_insights.{entry.entry_id}.pv1_energy"]
     assert built["data"]["basis"]["solar"] == SOLAR
+    assert await days_of(home, f"{PREFIX}pv1_energy_today", past[0]) == [10.8, 10.8]
+
+    # The hourly check after the rebuild finds nothing to lift: the running
+    # total never falls or jumps.
+    freezer.tick(timedelta(hours=1))
+    async_fire_time_changed(home)
+    await home.async_block_till_done(wait_background_tasks=True)
+    await async_wait_recording_done(home)
+    sums = await hourly_sums(home, f"{PREFIX}pv1_energy_today", past[0])
+    assert all(0 <= b - a <= 3.0 for a, b in pairwise(sums))
     assert await days_of(home, f"{PREFIX}pv1_energy_today", past[0]) == [10.8, 10.8]

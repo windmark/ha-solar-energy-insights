@@ -2,22 +2,65 @@
 
 from __future__ import annotations
 
+import statistics
 from datetime import datetime
 from typing import Any
 
 from .core.backtest import Calibration
-from .core.plan import NightOutcome, Plan
+from .core.live import FullScore, NightScore
+from .core.plan import Night, NightOutcome, Plan
 
 
-def _iso(t: datetime | None) -> str | None:
+def iso(t: datetime | None) -> str | None:
     return t.isoformat() if t else None
+
+
+def charge_needed(p: Plan) -> float | None:
+    """The charge a heavy night needs; the charge limit when even a full
+    battery falls short, the most useful thing to say then."""
+    if p.needed is None:
+        return None
+    heavy = p.needed.heavy_pct
+    return heavy if heavy is not None else p.charge_limit_pct
+
+
+def needed_for(p: Plan) -> str | None:
+    """Whether the charge needed is for sunset or for now."""
+    if p.needed is None:
+        return None
+    return "sunset" if p.needed.at == p.sunset else "now"
+
+
+def usual_evening_kwh(night: Night) -> float:
+    """What the replayed evenings used, typically."""
+    return round(float(statistics.median(o.evening_kwh for o in night.outcomes)), 2)
+
+
+def live_dict(nights: NightScore | None, full: FullScore | None) -> dict[str, Any]:
+    """How the plan's own saved answers did."""
+    return {
+        "nights": None
+        if nights is None
+        else {
+            "count": nights.nights,
+            "error_kwh": nights.error_kwh,
+            "lasts_right": nights.lasts_right,
+        },
+        "full_at": None
+        if full is None
+        else {
+            "days": full.days,
+            "error_minutes": full.error_minutes,
+            "missed": full.missed,
+        },
+    }
 
 
 def _outcome(o: NightOutcome) -> dict[str, Any]:
     return {
         "days_ago": o.days_ago,
         "lasts": o.lasts,
-        "reserve_at": _iso(o.reserve_at),
+        "reserve_at": iso(o.reserve_at),
         "load_kwh": round(o.load_kwh, 2),
         "grid_kwh": round(o.grid_kwh, 2),
         "spare_kwh": round(o.spare_kwh, 2),
@@ -53,12 +96,12 @@ def plan_dict(
 ) -> dict[str, Any]:
     night = plan.night
     data: dict[str, Any] = {
-        "at": _iso(plan.now),
-        "sunrise": _iso(plan.sunrise),
-        "sunset": _iso(plan.sunset),
+        "at": iso(plan.now),
+        "sunrise": iso(plan.sunrise),
+        "sunset": iso(plan.sunset),
         "charge": {
-            "full_at": _iso(plan.charge.full_at),
-            "full_at_cloudy": _iso(plan.charge.full_at_cloudy),
+            "full_at": iso(plan.charge.full_at),
+            "full_at_cloudy": iso(plan.charge.full_at_cloudy),
             "peak_pct": round(plan.charge.peak_pct),
             "peak_pct_cloudy": round(plan.charge.peak_pct_cloudy),
             "sunset_pct": None
@@ -81,13 +124,13 @@ def plan_dict(
             "cloudy_kwh": round(plan.surplus.cloudy_kwh, 2),
             # Above the feed-in cap, if one is set.
             "clipped_kwh": round(plan.surplus.clipped_kwh, 2),
-            "clip_from": _iso(plan.surplus.clip_from),
-            "clip_until": _iso(plan.surplus.clip_until),
+            "clip_from": iso(plan.surplus.clip_from),
+            "clip_until": iso(plan.surplus.clip_until),
         },
         "needed": None
         if plan.needed is None
         else {
-            "at": _iso(plan.needed.at),
+            "at": iso(plan.needed.at),
             "heavy_pct": plan.needed.heavy_pct,
             "typical_pct": plan.needed.typical_pct,
             "heavy_short_kwh": round(plan.needed.heavy_short_kwh, 2),
@@ -96,15 +139,15 @@ def plan_dict(
         "best_window": None
         if plan.best_window is None
         else {
-            "start": _iso(plan.best_window.start),
-            "end": _iso(plan.best_window.end),
+            "start": iso(plan.best_window.start),
+            "end": iso(plan.best_window.end),
             "kwh": round(plan.best_window.kwh, 2),
         },
         "free_power": plan.free_power,
-        "free_until": _iso(plan.free_until),
+        "free_until": iso(plan.free_until),
         "solar_from": None
         if plan.solar_from_kw is None
-        else {"kw": plan.solar_from_kw, "at": _iso(plan.solar_from)},
+        else {"kw": plan.solar_from_kw, "at": iso(plan.solar_from)},
     }
     if prices is not None:
         data["costs"] = costs(plan, *prices)
@@ -121,7 +164,7 @@ def plan_dict(
             data["day"] = {
                 "pv_kwh": round(plan.day.pv_kwh, 2),
                 "load_kwh": round(plan.day.load_kwh, 2),
-                "reserve_at": _iso(plan.day.reserve_at),
+                "reserve_at": iso(plan.day.reserve_at),
                 "curve_cloudy": [
                     [t.isoformat(), round(pct, 1)] for t, pct in plan.day.curve_cloudy
                 ],

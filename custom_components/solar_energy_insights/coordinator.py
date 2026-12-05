@@ -136,6 +136,8 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         # Solar curtailed at the feed-in cap today; None without a cap or the
         # power readings it needs.
         self.curtailed: Curtailed | None = None
+        # The five-minute slot and cap it was last estimated for.
+        self._curtailed_for: tuple[datetime, float] | None = None
 
     def inputs(
         self,
@@ -324,7 +326,8 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         self.evening_used_kwh = self._evening_used(self.last_inputs)
         self._note_answers(result)
         self._note_solar_day(result)
-        if result.free_power and not (previous is not None and previous.free_power):
+        # Only when it starts: not again on each restart or reload during it.
+        if result.free_power and previous is not None and not previous.free_power:
             self.hass.bus.async_fire(EVENT_FREE_POWER, {})
         try:
             await self._async_curtailed()
@@ -342,6 +345,11 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
             self.curtailed = None
             return
         now = dt_util.utcnow()
+        # The statistics only change when a five-minute slot closes, while the
+        # grid's power can refresh the plan every half minute.
+        slot = now.replace(minute=now.minute - now.minute % 5, second=0, microsecond=0)
+        if self._curtailed_for == (slot, cap):
+            return
         rows = await get_instance(self.hass).async_add_executor_job(
             statistics_during_period,
             self.hass,
@@ -369,12 +377,17 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
             if (mean := row.get("mean")) is not None and row["start"] in made
         ]
         self.curtailed = curtailed(readings, self.forecast(), cap)
+        self._curtailed_for = (slot, cap)
 
     def snapshot(self) -> dict[str, Any]:
         """Everything the plan shown was made from, to replay it offline."""
         if self.last_inputs is None:
             return {"error": "No plan yet"}
-        return to_snapshot(self.last_inputs, self.evenings)
+        try:
+            reported = self.battery(as_reported=True).floor_pct
+        except UpdateFailed:
+            reported = None
+        return to_snapshot(self.last_inputs, self.evenings, reported)
 
     @property
     def plan(self) -> Plan | None:

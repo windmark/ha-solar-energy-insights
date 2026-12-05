@@ -89,10 +89,10 @@ class BetterReserveFlow(RepairsFlow):
         if user_input is not None:
             entry = self.hass.config_entries.async_get_entry(self.entry_id)
             if entry is not None:
+                # The update reloads the entry (its update listener).
                 self.hass.config_entries.async_update_entry(
                     entry, data={**entry.data, CONF_BATTERY_RESERVE: self.better}
                 )
-                await self.hass.config_entries.async_reload(entry.entry_id)
             return self.async_create_entry(data={})
         return self.async_show_form(
             step_id="confirm", description_placeholders={"better": self.better}
@@ -174,41 +174,28 @@ class ApplianceFoundFlow(RepairsFlow):
     async def async_step_submit(
         self, _user_input: dict[str, Any] | None = None
     ) -> RepairsFlowResult:
-        return await self.async_step_confirm({})
-
-    async def async_step_confirm(
-        self, user_input: dict[str, Any] | None = None
-    ) -> RepairsFlowResult:
         entry, found = self._found()
         if entry is None or found is None:
             return self.async_abort(reason="gone")
-        if user_input is not None:
-            subentry = entry.subentries.get(found.existing) if found.existing else None
-            if subentry is not None:
-                self.hass.config_entries.async_update_subentry(
-                    entry,
-                    subentry,
-                    data={
-                        **subentry.data,
-                        CONF_APPLIANCE_ENERGY: found.energy,
-                    },
-                )
-            else:
-                self.hass.config_entries.async_add_subentry(
-                    entry,
-                    ConfigSubentry(
-                        data=MappingProxyType(found.data()),
-                        subentry_type=SUBENTRY_APPLIANCE,
-                        title=found.name,
-                        unique_id=None,
-                    ),
-                )
-            check_appliances(self.hass, entry)
-            return self.async_create_entry(data={})
-        return self.async_show_form(
-            step_id="confirm",
-            description_placeholders={"name": found.name, "energy": found.energy},
-        )
+        subentry = entry.subentries.get(found.existing) if found.existing else None
+        if subentry is not None:
+            self.hass.config_entries.async_update_subentry(
+                entry,
+                subentry,
+                data={**subentry.data, CONF_APPLIANCE_ENERGY: found.energy},
+            )
+        else:
+            self.hass.config_entries.async_add_subentry(
+                entry,
+                ConfigSubentry(
+                    data=MappingProxyType(found.data()),
+                    subentry_type=SUBENTRY_APPLIANCE,
+                    title=found.name,
+                    unique_id=None,
+                ),
+            )
+        check_appliances(self.hass, entry)
+        return self.async_create_entry(data={})
 
 
 async def async_create_fix_flow(

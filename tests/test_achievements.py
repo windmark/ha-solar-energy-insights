@@ -8,6 +8,7 @@ from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import Event, HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
@@ -120,6 +121,24 @@ async def test_switched_off_there_is_no_game(
     assert home.states.get(f"sensor.{PREFIX}solar_level") is None
     assert not reply["success"]
     assert reply["error"]["code"] == "disabled"
+
+
+async def test_switched_off_its_sensors_are_removed(home: HomeAssistant) -> None:
+    await history(home, recent(40))
+    set_states(home)
+    entry = await setup_entry(home, ON)
+    level = f"sensor.{PREFIX}solar_level"
+    registry = er.async_get(home)
+    assert registry.async_get(level) is not None
+
+    home.config_entries.async_update_entry(
+        entry, options={**entry.options, const.CONF_ACHIEVEMENTS: False}
+    )
+    await home.async_block_till_done(wait_background_tasks=True)
+
+    assert registry.async_get(level) is None
+    assert home.states.get(level) is None
+    assert registry.async_get(f"sensor.{PREFIX}summary") is not None
 
 
 async def test_the_room_is_served_for_the_view(

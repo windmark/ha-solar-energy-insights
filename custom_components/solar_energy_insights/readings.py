@@ -15,7 +15,6 @@ from homeassistant.components.recorder.history import (
 from homeassistant.const import (
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
-    UnitOfEnergy,
     UnitOfPower,
 )
 from homeassistant.core import (
@@ -23,7 +22,7 @@ from homeassistant.core import (
 )
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util import dt as dt_util
-from homeassistant.util.unit_conversion import EnergyConverter, PowerConverter
+from homeassistant.util.unit_conversion import PowerConverter
 
 from .array import array_of
 from .const import (
@@ -62,7 +61,7 @@ from .const import (
 from .core.array import Array
 from .core.battery import Battery, held_floor
 from .core.forecast import PvForecast
-from .strings import power_kw
+from .strings import energy_kwh, power_kw
 
 # A state of charge below this, with a floor above it, is a sleeping battery.
 SLEEPING_READING_PCT = 0.5
@@ -129,20 +128,9 @@ class ReadingsMixin:
         return self._option(CONF_SOLAR_FROM, DEFAULT_SOLAR_FROM_KW)
 
     def _capacity(self) -> float | None:
-        state = self._state(CONF_BATTERY_CAPACITY)
-        value = _number(state)
-        if value and value > 0 and state is not None:
-            unit = (
-                state.attributes.get("unit_of_measurement")
-                or UnitOfEnergy.KILO_WATT_HOUR
-            )
-            try:
-                return self._keep_reading(
-                    "capacity_kwh",
-                    EnergyConverter.convert(value, unit, UnitOfEnergy.KILO_WATT_HOUR),
-                )
-            except Exception:
-                _LOGGER.debug("Unreadable capacity unit %s", unit)
+        value = energy_kwh(self._state(CONF_BATTERY_CAPACITY))
+        if value is not None and value > 0:
+            return self._keep_reading("capacity_kwh", value)
         return self._kept_reading("capacity_kwh")
 
     def _keep_reading(self, key: str, value: float) -> float:
@@ -179,20 +167,10 @@ class ReadingsMixin:
                 get_last_state_changes, self.hass, 50, entity_id
             )
             for state in reversed(states.get(entity_id, [])):
-                value = _number(state)
-                if value is None or value < 0 or (key == "capacity_kwh" and value == 0):
+                capacity = key == "capacity_kwh"
+                value = energy_kwh(state) if capacity else _number(state)
+                if value is None or value < 0 or (capacity and value == 0):
                     continue
-                if key == "capacity_kwh":
-                    unit = (
-                        state.attributes.get("unit_of_measurement")
-                        or UnitOfEnergy.KILO_WATT_HOUR
-                    )
-                    try:
-                        value = EnergyConverter.convert(
-                            value, unit, UnitOfEnergy.KILO_WATT_HOUR
-                        )
-                    except Exception:
-                        continue
                 readings[key] = value
                 break
 
@@ -336,7 +314,14 @@ class ReadingsMixin:
         if value is None:
             return self._limit_option(floor)
         now = dt_util.utcnow()
-        seen = [(t, v) for t, v in self.limits_seen if now - t <= LIMIT_WINDOW]
+        # A value counts while it was in force inside the window: until the
+        # next one took over, not from when it was set.
+        kept = self.limits_seen
+        seen = [
+            (t, v)
+            for k, (t, v) in enumerate(kept)
+            if k + 1 == len(kept) or now - kept[k + 1][0] <= LIMIT_WINDOW
+        ]
         if not seen or seen[-1][1] != value:
             seen.append((now, value))
         self.limits_seen = seen
@@ -411,35 +396,11 @@ class ReadingsMixin:
         )
 
     def _house_counter_kwh(self) -> float | None:
-        state = self._state(CONF_HOUSE_ENERGY)
-        value = _number(state)
-        if value is None or state is None:
-            return None
-        unit = (
-            state.attributes.get("unit_of_measurement") or UnitOfEnergy.KILO_WATT_HOUR
-        )
-        try:
-            return float(
-                EnergyConverter.convert(value, unit, UnitOfEnergy.KILO_WATT_HOUR)
-            )
-        except Exception:
-            return None
+        return energy_kwh(self._state(CONF_HOUSE_ENERGY))
 
     def _solar_counter_kwh(self) -> float | None:
         entity_id = self.config_entry.options.get(CONF_SOLAR_ENERGY)
-        state = self.hass.states.get(entity_id) if entity_id else None
-        value = _number(state)
-        if value is None or state is None:
-            return None
-        unit = (
-            state.attributes.get("unit_of_measurement") or UnitOfEnergy.KILO_WATT_HOUR
-        )
-        try:
-            return float(
-                EnergyConverter.convert(value, unit, UnitOfEnergy.KILO_WATT_HOUR)
-            )
-        except Exception:
-            return None
+        return energy_kwh(self.hass.states.get(entity_id) if entity_id else None)
 
     @property
     def array(self) -> Array:

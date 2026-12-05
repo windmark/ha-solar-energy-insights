@@ -28,13 +28,21 @@ def _time(value: str) -> datetime:
     return datetime.fromisoformat(value)
 
 
-def to_snapshot(i: PlanInputs, evenings: Sequence[Evening] = ()) -> dict[str, Any]:
+def to_snapshot(
+    i: PlanInputs,
+    evenings: Sequence[Evening] = (),
+    reported_floor_pct: float | None = None,
+) -> dict[str, Any]:
     """The plan's inputs, and the evenings the night answer was scored on.
 
     An extra load (from the simulate action) is not part of a snapshot: it is a
-    question asked of the plan, not something the plan was made from.
+    question asked of the plan, not something the plan was made from. While the
+    battery is held, the plan's floor is the held level, but the evenings are
+    scored against the floor the battery reports: *reported_floor_pct*.
     """
+    held = reported_floor_pct is not None and reported_floor_pct != i.battery.floor_pct
     return {
+        **({"reported_floor_pct": reported_floor_pct} if held else {}),
         "version": VERSION,
         "now": _iso(i.now),
         "tz": str(i.tz),
@@ -110,6 +118,13 @@ def from_snapshot(data: Mapping[str, Any]) -> PlanInputs:
         if s.get("solar_from_kw") is None
         else float(s["solar_from_kw"]),
     )
+
+
+def reported_floor_from_snapshot(data: Mapping[str, Any]) -> float | None:
+    """The floor the battery reported, where it differs from the plan's (the
+    battery was held); else None."""
+    value = _payload(data).get("reported_floor_pct")
+    return None if value is None else float(value)
 
 
 def evenings_from_snapshot(data: Mapping[str, Any]) -> list[Evening]:

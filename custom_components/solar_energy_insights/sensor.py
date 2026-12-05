@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import json
-import statistics
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from homeassistant.components.recorder import get_instance
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -17,6 +17,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfEnergy, UnitOfTime
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import (
     async_track_state_change_event,
@@ -43,15 +44,11 @@ from .core.history import (
 )
 from .core.nights import days_covered
 from .core.plan import Outlook, Plan
-from .dashboard import configured_strings, history_start, string_kwp
+from .dashboard import configured_strings, history_start, own_sensor, string_kwp
 from .entity import ApplianceEntity, InsightsEntity
-from .serialize import costs
+from .serialize import charge_needed, costs, iso, needed_for, usual_evening_kwh
 from .strings import backfill_energy, energy_today, power_kw, repair_energy_sums
 from .summary import changed, summary_for
-
-
-def _iso(t: datetime | None) -> str | None:
-    return t.isoformat() if t else None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -103,7 +100,7 @@ SENSORS: tuple[InsightsSensorDescription, ...] = (
         device_class=SensorDeviceClass.TIMESTAMP,
         value_fn=lambda p: p.charge.full_at,
         attrs_fn=lambda p: {
-            "cloudy": _iso(p.charge.full_at_cloudy),
+            "cloudy": iso(p.charge.full_at_cloudy),
             "peak": round(p.charge.peak_pct),
             "peak_cloudy": round(p.charge.peak_pct_cloudy),
         },
@@ -148,19 +145,13 @@ SENSORS: tuple[InsightsSensorDescription, ...] = (
         suggested_display_precision=0,
         # When even a full battery falls short: 100 % and the shortfall, not
         # unknown, because that is the most useful thing it can say.
-        value_fn=lambda p: (
-            None
-            if p.needed is None
-            else p.needed.heavy_pct
-            if p.needed.heavy_pct is not None
-            else p.charge_limit_pct
-        ),
+        value_fn=charge_needed,
         attrs_fn=lambda p: (
             {}
             if p.needed is None
             else {
                 "at": p.needed.at.isoformat(),
-                "for": "sunset" if p.needed.at == p.sunset else "now",
+                "for": needed_for(p),
                 "typical_night": p.needed.typical_pct
                 if p.needed.typical_pct is not None
                 else p.charge_limit_pct,
@@ -191,7 +182,7 @@ SENSORS: tuple[InsightsSensorDescription, ...] = (
         device_class=SensorDeviceClass.TIMESTAMP,
         value_fn=lambda p: None if p.night is None else p.night.typical.reserve_at,
         attrs_fn=lambda p: (
-            {} if p.night is None else {"heavy_night": _iso(p.night.heavy.reserve_at)}
+            {} if p.night is None else {"heavy_night": iso(p.night.heavy.reserve_at)}
         ),
     ),
     InsightsSensorDescription(
@@ -220,7 +211,7 @@ SENSORS: tuple[InsightsSensorDescription, ...] = (
         device_class=SensorDeviceClass.TIMESTAMP,
         value_fn=lambda p: p.best_window.start if p.best_window else None,
         attrs_fn=lambda p: {
-            "end": _iso(p.best_window.end) if p.best_window else None,
+            "end": iso(p.best_window.end) if p.best_window else None,
             "spare_kwh": round(p.best_window.kwh, 2) if p.best_window else None,
         },
     ),
@@ -236,8 +227,8 @@ CLIPPING = InsightsSensorDescription(
     # With the battery as it runs by itself: what holding room for midday saves.
     value_fn=lambda p: round(p.surplus.clipped_kwh, 2),
     attrs_fn=lambda p: {
-        "from": _iso(p.surplus.clip_from),
-        "until": _iso(p.surplus.clip_until),
+        "from": iso(p.surplus.clip_from),
+        "until": iso(p.surplus.clip_until),
         "cloudy": round(p.surplus.clipped_cloudy_kwh, 2),
     },
     extra_fn=lambda _p, c: {"cap_kw": _r(c.export_cap_kw())},
@@ -372,51 +363,64 @@ CURTAILED = InsightsStatusDescription(
 
 
 async def async_setup_entry(
-    _hass: HomeAssistant,
+    hass: HomeAssistant,
     entry: InsightsConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     coordinator = entry.runtime_data
-    async_add_entities(InsightsSensor(coordinator, d) for d in SENSORS)
-    async_add_entities(InsightsStatusSensor(coordinator, d) for d in STATUS)
+    sensors: list[SensorEntity] = [
+        *(InsightsSensor(coordinator, d) for d in SENSORS),
+        *(InsightsStatusSensor(coordinator, d) for d in STATUS),
+    ]
     if entry.options.get(CONF_FEED_IN_CAP):
-        async_add_entities(
-            [
-                InsightsSensor(coordinator, CLIPPING),
-                InsightsStatusSensor(coordinator, CURTAILED),
-            ]
-        )
-    async_add_entities(InsightsCostSensor(coordinator, d) for d in COSTS)
-    async_add_entities([SummarySensor(coordinator, SUMMARY)])
-    async_add_entities([MorningForecastSensor(coordinator, MORNING)])
-    async_add_entities([CheckpointsSensor(coordinator, CHECKPOINTS_SENSOR)])
-    async_add_entities([TypicalWeekSensor(coordinator, TYPICAL_WEEK)])
+        sensors += [
+            InsightsSensor(coordinator, CLIPPING),
+            InsightsStatusSensor(coordinator, CURTAILED),
+        ]
+    sensors += [
+        *(InsightsCostSensor(coordinator, d) for d in COSTS),
+        SummarySensor(coordinator, SUMMARY),
+        MorningForecastSensor(coordinator, MORNING),
+        CheckpointsSensor(coordinator, CHECKPOINTS_SENSOR),
+        TypicalWeekSensor(coordinator, TYPICAL_WEEK),
+    ]
     if coordinator.achievements.enabled:
-        async_add_entities(
-            [
-                SpikeShareSensor(coordinator, SPIKE_SHARE),
-                PerformanceRatioSensor(coordinator, PERFORMANCE_RATIO),
-                BatterySizingSensor(coordinator, BATTERY_SIZING),
-            ]
-        )
+        sensors += [
+            SpikeShareSensor(coordinator, SPIKE_SHARE),
+            PerformanceRatioSensor(coordinator, PERFORMANCE_RATIO),
+            BatterySizingSensor(coordinator, BATTERY_SIZING),
+        ]
     strings = configured_strings(entry)
     powers = {s["n"]: s["power"] for s in strings}
     for found in strings:
         n, power = found["n"], found["power"]
-        async_add_entities(
-            [
-                StringEnergySensor(coordinator, n, power, powers),
-                StringPowerPerKwpSensor(coordinator, n, power),
-                StringYieldSensor(coordinator, n, power),
-            ]
-        )
+        sensors += [
+            StringEnergySensor(coordinator, n, power, powers),
+            StringPowerPerKwpSensor(coordinator, n, power),
+            StringYieldSensor(coordinator, n, power),
+        ]
     if coordinator.achievements.enabled:
-        async_add_entities(GameSensor(coordinator, d) for d in GAME)
+        sensors += [GameSensor(coordinator, d) for d in GAME]
+    async_add_entities(sensors)
+    _forget_unused(hass, entry.entry_id, {s.unique_id for s in sensors})
     for subentry in appliances(entry):
         async_add_entities(
             [ApplianceStartSensor(coordinator, subentry, APPLIANCE_START)],
             config_subentry_id=subentry.subentry_id,
         )
+
+
+def _forget_unused(hass: HomeAssistant, entry_id: str, made: set[str | None]) -> None:
+    """Sensors an option no longer asks for (the feed-in cap, achievements, a
+    string) leave the registry rather than stay behind as unavailable."""
+    registry = er.async_get(hass)
+    for e in er.async_entries_for_config_entry(registry, entry_id):
+        if (
+            e.domain == "sensor"
+            and e.config_subentry_id is None
+            and e.unique_id not in made
+        ):
+            registry.async_remove(e.entity_id)
 
 
 APPLIANCE_START = SensorEntityDescription(
@@ -657,9 +661,7 @@ def _evening(p: Plan, coordinator: InsightsCoordinator) -> dict[str, Any]:
     return {
         "budget_kwh": night.budget_kwh,
         "evening_budget_kwh": night.evening_budget_kwh,
-        "usual_evening_kwh": round(
-            float(statistics.median(o.evening_kwh for o in night.outcomes)), 2
-        ),
+        "usual_evening_kwh": usual_evening_kwh(night),
         "evening_used_kwh": coordinator.evening_used_kwh,
         "short_nights": [
             {
@@ -780,7 +782,7 @@ class StringEnergySensor(_StringSensor):
         built = await store.async_load() or {}
         basis = {"solar": self.solar, "strings": sorted(self.powers.items())}
         basis = json.loads(json.dumps(basis))
-        await backfill_energy(
+        written = await backfill_energy(
             self.hass,
             self.n,
             self.powers,
@@ -792,6 +794,10 @@ class StringEnergySensor(_StringSensor):
         )
         if start is not None:
             await store.async_save({"basis": basis})
+        if written:
+            # The backfill is only queued: the check below must see it, not
+            # the series it replaces.
+            await get_instance(self.hass).async_block_till_done()
         # The recorder starts its own running total at zero after a backfill;
         # check for that drop now and every hour, from the last hour checked.
         self.async_on_remove(
@@ -893,12 +899,18 @@ class StringYieldSensor(_StringSensor):
     _attr_native_unit_of_measurement = "kWh/kWp"
     _attr_suggested_display_precision = 2
 
+    _energy: str | None = None
+
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        energy = f"sensor.{DOMAIN}_pv{self.n}_energy_today"
+        self._energy = own_sensor(
+            self.hass,
+            self.coordinator.config_entry.entry_id,
+            f"pv{self.n}_energy_today",
+        )
         self.async_on_remove(
             async_track_state_change_event(
-                self.hass, [energy], self._async_source_changed
+                self.hass, [self._energy], self._async_source_changed
             )
         )
 
@@ -908,7 +920,7 @@ class StringYieldSensor(_StringSensor):
 
     @property
     def native_value(self) -> StateType:
-        state = self.hass.states.get(f"sensor.{DOMAIN}_pv{self.n}_energy_today")
+        state = self.hass.states.get(self._energy) if self._energy else None
         kwp = self.kwp
         try:
             return (

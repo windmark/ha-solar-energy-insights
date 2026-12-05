@@ -74,6 +74,27 @@ async def test_refuses_a_forecast_without_solcast_detail(home: HomeAssistant) ->
     assert result["errors"] == {const.CONF_SOLCAST_TODAY: "not_solcast"}
 
 
+async def test_reconfiguring_refuses_a_forecast_without_solcast_detail(
+    home: HomeAssistant,
+) -> None:
+    set_states(home)
+    home.states.async_set("sensor.some_forecast", "20", {"unit_of_measurement": "kWh"})
+    entry = await setup_entry(home)
+    result = await entry.start_reconfigure_flow(home)
+
+    result = await home.config_entries.flow.async_configure(
+        result["flow_id"],
+        {**ENTITIES, const.CONF_SOLCAST_TOMORROW: "sensor.some_forecast"},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {const.CONF_SOLCAST_TOMORROW: "not_solcast"}
+    assert (
+        entry.data[const.CONF_SOLCAST_TOMORROW]
+        == (ENTITIES[const.CONF_SOLCAST_TOMORROW])
+    )
+
+
 async def test_only_one_instance(home: HomeAssistant) -> None:
     set_states(home)
     await setup_entry(home)
@@ -117,6 +138,39 @@ async def test_options_suggest_powerocean_counters_for_achievements(
 
     assert suggested(result, const.CONF_GRID_IMPORT_ENERGY) == imported.entity_id
     assert suggested(result, const.CONF_SOLAR_ENERGY) == solar.entity_id
+
+
+async def test_a_discovered_option_cleared_by_the_user_stays_cleared(
+    home: HomeAssistant,
+) -> None:
+    set_states(home)
+    er.async_get(home).async_get_or_create(
+        "sensor", "ef_powerocean_tcpmodbus", "abc_solar_total"
+    )
+    entry = await setup_entry(home)
+    assert entry.options.get(const.CONF_SOLAR_ENERGY)
+    discovered = entry.options[const.CONF_DISCOVERED]
+
+    # Saved as shown, with the solar counter cleared.
+    result = await home.config_entries.options.async_init(entry.entry_id)
+    schema = result["data_schema"]
+    assert schema is not None
+    fields = {str(key) for key in schema.schema}
+    result = await home.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            k: v
+            for k, v in entry.options.items()
+            if k in fields and k != const.CONF_SOLAR_ENERGY
+        },
+    )
+    await home.async_block_till_done(wait_background_tasks=True)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert const.CONF_SOLAR_ENERGY not in entry.options
+    assert entry.options[const.CONF_DISCOVERED] == discovered
+    again = await home.config_entries.options.async_init(entry.entry_id)
+    assert suggested(again, const.CONF_SOLAR_ENERGY) is None
 
 
 async def test_options_set_the_sun_level_the_plan_reports(home: HomeAssistant) -> None:

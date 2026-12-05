@@ -44,6 +44,7 @@ from .const import (
     CONF_BATTERY_RESERVE,
     CONF_BATTERY_SOC,
     CONF_CHARGE_LIMIT,
+    CONF_DISCOVERED,
     CONF_FEED_IN,
     CONF_FEED_IN_CAP,
     CONF_FEED_IN_ENTITY,
@@ -60,6 +61,7 @@ from .const import (
     CONF_OUTDOOR_TEMPERATURE,
     CONF_PRICE,
     CONF_PRICE_ENTITY,
+    CONF_REJECTED_APPLIANCES,
     CONF_ROUND_TRIP,
     CONF_RUN_HOURS,
     CONF_RUN_KWH,
@@ -206,10 +208,11 @@ OPTIONS_SCHEMA = vol.Schema(
 )
 
 
-def _array_size(hass: HomeAssistant, sites: list[str]) -> dict[str, float]:
-    """The array's DC size from Solcast's rooftop sites."""
+def _array_size(hass: HomeAssistant, sites: list[str]) -> str:
+    """The array's DC size from Solcast's rooftop sites, to show by the field:
+    suggested in it, the first save would keep it as set by hand."""
     kwp = array_of(hass, sites).kwp
-    return {CONF_ARRAY_KWP: round(kwp, 2)} if kwp else {}
+    return f"{kwp:.2f} kWp" if kwp else "no size given"
 
 
 def suggested_entities(hass: HomeAssistant) -> dict[str, Any]:
@@ -222,15 +225,21 @@ def suggested_entities(hass: HomeAssistant) -> dict[str, Any]:
 class InsightsConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
+    def _solcast_errors(self, user_input: dict[str, Any]) -> dict[str, str]:
+        """The forecast fields that aren't Solcast's, with its half hours."""
+        errors: dict[str, str] = {}
+        for field in (CONF_SOLCAST_TODAY, CONF_SOLCAST_TOMORROW):
+            state = self.hass.states.get(user_input[field])
+            if state is None or not state.attributes.get("detailedForecast"):
+                errors[field] = "not_solcast"
+        return errors
+
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            for field in (CONF_SOLCAST_TODAY, CONF_SOLCAST_TOMORROW):
-                state = self.hass.states.get(user_input[field])
-                if state is None or not state.attributes.get("detailedForecast"):
-                    errors[field] = "not_solcast"
+            errors = self._solcast_errors(user_input)
             if not errors:
                 return self.async_create_entry(
                     title="Solar Energy Insights", data=user_input
@@ -247,11 +256,17 @@ class InsightsConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_update_reload_and_abort(entry, data=user_input)
+            errors = self._solcast_errors(user_input)
+            if not errors:
+                return self.async_update_reload_and_abort(entry, data=user_input)
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=self.add_suggested_values_to_schema(SCHEMA, dict(entry.data)),
+            data_schema=self.add_suggested_values_to_schema(
+                SCHEMA, user_input or dict(entry.data)
+            ),
+            errors=errors,
         )
 
     @staticmethod
@@ -340,6 +355,9 @@ class ApplianceFlow(ConfigSubentryFlow):
                             ]
                             + [SelectOptionDict(value=MANUAL, label="Something else")],
                             mode=SelectSelectorMode.LIST,
+                            # Translates "Something else"; the found ones keep
+                            # their labels.
+                            translation_key="appliance",
                         )
                     )
                 }
@@ -388,9 +406,21 @@ class InsightsOptionsFlow(OptionsFlow):
             if single and single in (chosen.get(COMPARE_AGAINST) or []):
                 errors["base"] = "compared_with_itself"
             else:
-                return self.async_create_entry(data=user_input)
+                # What discovery filled and the appliances refused aren't on
+                # the form: kept, so a cleared field stays cleared.
+                kept = {
+                    k: v
+                    for k, v in self.config_entry.options.items()
+                    if k in (CONF_DISCOVERED, CONF_REJECTED_APPLIANCES)
+                }
+                return self.async_create_entry(data={**user_input, **kept})
         entry = self.config_entry
-        found = suggestions(self.hass, entry)
+        # Only what discovery hasn't filled before: one the user cleared isn't
+        # suggested again.
+        done = set(entry.options.get(CONF_DISCOVERED) or [])
+        found = {
+            k: v for k, v in suggestions(self.hass, entry).items() if k not in done
+        }
         shown = {**found, **entry.options}
         sites = shown.get(CONF_SOLCAST_SITES) or []
         strings = [n for n in STRINGS if shown.get(string_power_key(n))]
@@ -451,7 +481,7 @@ class InsightsOptionsFlow(OptionsFlow):
             step_id="init",
             errors=errors,
             data_schema=self.add_suggested_values_to_schema(
-                schema,
-                {**found, **_array_size(self.hass, sites), **entry.options},
+                schema, {**found, **entry.options}
             ),
+            description_placeholders={"solcast_kwp": _array_size(self.hass, sites)},
         )

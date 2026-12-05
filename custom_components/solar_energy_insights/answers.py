@@ -154,11 +154,13 @@ class AnswersMixin(ReadingsMixin):
     def _usual_kw(self, now: datetime) -> float | None:
         """The house's usual use in this clock hour, kW, over the recent days."""
         local = now.astimezone(self.tz)
-        values = sorted(
+        # The most recent days, then their middle value.
+        recent = [
             kwh
-            for (day, hour), kwh in self.use.items()
+            for (day, hour), kwh in sorted(self.use.items())
             if hour == local.hour and day < local.date()
-        )[-self.nights * 2 :]
+        ][-self.nights * 2 :]
+        values = sorted(recent)
         return values[len(values) // 2] if values else None
 
     def _evening_used(self, i: PlanInputs) -> float | None:
@@ -271,10 +273,12 @@ class AnswersMixin(ReadingsMixin):
             for row in rows.get(soc, [])
             if (value := row.get("max")) is not None
         }
+        # From a local midnight, so every day read at five minutes is whole.
+        oldest = (now - timedelta(days=SHORT_TERM_DAYS)).astimezone(self.tz).date()
         fine = await get_instance(self.hass).async_add_executor_job(
             statistics_during_period,
             self.hass,
-            now - timedelta(days=SHORT_TERM_DAYS),
+            datetime.combine(oldest + timedelta(days=1), time(), self.tz),
             now,
             {soc},
             "5minute",

@@ -14,7 +14,7 @@ from .const import DOMAIN
 from .core.scenario import string_worth
 from .dashboard import dashboard_config
 from .scenario_lab import string_worth_dict
-from .serialize import backtest_dict, plan_dict
+from .serialize import backtest_dict, live_dict, plan_dict
 from .services import MIN_SCENARIO_DAYS, coordinator_for
 
 
@@ -63,24 +63,7 @@ def ws_backtest(
         )
         return
     result = backtest_dict(coordinator.calibration) or {}
-    live = coordinator.live_nights
-    full = coordinator.live_full
-    result["live"] = {
-        "nights": None
-        if live is None
-        else {
-            "count": live.nights,
-            "error_kwh": live.error_kwh,
-            "lasts_right": live.lasts_right,
-        },
-        "full_at": None
-        if full is None
-        else {
-            "days": full.days,
-            "error_minutes": full.error_minutes,
-            "missed": full.missed,
-        },
-    }
+    result["live"] = live_dict(coordinator.live_nights, coordinator.live_full)
     result["evenings"] = [
         {"day": e.day.isoformat(), "start_soc": e.start_soc, "lowest_soc": e.lowest_soc}
         for e in coordinator.evenings
