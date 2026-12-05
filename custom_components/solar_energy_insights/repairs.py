@@ -89,10 +89,10 @@ class BetterReserveFlow(RepairsFlow):
         if user_input is not None:
             entry = self.hass.config_entries.async_get_entry(self.entry_id)
             if entry is not None:
+                # The update reloads the entry (its update listener).
                 self.hass.config_entries.async_update_entry(
                     entry, data={**entry.data, CONF_BATTERY_RESERVE: self.better}
                 )
-                await self.hass.config_entries.async_reload(entry.entry_id)
             return self.async_create_entry(data={})
         return self.async_show_form(
             step_id="confirm", description_placeholders={"better": self.better}
