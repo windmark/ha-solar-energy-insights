@@ -273,10 +273,12 @@ class AnswersMixin(ReadingsMixin):
             for row in rows.get(soc, [])
             if (value := row.get("max")) is not None
         }
+        # From a local midnight, so every day read at five minutes is whole.
+        oldest = (now - timedelta(days=SHORT_TERM_DAYS)).astimezone(self.tz).date()
         fine = await get_instance(self.hass).async_add_executor_job(
             statistics_during_period,
             self.hass,
-            now - timedelta(days=SHORT_TERM_DAYS),
+            datetime.combine(oldest + timedelta(days=1), time(), self.tz),
             now,
             {soc},
             "5minute",
