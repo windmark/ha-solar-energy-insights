@@ -12,6 +12,7 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import statistics_during_period
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from .appliance import card_appliances
@@ -203,6 +204,26 @@ async def history_start(hass: HomeAssistant, entity_id: str) -> date | None:
     return dt_util.as_local(day or month).date()
 
 
+def own_entities(hass: HomeAssistant, entry_id: str) -> dict[str, str]:
+    """This integration's own entities, by key: their ids as they are now,
+    renamed or not."""
+    prefix = f"{entry_id}_"
+    return {
+        e.unique_id.removeprefix(prefix): e.entity_id
+        for e in er.async_entries_for_config_entry(er.async_get(hass), entry_id)
+        if e.unique_id.startswith(prefix) and e.config_subentry_id is None
+    }
+
+
+def own_sensor(hass: HomeAssistant, entry_id: str, key: str) -> str:
+    """One of this integration's sensors, by key; the id it is created with
+    until it is registered."""
+    found = er.async_get(hass).async_get_entity_id(
+        "sensor", DOMAIN, f"{entry_id}_{key}"
+    )
+    return found or f"sensor.{DOMAIN}_{key}"
+
+
 async def dashboard_config(c: InsightsCoordinator) -> dict[str, Any]:
     """Everything the shipped script needs about this home."""
     entry = c.config_entry
@@ -235,14 +256,18 @@ async def dashboard_config(c: InsightsCoordinator) -> dict[str, Any]:
             **s,
             "kwp": string_kwp(entry.options, s["n"]),
             "roof": by_name.get(str(entry.options.get(string_roof_key(s["n"]), ""))),
-            "energy": f"sensor.{DOMAIN}_pv{s['n']}_energy_today",
-            "power_per_kwp": f"sensor.{DOMAIN}_pv{s['n']}_power_per_kwp",
-            "yield": f"sensor.{DOMAIN}_pv{s['n']}_yield_today",
+            "energy": own_sensor(c.hass, entry.entry_id, f"pv{s['n']}_energy_today"),
+            "power_per_kwp": own_sensor(
+                c.hass, entry.entry_id, f"pv{s['n']}_power_per_kwp"
+            ),
+            "yield": own_sensor(c.hass, entry.entry_id, f"pv{s['n']}_yield_today"),
         }
         for s in configured_strings(entry)
     ]
     return {
         "entities": entities,
+        # The integration's own entities, by key, so a renamed one is found.
+        "own": own_entities(c.hass, entry.entry_id),
         # Kept for dashboards written before every sensor was in the settings.
         "prefix": _prefix(
             [

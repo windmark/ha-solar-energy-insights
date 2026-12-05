@@ -44,7 +44,7 @@ from .core.history import (
 )
 from .core.nights import days_covered
 from .core.plan import Outlook, Plan
-from .dashboard import configured_strings, history_start, string_kwp
+from .dashboard import configured_strings, history_start, own_sensor, string_kwp
 from .entity import ApplianceEntity, InsightsEntity
 from .serialize import costs
 from .strings import backfill_energy, energy_today, power_kw, repair_energy_sums
@@ -898,12 +898,18 @@ class StringYieldSensor(_StringSensor):
     _attr_native_unit_of_measurement = "kWh/kWp"
     _attr_suggested_display_precision = 2
 
+    _energy: str | None = None
+
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        energy = f"sensor.{DOMAIN}_pv{self.n}_energy_today"
+        self._energy = own_sensor(
+            self.hass,
+            self.coordinator.config_entry.entry_id,
+            f"pv{self.n}_energy_today",
+        )
         self.async_on_remove(
             async_track_state_change_event(
-                self.hass, [energy], self._async_source_changed
+                self.hass, [self._energy], self._async_source_changed
             )
         )
 
@@ -913,7 +919,7 @@ class StringYieldSensor(_StringSensor):
 
     @property
     def native_value(self) -> StateType:
-        state = self.hass.states.get(f"sensor.{DOMAIN}_pv{self.n}_energy_today")
+        state = self.hass.states.get(self._energy) if self._energy else None
         kwp = self.kwp
         try:
             return (
