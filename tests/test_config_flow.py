@@ -74,6 +74,27 @@ async def test_refuses_a_forecast_without_solcast_detail(home: HomeAssistant) ->
     assert result["errors"] == {const.CONF_SOLCAST_TODAY: "not_solcast"}
 
 
+async def test_reconfiguring_refuses_a_forecast_without_solcast_detail(
+    home: HomeAssistant,
+) -> None:
+    set_states(home)
+    home.states.async_set("sensor.some_forecast", "20", {"unit_of_measurement": "kWh"})
+    entry = await setup_entry(home)
+    result = await entry.start_reconfigure_flow(home)
+
+    result = await home.config_entries.flow.async_configure(
+        result["flow_id"],
+        {**ENTITIES, const.CONF_SOLCAST_TOMORROW: "sensor.some_forecast"},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {const.CONF_SOLCAST_TOMORROW: "not_solcast"}
+    assert (
+        entry.data[const.CONF_SOLCAST_TOMORROW]
+        == (ENTITIES[const.CONF_SOLCAST_TOMORROW])
+    )
+
+
 async def test_only_one_instance(home: HomeAssistant) -> None:
     set_states(home)
     await setup_entry(home)

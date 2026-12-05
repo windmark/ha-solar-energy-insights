@@ -224,15 +224,21 @@ def suggested_entities(hass: HomeAssistant) -> dict[str, Any]:
 class InsightsConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
+    def _solcast_errors(self, user_input: dict[str, Any]) -> dict[str, str]:
+        """The forecast fields that aren't Solcast's, with its half hours."""
+        errors: dict[str, str] = {}
+        for field in (CONF_SOLCAST_TODAY, CONF_SOLCAST_TOMORROW):
+            state = self.hass.states.get(user_input[field])
+            if state is None or not state.attributes.get("detailedForecast"):
+                errors[field] = "not_solcast"
+        return errors
+
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            for field in (CONF_SOLCAST_TODAY, CONF_SOLCAST_TOMORROW):
-                state = self.hass.states.get(user_input[field])
-                if state is None or not state.attributes.get("detailedForecast"):
-                    errors[field] = "not_solcast"
+            errors = self._solcast_errors(user_input)
             if not errors:
                 return self.async_create_entry(
                     title="Solar Energy Insights", data=user_input
@@ -249,11 +255,17 @@ class InsightsConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_update_reload_and_abort(entry, data=user_input)
+            errors = self._solcast_errors(user_input)
+            if not errors:
+                return self.async_update_reload_and_abort(entry, data=user_input)
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=self.add_suggested_values_to_schema(SCHEMA, dict(entry.data)),
+            data_schema=self.add_suggested_values_to_schema(
+                SCHEMA, user_input or dict(entry.data)
+            ),
+            errors=errors,
         )
 
     @staticmethod
