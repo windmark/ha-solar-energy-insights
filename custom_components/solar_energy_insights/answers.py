@@ -27,6 +27,7 @@ from .const import (
 )
 from .core import correction, live
 from .core.backtest import (
+    LASTED_ABOVE_FLOOR_PCT,
     Calibration,
     Evening,
     Score,
@@ -255,7 +256,9 @@ class AnswersMixin(ReadingsMixin):
         spare = {
             e.day: max(e.lowest_soc - floor, 0.0) / 100 * cap for e in self.evenings
         }
-        lasted = {e.day: e.lowest_soc > floor + 1.0 for e in self.evenings}
+        lasted = {
+            e.day: e.lowest_soc > floor + LASTED_ABOVE_FLOOR_PCT for e in self.evenings
+        }
         answers = {
             date.fromisoformat(day): NightAnswer(a["spare_kwh"], a["lasts"])
             for day, a in memory.nights.items()

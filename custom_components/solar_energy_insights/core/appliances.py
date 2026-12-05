@@ -14,10 +14,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, tzinfo
 from statistics import median
 
+from .battery import FULL_WITHIN_PCT
 from .plan import Plan
 
-# A level this close to the charge limit counts as full.
-FULL_WITHIN_PCT = 0.5
 # Learned figures outside these are a missed or merged run, not a typical one.
 MIN_LEARNED_KWH = 0.05
 MAX_LEARNED_FACTOR = 4.0
