@@ -4611,16 +4611,8 @@
       }
     });
   }
-  // The timer is cleared once the request settles, so none is left running.
-  const timeout = (p, ms) => {
-    let timer;
-    return Promise.race([
-      p,
-      new Promise((_, rej) => {
-        timer = setTimeout(() => rej(new Error("timeout")), ms);
-      }),
-    ]).finally(() => clearTimeout(timer));
-  };
+  // A request that never answers fails after ms (SolarDash.within).
+  const timeout = (p, ms) => window.SolarDash.within(p, ms);
   const startMs = (x) =>
     typeof x.start === "number" ? x.start : Date.parse(x.start);
 
