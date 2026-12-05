@@ -906,5 +906,167 @@ assert.throws(
   /doesn't read as JavaScript/,
 );
 
+// ── rows, bands, groups and taps ─────────────────────────────────────────────
+let opened = null;
+win.SolarPeriod = { ...win.SolarPeriod, go: (arg) => (opened = arg) };
+const rc = new G.Card();
+rc.connectedCallback();
+rc.setConfig({
+  span: "3d",
+  start: "day",
+  offset: "-3d",
+  rows: "const d0 = start.getTime(); return [0, 1, 2].map((k) => ({ t: d0 + k * 864e5 + 432e5, up: 2 + k, down: 1, lo: 1, hi: 3, d: 'day' + k }))",
+  tap: "ctx.open('Day', row.d)",
+  series: [
+    { field: "up", name: "Made", type: "bar", stack: "f", group: "Solar" },
+    {
+      field: "down",
+      name: "Used",
+      type: "bar",
+      stack: "f",
+      scale: -1,
+      group: "Solar",
+    },
+    { field: ["lo", "hi"], name: "Range", type: "band" },
+  ],
+});
+rc.hass = hass;
+await tick();
+await tick();
+assert.ok(rc._plotEl.innerHTML.startsWith("<svg"), "rows feed the series");
+assert.deepEqual(
+  rc._pts[0].pts.map((p) => p[1]),
+  [2, 3, 4],
+);
+assert.deepEqual(
+  rc._pts[1].pts.map((p) => p[1]),
+  [-1, -1, -1],
+  "a field can be scaled below the line",
+);
+assert.deepEqual(
+  rc._pts[2].pts[0].slice(1),
+  [1, 3],
+  "a band keeps its low and high",
+);
+assert.ok(
+  /fill-opacity="0.16"/.test(rc._plotEl.innerHTML),
+  "the band is drawn",
+);
+// one legend chip for the group, which hides both
+assert.equal((rc._legendEl.innerHTML.match(/<button/g) || []).length, 2);
+rc._legendEl.listeners.click[0]({ target: { dataset: { i: "0,1" } } });
+assert.ok(rc._hidden.has(0) && rc._hidden.has(1));
+rc._legendEl.listeners.click[0]({ target: { dataset: { i: "0,1" } } });
+assert.ok(!rc._hidden.has(0) && !rc._hidden.has(1));
+await tick();
+// a tap shows the readout, a second tap on the same bar opens it
+const xOf = (k) => rc._L.X(rc._window[0] + k * 864e5 + 432e5);
+rc._plotEl.listeners.pointerdown[0]({ pointerType: "touch", clientX: xOf(1) });
+assert.equal(opened, null, "the first tap only reads");
+assert.ok(
+  rc._plotEl.querySelector(".tip").innerHTML.includes("Tap again to open"),
+);
+assert.ok(
+  rc._plotEl.querySelector(".tip").innerHTML.includes("1.00–3.00"),
+  "a band reads low–high",
+);
+rc._plotEl.listeners.pointerdown[0]({ pointerType: "touch", clientX: xOf(1) });
+await tick();
+assert.equal(opened, "Day|day1", "the second tap opens that day");
+opened = null;
+rc._plotEl.listeners.pointerdown[0]({ pointerType: "touch", clientX: xOf(0) });
+rc._plotEl.listeners.pointerdown[0]({ pointerType: "touch", clientX: xOf(2) });
+assert.equal(opened, null, "a tap on another bar reads it instead");
+// a touch's click doesn't open; a mouse click does
+rc._plotEl.listeners.click[0]({ pointerType: "touch", clientX: xOf(2) });
+assert.equal(opened, null);
+rc._plotEl.listeners.click[0]({ pointerType: "mouse", clientX: xOf(2) });
+await tick();
+assert.equal(opened, "Day|day2");
+rc.disconnectedCallback();
+assert.throws(
+  () => G.normalise({ rows: "return [", series: [{ field: "x" }] }),
+  /rows doesn't read/,
+);
+assert.throws(
+  () => G.normalise({ series: [{ field: "x" }] }),
+  /needs an entity/,
+);
+assert.throws(
+  () =>
+    G.normalise({ rows: "return []", series: [{ field: "x", type: "band" }] }),
+  /a band needs/,
+);
+
+// ── at a glance ──────────────────────────────────────────────────────────────
+const hrs24 = (f) => Array.from({ length: 24 }, (_, i) => f(i));
+const cov = C.coverage({
+  y: hrs24((i) => (i >= 9 && i < 17 ? 2 : 0)),
+  h: hrs24((i) => (i === 5 ? null : 0.5)),
+  i: hrs24((i) => (i === 19 ? 0.4 : 0)),
+  e: hrs24((i) => (i >= 9 && i < 17 ? 1 : 0)),
+  bc: hrs24((i) => (i >= 9 && i < 17 ? 0.5 : 0)),
+  bd: hrs24((i) => (i < 9 || i >= 17 ? (i === 19 ? 0.1 : 0.5) : 0)),
+});
+assert.equal(cov.cells[5], null, "an unknown hour stays unknown");
+assert.equal(cov.known, 23);
+assert.equal(cov.free, 22, "every hour but 19:00 ran without the grid");
+assert.ok(close(cov.cells[12].s2h, 0.5) && cov.cells[12].net > 0);
+assert.ok(close(cov.cells[19].g2h, 0.4) && close(cov.cells[19].b2h, 0.1));
+const cs = C.coverageSvg(cov);
+assert.ok(cs.startsWith("<svg") && !/NaN|undefined/.test(cs));
+assert.ok(
+  cs.includes("19:00 · 0.50 kWh used: 0 % solar, 20 % battery, 80 % grid"),
+);
+const cal = C.calendarSvg(
+  [
+    { d: "2026-11-01", v: 0.9, tip: "a" },
+    { d: "2026-11-02", v: null },
+    { d: "2026-11-03", v: 0.2, today: true },
+  ],
+  { tap: true },
+);
+assert.ok(cal.includes('data-d="2026-11-01"') && !/NaN/.test(cal));
+// 1 November 2026 is a Sunday: the last column of the first row
+assert.ok(/<rect x="240" y="0"/.test(cal), "weeks start on Monday");
+assert.ok(/<rect x="0" y="40"/.test(cal), "Monday starts the next row");
+const heat = C.heatSvg([
+  [0, 0.5, null],
+  [1, null, 0.25],
+]);
+assert.equal((heat.match(/<rect /g) || []).length, 6);
+
+// a click before anything is drawn does nothing
+const early = new G.Card();
+early.connectedCallback();
+early.setConfig({
+  span: "1d",
+  tap: "return 1",
+  series: [{ entity: "sensor.a" }],
+});
+early._mouse = true;
+early._plotEl.listeners.click[0]({ pointerType: "mouse", clientX: 10 });
+early.disconnectedCallback();
+// a note under the chart, from its series by name
+const nc = new G.Card();
+nc.connectedCallback();
+nc.setConfig({
+  span: "1d",
+  start: "day",
+  offset: "-1d",
+  note: "return 'Peak ' + Math.max(...series.A.map((p) => p[1]));",
+  series: [
+    {
+      name: "A",
+      data: "return [[start.getTime() + 36e5, 2], [start.getTime() + 72e5, 5]]",
+    },
+  ],
+});
+nc.hass = hass;
+await tick();
+await tick();
+assert.equal(nc._noteEl.textContent, "Peak 5");
+nc.disconnectedCallback();
+
 console.log("ok");
 process.exit(0);

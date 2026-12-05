@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- Solar charts take `rows` from one function for several series (`field`), a `band` type for a usual range, legend `group`s, a `tap` that opens a day or month on the History page (a click, or a second tap on the same bar), and a `note` under the chart.
+- Drawing helpers for an at-a-glance tile: what the home ran on hour by hour, a calendar of days, and an hour-by-week heatmap (`SolarGraph.core`).
+- `SolarPeriod.profile` gives the usual range, solar used directly and the same period a year earlier, and the hourly data now keeps export and battery charge and discharge.
+
 ## [0.34.0] - 2026-12-04
 
 ### Added

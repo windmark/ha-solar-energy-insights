@@ -500,6 +500,12 @@ series:
 | series `align`, `bucket`                           | Where a function's points sit in their bar: `start`, `end` or the middle.                                                                                                              |
 | series `hidden`, `legend`                          | Start hidden, or leave it out of the legend.                                                                                                                                           |
 | series `show`                                      | `false` leaves the series out, for templates that switch series.                                                                                                                       |
+| `rows`                                             | A function body given `hass`, `start`, `end` and `ctx`, returning rows `[{ t, … }]`; series then take a `field` of them. One request feeds many series.                                |
+| series `field`                                     | The row key a series draws; a band takes two, `[low, high]`.                                                                                                                           |
+| series type `band`                                 | The area between a low and a high line, like a usual range; `data` returns `[time, low, high]`.                                                                                        |
+| series `group`                                     | Series with the same group share one legend entry and show and hide together.                                                                                                          |
+| `tap`, `tap_hint`                                  | A function body given `hass`, `t`, `row` and `ctx`, run on a mouse click or a second tap on the same bar; `ctx.open("Day", "2026-11-04")` opens that period on the History page.       |
+| `note`                                             | A function body given `hass` and `series` (points by name), returning a line of text shown under the chart.                                                                            |
 
 Theme variables `--sei-chart-axis`, `--sei-chart-grid`, `--sei-chart-now` and
 `--sei-chart-tip` change its colours. The chart is its own script,
@@ -589,12 +595,15 @@ plan.
 ### History by week, month and year
 
 The shipped script also provides `window.SolarPeriod`, for button-card and
-apexcharts cards on a history page. Create two helpers: a dropdown
+chart cards on a history page. Create two helpers: a dropdown
 `input_select.solar_history_period` with `Day`, `Week`, `Month` and `Year`, and a
 date `input_datetime.solar_day`. `SolarPeriod.view(hass, states, this)` returns the
 selected period's totals with the previous period and the same period last year;
-`SolarPeriod.series(hass, key)` and `SolarPeriod.profile(hass, key)` feed
-apexcharts' `data_generator`. Pass a typical year, kWh per month, with
+`SolarPeriod.series(hass, key)` and `SolarPeriod.profile(hass, key, opts)` feed
+a chart's `data`: the profile is the period's typical day, per hour, for any key
+with hours (`y`, `h`, `i`, `e`, `bc`, `bd`, strings) or `direct` (solar the home
+used the hour it was made); `opts.stat` `lo` or `hi` gives the usual range, and
+`opts.back: 1` the same period a year earlier. Pass a typical year, kWh per month, with
 `SolarPeriod.setTypical([...])` to compare a year with it. To value days in €, pass the
 price entities (ct/kWh) with `SolarPeriod.setPrices({ buy, sell, buyDefault,
 sellDefault })`: each day then carries `v` (€ saved), `va` (not bought), `ve` (fed

@@ -4891,7 +4891,7 @@
   /** Hourly statistics into day rows { 'YYYY-MM-DD': {k: kWh, pk: kW} } and hour
       arrays { 'YYYY-MM-DD': {k: [24]} }, first id with data per key, counter jumps
       dropped (SolarDash.plausible). */
-  const HOURLY = ["y", "h", "i", "p1", "p2", "p3"];
+  const HOURLY = ["y", "h", "i", "e", "bc", "bd", "p1", "p2", "p3"];
   function parseHours(r, I) {
     const rows = {},
       hours = {};
@@ -5628,30 +5628,62 @@
   }
 
   /** Typical day: average kW per hour over the elapsed days (completed days only if there are any). */
-  async function profile(hass, key) {
+  /* The period's typical day, per hour: [[t, v]] with t at today's hour:30.
+     key: a row key with hours (y, h, i, e, bc, bd, p1…), or "direct", the solar
+     the home used the hour it was made (the smaller of y and h, hour by hour).
+     opts.stat: "mean" (default), "lo" or "hi" (the 10th and 90th percentile of
+     the days, the usual range); opts.back: years back (1: the same period last
+     year). Today is left out while it's running. */
+  async function profile(hass, key, opts) {
+    const o = opts || {};
     const S = sel(hass.states);
     if (S.P === "Day") return [];
-    const H = await hoursAsync(hass, S.start, S.upto);
+    const back = +o.back || 0;
+    const shift = (d) =>
+      back
+        ? `${+d.slice(0, 4) - back}${d.slice(4)}`.replace(/-02-29$/, "-02-28")
+        : d;
+    const H = await hoursAsync(hass, shift(S.start), shift(S.upto));
     let days = Object.keys(H).sort();
     if (days.length > 1) days = days.filter((d) => d !== S.today);
+    const pick = (R, h) => {
+      if (key === "direct") {
+        const y = R.y ? R.y[h] : null,
+          u = R.h ? R.h[h] : null;
+        return y === null || y === undefined || u === null || u === undefined
+          ? null
+          : Math.min(Math.max(y, 0), Math.max(u, 0));
+      }
+      return R[key] ? R[key][h] : null;
+    };
+    const stat = o.stat || "mean";
     const out = [],
       base = new Date();
     base.setHours(0, 0, 0, 0);
     for (let h = 0; h < 24; h++) {
-      let s = 0,
-        n = 0;
+      const vals = [];
       days.forEach((d) => {
-        const R = H[d] || {};
-        const v =
-          key === "y" ? (R.y ? R.y[h] : null) : R[key] ? R[key][h] : null;
-        if (v !== null && v !== undefined) {
-          s += v;
-          n++;
-        }
+        const v = pick(H[d] || {}, h);
+        if (v !== null && v !== undefined) vals.push(v);
       });
+      let v = null;
+      if (vals.length) {
+        if (stat === "mean") v = vals.reduce((a, x) => a + x, 0) / vals.length;
+        else {
+          vals.sort((a, b) => a - b);
+          const q = stat === "lo" ? 0.1 : 0.9;
+          v =
+            vals[
+              Math.min(
+                vals.length - 1,
+                Math.max(0, Math.round(q * (vals.length - 1))),
+              )
+            ];
+        }
+      }
       const t = new Date(base);
       t.setHours(h, 30, 0, 0);
-      out.push([t.getTime(), n ? r2(s / n) : null]);
+      out.push([t.getTime(), v === null ? null : r2(v)]);
     }
     return out;
   }

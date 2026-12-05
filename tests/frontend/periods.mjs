@@ -313,4 +313,39 @@ const typ = await SP.series(hass, "fc");
 check("a typical year, one point a month", typ.length === 12);
 check("the typical year is kept", SP.typical[11] === 12);
 
+const near2 = (a, b) => Math.abs(a - b) < 0.006;
+// The typical day: solar, the home, what was used directly, the usual range, a year back
+show("Week", lastWeek.start);
+const prY = await SP.profile(hass, "y");
+check("a typical day has 24 hours", prY.length === 24);
+check("solar per hour", near2(prY[10][1], 10 / 24));
+const prD = await SP.profile(hass, "direct");
+check(
+  "used directly: the smaller of solar and home each hour",
+  near2(prD[10][1], 8 / 24),
+);
+const prE = await SP.profile(hass, "e");
+check("export is kept by the hour", near2(prE[10][1], 3 / 24));
+const lo = await SP.profile(hass, "y", { stat: "lo" }),
+  hi = await SP.profile(hass, "y", { stat: "hi" });
+check(
+  "the usual range holds the mean",
+  lo[10][1] <= prY[10][1] && hi[10][1] >= prY[10][1],
+);
+const ly = await SP.profile(hass, "h", { back: 1 });
+check("the same week a year earlier", near2(ly[10][1], 8 / 24));
+check(
+  "hours a year back were asked for",
+  asked.some(
+    (q) =>
+      q.period === "hour" &&
+      q.start_time.startsWith(String(+lastWeek.start.slice(0, 4) - 1)),
+  ),
+);
+show("Day", TODAY);
+check(
+  "no typical day for a single day",
+  (await SP.profile(hass, "y")).length === 0,
+);
+
 console.log("ok");
