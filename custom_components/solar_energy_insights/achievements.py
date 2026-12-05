@@ -244,14 +244,12 @@ class Achievements:
             self._built_for = None
             self._computed_key = None
         if self._built_for != today or not memory.facts:
-            first = date.fromisoformat(min(memory.facts)) if memory.facts else None
-            start_day = (
-                today - timedelta(days=BACKFILL_DAYS)
-                if first is None
-                else today - timedelta(days=REBUILD_DAYS + 1)
+            build_from = today - timedelta(
+                days=REBUILD_DAYS + 1 if memory.facts else BACKFILL_DAYS
             )
-            # At least a month, to learn the load spikes' share from.
-            start_day = min(start_day, today - timedelta(days=SPIKE_DAYS))
+            # At least a month to learn the load spikes' share from, though only
+            # the last few days are built again.
+            start_day = min(build_from, today - timedelta(days=SPIKE_DAYS))
             start = datetime.combine(start_day, datetime.min.time(), self.c.tz)
             series, lows = await self._series(start, now)
             self.spike_share, self.spike_hours = learn_spike_share(
@@ -260,7 +258,7 @@ class Achievements:
             self.trickle_kwh, _ = learn_trickle(
                 series.imported, series.soc_min, battery.floor_pct
             )
-            day = start_day
+            day = build_from
             while day < today:
                 closed = build(
                     day,

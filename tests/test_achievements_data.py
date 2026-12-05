@@ -2,16 +2,24 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 import pytest
+from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import Event, HomeAssistant
 from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
 from custom_components.solar_energy_insights import const
 from custom_components.solar_energy_insights.achievements import FACTS_VERSION
-from tests.common import recent, record_energy, set_states, setup_entry
+from tests.common import (
+    DAY,
+    local,
+    recent,
+    record_energy,
+    set_states,
+    setup_entry,
+)
 from tests.test_achievements import (
     EXPORT,
     IMPORT,
@@ -89,6 +97,29 @@ async def test_stored_facts_from_an_older_version_are_rebuilt_quietly(
     assert memory.facts_version == FACTS_VERSION
     assert memory.facts[FIRST.isoformat()]["solar_kwh"] < 50
     assert events == []
+
+
+async def test_each_new_day_rebuilds_only_the_last_few_days(
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Older days keep what they were built with, such as the five-minute
+    time the battery filled, which the recorder no longer has."""
+    await history(home, DAYS)
+    set_states(home)
+    entry = await setup_entry(home, ON)
+    memory = entry.runtime_data.memory.memory
+    older = (DAY - timedelta(days=10)).isoformat()
+    recent_day = (DAY - timedelta(days=2)).isoformat()
+    memory.facts[older]["full_at"] = local(DAY - timedelta(days=10), 11, 35).isoformat()
+    memory.facts[recent_day]["house_kwh"] = 0.0
+
+    freezer.move_to(local(DAY + timedelta(days=1), 9))
+    await entry.runtime_data.async_refresh_history()
+
+    assert memory.facts[older]["full_at"].startswith(
+        (DAY - timedelta(days=10)).isoformat() + "T11:35"
+    )
+    assert memory.facts[recent_day]["house_kwh"] > 0
 
 
 async def test_load_spikes_are_learned_and_allowed(
