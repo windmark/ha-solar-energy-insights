@@ -88,6 +88,7 @@ class Achievements:
         self.trophies: Trophies | None = None
         self.live: DayFacts | None = None
         self._built_for: date | None = None
+        self._night_for: date | None = None
         self.view: dict[str, Any] | None = None
         self._computed_key: tuple[Any, ...] | None = None
         # The array's clear-sky yield by day, for the array it was worked out for.
@@ -220,6 +221,20 @@ class Achievements:
             return None
         return Evening(day, before, sunrise, min(night))
 
+    def _night_ended(self, today: date, now: datetime) -> bool:
+        """Once, after this morning's sunrise, if yesterday's facts were built
+        before its night was over: the night's results needn't wait a day."""
+        if self._night_for == today:
+            return False
+        yesterday = self.memory.facts.get((today - timedelta(days=1)).isoformat())
+        if yesterday is None or "night_lasted" in yesterday:
+            return False
+        sunrise = get_astral_event_date(self.c.hass, "sunrise", today)
+        if sunrise is None or sunrise > now:
+            return False
+        self._night_for = today
+        return True
+
     def _forecast(self, day: date) -> float | None:
         slots = self.memory.forecasts.get(day.isoformat())
         if not slots:
@@ -276,7 +291,7 @@ class Achievements:
             memory.announced = None
             memory.facts_version = FACTS_VERSION
             self._computed_key = None
-        if self._built_for != today or rebuild_all:
+        if self._built_for != today or rebuild_all or self._night_ended(today, now):
             build_from = today - timedelta(
                 days=BACKFILL_DAYS if rebuild_all else REBUILD_DAYS + 1
             )

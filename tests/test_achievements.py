@@ -188,6 +188,25 @@ async def test_a_record_moving_back_to_an_older_day_is_not_news(
     assert [e.data for e in events if e.data["kind"] == "record"] == []
 
 
+async def test_last_nights_result_comes_the_same_morning(
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    await history(home, recent(40))
+    await record_battery(home, [DAY], draining)
+    freezer.move_to(local(DAY, 0, 10))
+    set_states(home)
+    entry = await setup_entry(home, ON)
+    facts = entry.runtime_data.memory.memory.facts
+    yesterday = (DAY - timedelta(days=1)).isoformat()
+    # Built at midnight, before the night was over.
+    assert "night_lasted" not in facts[yesterday]
+
+    freezer.move_to(local(DAY, 9))
+    await entry.runtime_data.async_refresh_history()
+
+    assert "night_lasted" in facts[yesterday]
+
+
 async def test_a_month_is_recapped_once_it_closes(
     home: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
