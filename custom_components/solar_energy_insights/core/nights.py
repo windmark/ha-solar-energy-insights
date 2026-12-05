@@ -159,11 +159,16 @@ def recent_use(
 
 
 def typical(use: HourlyUse, tz: tzinfo) -> Rate:
-    """The median load at each clock hour, for questions about the day ahead."""
+    """The median load at each clock hour, for questions about the day ahead.
+
+    An hour never seen (a new install knows only today's hours so far) takes the
+    median of all hours: a house doesn't stop using power then.
+    """
     by_hour = typical_by_hour(use)
+    unseen = statistics.median(use.values()) if use else 0.0
 
     def rate(t: datetime) -> float:
-        return by_hour.get(t.astimezone(tz).hour, 0.0)
+        return by_hour.get(t.astimezone(tz).hour, unseen)
 
     return rate
 

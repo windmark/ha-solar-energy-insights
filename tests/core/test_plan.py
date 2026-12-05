@@ -88,6 +88,18 @@ def test_without_history_there_is_no_night_answer_yet() -> None:
     assert result.night is None
 
 
+def test_before_a_full_day_the_day_counts_the_hours_so_far() -> None:
+    """A new install knows a few hours of today: the house isn't using nothing."""
+    today = {(DAY, hour): 0.8 for hour in range(9)}
+
+    result = plan(inputs(9, 30, use=today))
+
+    assert result.night is None
+    assert result.day is not None
+    assert result.day.load_kwh > 0
+    assert all(load == pytest.approx(0.8) for _, _, load in result.day.slots)
+
+
 def test_the_best_window_is_where_the_sun_beats_the_house() -> None:
     window = plan(inputs(7, 50)).best_window
 

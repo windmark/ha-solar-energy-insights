@@ -502,8 +502,9 @@ def replay_night(i: PlanInputs) -> Night | None:
 def plan(i: PlanInputs) -> Plan:
     """Answer the questions for the moment in *i*."""
     days, weights = _days(i)
-    # The same recent days as the night, so the day and the night agree.
-    recent = recent_use(i.use, _today(i), [d.days_ago for d in days])
+    # The same recent days as the night, so the day and the night agree. With
+    # no full day yet, today's hours so far are better than a house using nothing.
+    recent = recent_use(i.use, _today(i), [d.days_ago for d in days]) if days else i.use
     load = _house(i, typical(recent, i.tz))
     charge, surplus, expected, cloudy = _charge(i, load)
     sun = _sun(i.pv, Quantile.P50)
