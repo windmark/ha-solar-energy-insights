@@ -60,17 +60,28 @@ _LOGGER = logging.getLogger(__name__)
 # Raise when the same history would give different facts: they are rebuilt
 # quietly. 2: counter jumps dropped. 3: no cycle counts. 4: load spikes.
 # 5: the inverter's trickle excused, and the day judged from sunrise.
-FACTS_VERSION = 5
+# 6: whether the house's hours were all there.
+FACTS_VERSION = 6
 SPIKE_DAYS = 30
+SOURCES = (
+    CONF_HOUSE_ENERGY,
+    CONF_SOLAR_ENERGY,
+    CONF_GRID_IMPORT_ENERGY,
+    CONF_GRID_EXPORT_ENERGY,
+    CONF_BATTERY_SOC,
+    CONF_SOLAR_POWER,
+)
 # Raise when the same history would earn different tiers: the room is then
 # taken as it stands, without announcing it again. 2: ladders and editions.
-RULES_VERSION = 2
+# 3: Photo finish measured above the margin a night needs to have lasted, and
+# a missing day breaks an off-grid week.
+RULES_VERSION = 3
 
 
 class Achievements:
     """Keeps the day facts current and the trophy room computed."""
 
-    # None until learned.
+    # 0 until learned.
     spike_share: float = 0.0
     trickle_kwh: float = 0.0
     spike_hours: int = 0
@@ -80,6 +91,7 @@ class Achievements:
         self.trophies: Trophies | None = None
         self.live: DayFacts | None = None
         self._built_for: date | None = None
+        self._night_for: date | None = None
         self.view: dict[str, Any] | None = None
         self._computed_key: tuple[Any, ...] | None = None
         # The array's clear-sky yield by day, for the array it was worked out for.
@@ -99,6 +111,10 @@ class Achievements:
             key
         )
         return str(value) if value else None
+
+    def _sources(self) -> list[str]:
+        """The counters and sensors the facts are built from."""
+        return sorted(e for key in SOURCES if (e := self._entity(key)))
 
     async def _series(
         self, start: datetime, end: datetime
@@ -208,6 +224,20 @@ class Achievements:
             return None
         return Evening(day, before, sunrise, min(night))
 
+    def _night_ended(self, today: date, now: datetime) -> bool:
+        """Once, after this morning's sunrise, if yesterday's facts were built
+        before its night was over: the night's results needn't wait a day."""
+        if self._night_for == today:
+            return False
+        yesterday = self.memory.facts.get((today - timedelta(days=1)).isoformat())
+        if yesterday is None or "night_lasted" in yesterday:
+            return False
+        sunrise = get_astral_event_date(self.c.hass, "sunrise", today)
+        if sunrise is None or sunrise > now:
+            return False
+        self._night_for = today
+        return True
+
     def _forecast(self, day: date) -> float | None:
         slots = self.memory.forecasts.get(day.isoformat())
         if not slots:
@@ -224,6 +254,19 @@ class Achievements:
             said["outlook"] = night["outlook"]
         return said
 
+    def _remembered(self, day: date) -> dict[str, Any]:
+        """The morning's forecast and the plan's answers for *day*. Memory
+        keeps them 90 days; after that, the day's stored facts still have them."""
+        forecast, said = self._forecast(day), self._said(day)
+        kept = self.memory.facts.get(day.isoformat(), {})
+        if forecast is None:
+            forecast = kept.get("forecast_kwh")
+        if "full_at" not in said and "said_full" in kept:
+            said["full_at"] = kept.get("said_full_at")
+        if "outlook" not in said and kept.get("said_outlook"):
+            said["outlook"] = kept["said_outlook"]
+        return {"forecast_kwh": forecast, "said": said}
+
     async def async_update(self) -> None:
         """Called with each history read: closes days, sets and judges quests,
         computes the room and announces what is new."""
@@ -237,21 +280,29 @@ class Achievements:
         except UpdateFailed:
             return
         memory = self.memory
+        rebuild_all = not memory.facts
+        if memory.facts_from is None:
+            memory.facts_from = self._sources()
+        if memory.facts_from != self._sources():
+            # A counter added (or removed): its whole history goes into the facts.
+            rebuild_all = True
+            memory.facts_from = self._sources()
         if memory.facts_version != FACTS_VERSION:
-            memory.facts.clear()
+            # Rebuilt over the old facts, which keep what the recorder and
+            # memory no longer have: older days, forecasts and answers.
+            rebuild_all = True
             memory.announced = None
             memory.facts_version = FACTS_VERSION
-            self._built_for = None
             self._computed_key = None
-        if self._built_for != today or not memory.facts:
-            first = date.fromisoformat(min(memory.facts)) if memory.facts else None
-            start_day = (
-                today - timedelta(days=BACKFILL_DAYS)
-                if first is None
-                else today - timedelta(days=REBUILD_DAYS + 1)
+        if self._built_for != today or rebuild_all or self._night_ended(today, now):
+            build_from = today - timedelta(
+                days=BACKFILL_DAYS if rebuild_all else REBUILD_DAYS + 1
             )
-            # At least a month, to learn the load spikes' share from.
-            start_day = min(start_day, today - timedelta(days=SPIKE_DAYS))
+            if rebuild_all and memory.facts:
+                build_from = min(build_from, date.fromisoformat(min(memory.facts)))
+            # At least a month to learn the load spikes' share from, though only
+            # the last few days are built again.
+            start_day = min(build_from, today - timedelta(days=SPIKE_DAYS))
             start = datetime.combine(start_day, datetime.min.time(), self.c.tz)
             series, lows = await self._series(start, now)
             self.spike_share, self.spike_hours = learn_spike_share(
@@ -260,7 +311,7 @@ class Achievements:
             self.trickle_kwh, _ = learn_trickle(
                 series.imported, series.soc_min, battery.floor_pct
             )
-            day = start_day
+            day = build_from
             while day < today:
                 closed = build(
                     day,
@@ -270,8 +321,7 @@ class Achievements:
                     floor_pct=battery.floor_pct,
                     capacity_kwh=battery.capacity_kwh,
                     evening=self._evening(day, lows),
-                    forecast_kwh=self._forecast(day),
-                    said=self._said(day),
+                    **self._remembered(day),
                     spike_share=self.spike_share,
                     trickle_kwh=self.trickle_kwh,
                     sunrise_hour=self._sunrise_hour(day),
@@ -310,7 +360,7 @@ class Achievements:
             kwp=array.kwp,
             relative_yield=array.relative_yield,
         )
-        self._judge_quests(history)
+        self._judge_quests(history, today)
         self._set_quests(history, profile, local)
         quests = self._quests()
         key = (
@@ -329,7 +379,7 @@ class Achievements:
             self.trophies = trophies
             self._computed_key = key
             self._announce(trophies)
-        self.view = self.as_dict()
+        self.view = self.as_dict(history)
 
     async def _learn_clear_sky(self, array: Array, days: list[date]) -> None:
         """What a clear sky would have given each day, for the array as it is
@@ -359,16 +409,23 @@ class Achievements:
             for raw in sorted(
                 self.memory.quests.values(), key=lambda q: (q["day"], q["id"])
             )
+            if not raw.get("expired")
         ]
 
-    def _judge_quests(self, facts: list[DayFacts]) -> None:
+    def _judge_quests(self, facts: list[DayFacts], today: date) -> None:
         """Judges the quests whose days have closed, before new ones are set:
-        their results decide the quest level."""
+        their results decide the quest level. One that still can't be judged
+        once its days are no longer rebuilt never will be (a night that was
+        never known): it expires, without XP or a change of level."""
+        expired = today - timedelta(days=REBUILD_DAYS + 1)
         for quest in self._quests():
             if quest.result is not None:
                 continue
             result = quest_rules.judge(quest, facts, self.c.tz)
-            if result is not None:
+            if result is None and quest.until < expired:
+                self.memory.quests[quest.id]["expired"] = True
+                self.c.memory.async_save_later()
+            elif result is not None:
                 self.memory.quests[quest.id] = {
                     **self.memory.quests[quest.id],
                     "result": result,
@@ -437,12 +494,15 @@ class Achievements:
             # Whether the clear sky was known: badges ranked by it change when
             # the array's planes come or go.
             "sky": self._clear_for is not None,
+            # Badges and records a new counter brings are already earned.
+            "sources": self._sources(),
             "level": t.level.level,
             "tiers": {b.badge.id: b.tier for b in t.badges},
             "crowns": {b.badge.id: b.crowns for b in t.badges if b.crowns},
             "records": {r.id: r.day.isoformat() for r in t.records},
             "quests": sorted(q.id for q in t.quests if q.result),
-            "months": [m.month for m in t.months],
+            # Only closed months: the running one is recapped once it closes.
+            "months": [m.month for m in t.months[:-1]],
         }
         before = memory.announced
         memory.announced = moments.remember(before, state)
@@ -451,9 +511,10 @@ class Achievements:
             before is None
             or before.get("rules") != RULES_VERSION
             or before.get("sky", state["sky"]) != state["sky"]
+            or before.get("sources", state["sources"]) != state["sources"]
         ):
-            # The first replay of history, of new rules, or with or without
-            # the clear sky: everything is already earned.
+            # The first replay of history, of new rules, with or without the
+            # clear sky, or with other counters: everything is already earned.
             return
         since = t.scores[0][0] if t.scores else None
         found: list[dict[str, Any]] = []
@@ -469,10 +530,12 @@ class Achievements:
             for b in t.badges
             if b.crowns > before.get("crowns", {}).get(b.badge.id, 0)
         ]
+        # Only a record set on a later day: a rebuild can move one back to an
+        # older day, which is no news.
         found += [
             moments.record(r, since)
             for r in t.records
-            if before.get("records", {}).get(r.id) != r.day.isoformat()
+            if r.day.isoformat() > before.get("records", {}).get(r.id, "")
         ]
         found += [
             moments.quest(q, t.quest_level, quest_rules.MAX_LEVEL)
@@ -499,7 +562,8 @@ class Achievements:
             [*moments.stamp(found, now), *memory.moments], now
         )
 
-    def as_dict(self) -> dict[str, Any] | None:
+    def as_dict(self, history: list[DayFacts]) -> dict[str, Any] | None:
+        """The view, from the day facts just read (*history*)."""
         if self.trophies is None:
             return None
         today = dt_util.as_local(dt_util.utcnow()).date()
@@ -510,7 +574,6 @@ class Achievements:
             self.c.battery(as_reported=True).floor_pct,
             (self.c.price, self.c.feed_in),
         )
-        history = [DayFacts.from_dict(v) for _, v in sorted(self.memory.facts.items())]
         earned = [
             (b.badge.name, on) for b in self.trophies.badges for on in b.earned_on
         ]

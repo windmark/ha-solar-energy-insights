@@ -4,7 +4,7 @@ A day's rule gives a grade: 0 when the day did not earn the badge, else the
 highest step of its ladder the day reached (1 to 3). A badge without a ladder
 gives 1 for an earning day. Tier k then needs a number of days at step k or
 above, so a badge gets harder as it climbs: Winter warrior wants one day at
-50 %, then five at 65 %, then ten at 80 %.
+80 %, then ten at 85 %, then thirty at 90 %.
 
 Thresholds that describe a good day are percentiles of the days *before* the
 one judged, so the whole history replays the same way and nothing peeks ahead.
@@ -190,7 +190,7 @@ def steps_met(value: float, bars: Sequence[float], lowest: bool = False) -> int:
 
 
 def at_least(value: Value, bars: tuple[float, float, float]) -> Grade:
-    """A ladder of fixed bars: 50 %, 65 %, 80 %."""
+    """A ladder of fixed bars, such as 80 %, 85 %, 90 %."""
 
     def grade(f: DayFacts, _c: Context) -> int | None:
         v = value(f)

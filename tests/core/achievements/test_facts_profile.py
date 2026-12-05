@@ -68,10 +68,11 @@ def test_a_day_is_reduced_to_its_facts() -> None:
 
 
 def test_five_minute_readings_place_full_to_the_minute() -> None:
-    fine = {at(DAY, 12, 0) + timedelta(minutes=5 * k): 95.0 + k for k in range(8)}
+    fine = {at(DAY, 0) + timedelta(minutes=5 * k): 50.0 for k in range(24 * 12)}
+    fine |= {at(DAY, 12, 0) + timedelta(minutes=5 * k): 95.0 + k for k in range(8)}
     series = Series(
         house=hours(lambda _h: 0.5),
-        soc_max=hours(lambda _h: 100.0),
+        soc_max=hours(lambda h: 100.0 if h >= 12 else 50.0),
         soc_min=hours(lambda _h: 50.0),
         soc_fine=fine,
     )
@@ -80,6 +81,23 @@ def test_five_minute_readings_place_full_to_the_minute() -> None:
 
     assert f is not None
     assert f.full_at == at(DAY, 12, 20)
+
+
+def test_five_minute_readings_from_part_of_a_day_leave_it_to_the_hours() -> None:
+    """The oldest five-minute day starts mid-afternoon: the battery that was
+    full at noon and dropped by then was still full that day."""
+    fine = {at(DAY, 15) + timedelta(minutes=5 * k): 80.0 for k in range(9 * 12)}
+    series = Series(
+        house=hours(lambda _h: 0.5),
+        soc_max=hours(lambda h: 100.0 if h == 12 else 80.0),
+        soc_min=hours(lambda _h: 50.0),
+        soc_fine=fine,
+    )
+
+    f = build(DAY, TZ, series)
+
+    assert f is not None
+    assert f.full_at == at(DAY, 12)
 
 
 def test_a_mostly_missing_day_is_no_day() -> None:
@@ -183,3 +201,17 @@ def test_the_dawn_survives_storage() -> None:
 
     assert f is not None
     assert DayFacts.from_dict(f.as_dict()) == f
+
+
+def test_a_day_missing_house_hours_is_no_thrifty_day() -> None:
+    spring = date(2026, 3, 29)
+    missing = Series(house={(DAY, h): 0.3 for h in range(23)})
+    clocks_forward = Series(house={(spring, h): 0.3 for h in range(24) if h != 2})
+
+    short = build(DAY, TZ, missing)
+    whole = build(spring, TZ, clocks_forward)
+
+    assert short is not None
+    assert whole is not None
+    assert short.whole_house_kwh is None
+    assert whole.whole_house_kwh == pytest.approx(6.9)

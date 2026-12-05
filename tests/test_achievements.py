@@ -13,6 +13,7 @@ from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
 from custom_components.solar_energy_insights import const
 from custom_components.solar_energy_insights.achievements import RULES_VERSION
+from custom_components.solar_energy_insights.core.achievements.quests import Quest
 from tests.common import (
     DAY,
     local,
@@ -85,7 +86,7 @@ async def test_switched_on_the_history_is_replayed_quietly(home: HomeAssistant) 
 
 
 async def test_new_rules_are_taken_as_they_stand_without_announcing(
-    home: HomeAssistant,
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     await history(home, recent(40))
     set_states(home)
@@ -95,10 +96,11 @@ async def test_new_rules_are_taken_as_they_stand_without_announcing(
     home.bus.async_listen(const.EVENT_ACHIEVEMENT, events.append)
     # As a version before ladders left it: no tier earned yet.
     achievements.memory.announced = {"level": 1, "tiers": {}, "records": {}}
-    achievements._computed_key = None
 
-    await achievements.async_update()
-    await home.async_block_till_done()
+    # The room is computed again with the next day.
+    freezer.move_to(local(DAY + timedelta(days=1), 0, 10))
+    async_fire_time_changed(home)
+    await home.async_block_till_done(wait_background_tasks=True)
 
     assert events == []
     assert achievements.memory.announced["rules"] == RULES_VERSION
@@ -167,6 +169,94 @@ async def test_a_new_record_is_announced_when_its_day_closes(
     assert all(m["at"] for m in shown)
 
 
+async def test_a_record_moving_back_to_an_older_day_is_not_news(
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    await history(home, recent(40))
+    set_states(home)
+    entry = await setup_entry(home, ON)
+    announced = entry.runtime_data.achievements.memory.announced
+    # As if a later day had held the record until a rebuild lowered it.
+    later = (DAY - timedelta(days=1)).isoformat()
+    assert announced["records"]["best_day"] < later
+    announced["records"]["best_day"] = later
+    events: list[Event] = []
+    home.bus.async_listen(const.EVENT_ACHIEVEMENT, events.append)
+
+    freezer.move_to(local(DAY + timedelta(days=1), 0, 10))
+    async_fire_time_changed(home)
+    await home.async_block_till_done(wait_background_tasks=True)
+
+    assert [e.data for e in events if e.data["kind"] == "record"] == []
+
+
+async def test_last_nights_result_comes_the_same_morning(
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    await history(home, recent(40))
+    await record_battery(home, [DAY], draining)
+    freezer.move_to(local(DAY, 0, 10))
+    set_states(home)
+    entry = await setup_entry(home, ON)
+    facts = entry.runtime_data.memory.memory.facts
+    yesterday = (DAY - timedelta(days=1)).isoformat()
+    # Built at midnight, before the night was over.
+    assert "night_lasted" not in facts[yesterday]
+
+    freezer.move_to(local(DAY, 9))
+    await entry.runtime_data.async_refresh_history()
+
+    assert "night_lasted" in facts[yesterday]
+
+
+async def test_a_month_is_recapped_once_it_closes(
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    may = [date(2026, 5, 1) + timedelta(days=n) for n in range(31)]
+    await history(home, may)
+    freezer.move_to(local(date(2026, 6, 1), 9))
+    set_states(home)
+    await setup_entry(home, ON)
+    events: list[Event] = []
+    home.bus.async_listen(const.EVENT_ACHIEVEMENT, events.append)
+
+    # June's first day closes: May is over.
+    await history(home, [date(2026, 6, 1)])
+    freezer.move_to(local(date(2026, 6, 2), 0, 10))
+    async_fire_time_changed(home)
+    await home.async_block_till_done(wait_background_tasks=True)
+
+    recaps = [e.data for e in events if e.data["kind"] == "recap"]
+    assert [r["month"] for r in recaps] == ["2026-05"]
+
+
+async def test_a_quest_that_can_never_be_judged_expires(
+    home: HomeAssistant,
+) -> None:
+    await history(home, recent(40))
+    set_states(home)
+    entry = await setup_entry(home, ON)
+    # Set for a day the recorder holds nothing for.
+    lost = DAY - timedelta(days=60)
+    entry.runtime_data.memory.memory.quests[f"fill-{lost}"] = Quest(
+        f"fill-{lost}",
+        lost,
+        "fill_before",
+        "Fill the battery before 11:00",
+        660,
+        50,
+        lost,
+    ).as_dict()
+
+    await entry.runtime_data.async_refresh_history()
+    await entry.runtime_data.async_refresh()
+
+    assert state(home, f"sensor.{PREFIX}quest") != "Fill the battery before 11:00"
+    quest = home.states.get(f"sensor.{PREFIX}quest")
+    assert quest is not None
+    assert all(r["met"] is not None for r in quest.attributes["recent"])
+
+
 async def test_a_quest_is_set_in_the_evening(
     home: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
@@ -184,3 +274,45 @@ async def test_a_quest_is_set_in_the_evening(
     sensor = home.states.get(f"sensor.{PREFIX}quest")
     assert sensor is not None
     assert sensor.attributes["level"] == 2
+
+
+async def test_a_restart_announces_nothing_new(home: HomeAssistant) -> None:
+    await history(home, recent(40))
+    set_states(home)
+    entry = await setup_entry(home, ON)
+    events: list[Event] = []
+    home.bus.async_listen(const.EVENT_ACHIEVEMENT, events.append)
+
+    await home.config_entries.async_reload(entry.entry_id)
+    await home.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.runtime_data.achievements.view is not None
+    assert events == []
+
+
+async def test_a_quest_set_in_the_evening_is_judged_when_its_day_closes(
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    await history(home, recent(40))
+    freezer.move_to(local(DAY, 20, 30))
+    set_states(home, soc=80)
+    entry = await setup_entry(home, ON)
+    quests = entry.runtime_data.memory.memory.quests
+    set_ids = set(quests)
+    assert set_ids
+    events: list[Event] = []
+    home.bus.async_listen(const.EVENT_ACHIEVEMENT, events.append)
+
+    # Its day, and the night before it, happen as usual and close.
+    tomorrow = DAY + timedelta(days=1)
+    await history(home, [DAY, tomorrow])
+    freezer.move_to(local(tomorrow + timedelta(days=1), 0, 10))
+    async_fire_time_changed(home)
+    await home.async_block_till_done(wait_background_tasks=True)
+
+    judged = {i: quests[i]["result"] for i in set_ids if not i.startswith("week-")}
+    assert judged
+    assert all(result is not None for result in judged.values())
+    met = [i for i, result in judged.items() if result]
+    announced = [e.data for e in events if e.data["kind"] == "quest"]
+    assert len(announced) == len(met)

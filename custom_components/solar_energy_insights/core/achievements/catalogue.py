@@ -13,6 +13,7 @@ from datetime import date
 
 import numpy as np
 
+from ..backtest import LASTED_ABOVE_FLOOR_PCT
 from .editions import window
 from .facts import DayFacts
 from .profile import (
@@ -25,6 +26,7 @@ from .profile import (
     days_from_summer_solstice,
     days_from_winter_solstice,
     is_equinox,
+    season_of,
 )
 from .rules import (
     Badge,
@@ -125,6 +127,9 @@ def _winter_week(f: DayFacts, c: Context) -> int | None:
     counted from the start of winter, so they don't overlap."""
     if f.self_sufficiency is None:
         return None
+    # Before looking for the window, which steps through the year day by day.
+    if season_of(f.day, c.profile.southern) != Season.WINTER:
+        return 0
     found = window("winter", f.day, c.profile.southern)
     if found is None or not found[0] <= f.day <= found[1]:
         return 0
@@ -218,7 +223,9 @@ def _photo_finish(f: DayFacts, c: Context) -> int | None:
         return None
     if not f.night_lasted or not c.profile.battery_kwh:
         return 0
-    spare = f.night_spare_kwh / c.profile.battery_kwh
+    # Above the margin a night needs to count as lasted: below it, it didn't.
+    margin = LASTED_ABOVE_FLOOR_PCT / 100
+    spare = f.night_spare_kwh / c.profile.battery_kwh - margin
     return steps_met(spare, (0.01, 0.005, 0.002), lowest=True)
 
 
@@ -250,11 +257,15 @@ def _groundhog(f: DayFacts, c: Context) -> bool | None:
 
 
 def _runs(holds: Holds, length: int) -> Count:
-    """Count separate runs of *length* days in a row."""
+    """Count separate runs of *length* days in a row. A missing day breaks a run."""
 
     def count(days: Sequence[DayFacts], _c: Context) -> float:
         runs = streak = 0
+        before: date | None = None
         for f in days:
+            if before is not None and (f.day - before).days != 1:
+                streak = 0
+            before = f.day
             if holds(f):
                 streak += 1
                 if streak == length:

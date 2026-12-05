@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Fixed
+
+- The monthly recap is announced once a month closes; it never was.
+- Days older than the last few keep what they were built with, such as the exact time the battery filled, instead of being rebuilt every day with today's settings.
+- Photo finish can be earned: the spare is measured above the 1 % a night needs to count as lasted.
+- An update that rebuilds the achievements keeps the saved forecasts and answers older than 90 days, and days older than 400.
+- A record that moves back to an older day after a rebuild is no longer announced as new.
+- A counter added later fills in its whole history, without announcing every badge and record it brings at once.
+- Last night's results (grid-free night quest, streak, night badges) count the same morning instead of a day later.
+- The oldest day the five-minute statistics keep no longer loses its full battery.
+- A badge between tiers shows its rarity.
+- "This season" in records is this year's season, and "yesterday: top X%" is only shown for yesterday.
+- A fill-the-battery quest is met on the share of similar days its level aims at, counting days that never filled; one most days never reach is not set.
+- A quest that can never be judged expires instead of staying open.
+- A missing day breaks an off-grid week.
+- A day with house hours missing can no longer be the thriftiest day.
+
 ## [0.38.0] - 2026-12-05
 
 ### Fixed

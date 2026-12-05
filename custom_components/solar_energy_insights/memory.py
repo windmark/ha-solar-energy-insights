@@ -40,6 +40,8 @@ class Memory:
     # What was announced in the last two days, with when, for the dashboard.
     moments: list[dict[str, Any]] = field(default_factory=list)
     facts_version: int = 0
+    # The counters the facts were built from; None if saved before it was kept.
+    facts_from: list[str] | None = None
 
     def prune(self, today: date) -> None:
         oldest = (today - timedelta(days=KEEP_DAYS)).isoformat()
@@ -57,6 +59,7 @@ class Memory:
             "announced": self.announced,
             "moments": self.moments,
             "facts_version": self.facts_version,
+            "facts_from": self.facts_from,
             "battery": self.battery,
             "evening": self.evening,
             "checkpoints": self.checkpoints,
@@ -77,6 +80,7 @@ class Memory:
             announced=data.get("announced"),
             moments=list(data.get("moments") or []),
             facts_version=int(data.get("facts_version") or 0),
+            facts_from=data.get("facts_from"),
             battery={k: float(v) for k, v in (data.get("battery") or {}).items()},
             evening=dict(data.get("evening") or {}),
             checkpoints=dict(data.get("checkpoints") or {}),

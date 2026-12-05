@@ -64,7 +64,7 @@ class Measure(NamedTuple):
 MEASURES: tuple[Measure, ...] = (
     Measure("best_day", lambda f: f.solar_kwh, True),
     Measure("self_sufficient", lambda f: f.self_sufficiency, True),
-    Measure("thriftiest", lambda f: f.house_kwh, False),
+    Measure("thriftiest", lambda f: f.whole_house_kwh, False),
 )
 
 

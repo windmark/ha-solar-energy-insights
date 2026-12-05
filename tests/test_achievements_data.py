@@ -2,16 +2,24 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 import pytest
+from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import Event, HomeAssistant
 from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
 from custom_components.solar_energy_insights import const
 from custom_components.solar_energy_insights.achievements import FACTS_VERSION
-from tests.common import recent, record_energy, set_states, setup_entry
+from tests.common import (
+    DAY,
+    local,
+    recent,
+    record_energy,
+    set_states,
+    setup_entry,
+)
 from tests.test_achievements import (
     EXPORT,
     IMPORT,
@@ -78,16 +86,68 @@ async def test_stored_facts_from_an_older_version_are_rebuilt_quietly(
     set_states(home)
     entry = await setup_entry(home, ON)
     memory = entry.runtime_data.memory.memory
-    # Facts saved by an older version, with a day that is wrong.
+    # Facts saved by an older version, with a day that is wrong, a day the
+    # recorder no longer has, and what memory has forgotten after 90 days.
     memory.facts_version = FACTS_VERSION - 1
-    memory.facts[FIRST.isoformat()]["solar_kwh"] = 11_671.0
+    first = memory.facts[FIRST.isoformat()]
+    first["solar_kwh"] = 11_671.0
+    first["forecast_kwh"] = 9.5
+    first["said_outlook"] = "lasts"
+    long_ago = {"day": "2024-03-01", "house_kwh": 9.0, "solar_kwh": 4.0}
+    memory.facts["2024-03-01"] = dict(long_ago)
     events: list[Event] = []
     home.bus.async_listen(const.EVENT_ACHIEVEMENT, events.append)
 
     await entry.runtime_data.async_refresh_history()
 
     assert memory.facts_version == FACTS_VERSION
-    assert memory.facts[FIRST.isoformat()]["solar_kwh"] < 50
+    rebuilt = memory.facts[FIRST.isoformat()]
+    assert rebuilt["solar_kwh"] < 50
+    assert rebuilt["forecast_kwh"] == 9.5
+    assert rebuilt["said_outlook"] == "lasts"
+    assert memory.facts["2024-03-01"] == long_ago
+    assert events == []
+
+
+async def test_each_new_day_rebuilds_only_the_last_few_days(
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Older days keep what they were built with, such as the five-minute
+    time the battery filled, which the recorder no longer has."""
+    await history(home, DAYS)
+    set_states(home)
+    entry = await setup_entry(home, ON)
+    memory = entry.runtime_data.memory.memory
+    older = (DAY - timedelta(days=10)).isoformat()
+    recent_day = (DAY - timedelta(days=2)).isoformat()
+    memory.facts[older]["full_at"] = local(DAY - timedelta(days=10), 11, 35).isoformat()
+    memory.facts[recent_day]["house_kwh"] = 0.0
+
+    freezer.move_to(local(DAY + timedelta(days=1), 9))
+    await entry.runtime_data.async_refresh_history()
+
+    assert memory.facts[older]["full_at"].startswith(
+        (DAY - timedelta(days=10)).isoformat() + "T11:35"
+    )
+    assert memory.facts[recent_day]["house_kwh"] > 0
+
+
+async def test_a_counter_added_later_fills_in_its_whole_history_quietly(
+    home: HomeAssistant,
+) -> None:
+    await history(home, DAYS)
+    set_states(home)
+    without_solar = {k: v for k, v in ON.items() if k != const.CONF_SOLAR_ENERGY}
+    entry = await setup_entry(home, without_solar)
+    assert "solar_kwh" not in entry.runtime_data.memory.memory.facts[FIRST.isoformat()]
+    events: list[Event] = []
+    home.bus.async_listen(const.EVENT_ACHIEVEMENT, events.append)
+
+    home.config_entries.async_update_entry(entry, options=ON)
+    await home.async_block_till_done(wait_background_tasks=True)
+
+    facts = entry.runtime_data.memory.memory.facts
+    assert facts[FIRST.isoformat()]["solar_kwh"] > 0
     assert events == []
 
 

@@ -262,7 +262,6 @@ def _badge(b: BadgeState, today: date, southern: bool) -> dict[str, Any]:
         "tier": b.tier,
         "tiers": list(badge.tiers),
         "unit": badge.unit,
-        "next_at": b.next_at,
         "rarity": b.rarity,
         "rarity_name": b.rarity_name,
         "last_earned": b.earned_on[-1].isoformat() if b.earned_on else None,
@@ -318,7 +317,6 @@ def _edition(b: BadgeState, today: date) -> dict[str, Any] | None:
         "until": now.end.isoformat(),
         "active": now.start <= today <= now.end,
         "crowned_on": now.crowned_on.isoformat() if now.crowned_on else None,
-        # The bar to beat: the edition before, if it was played in full.
         # The bar this edition plays to: earning days for a crown; None when
         # it can't earn one (see editions.to_beat).
         "beat": now.bar,

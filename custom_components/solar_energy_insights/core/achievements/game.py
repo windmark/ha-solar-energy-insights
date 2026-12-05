@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import date, tzinfo
+from datetime import date, timedelta, tzinfo
 
 import numpy as np
 
@@ -301,7 +301,7 @@ RECORDS: tuple[RecordRule, ...] = (
         "Thriftiest day",
         "mdi:leaf",
         "kWh",
-        lambda f, _: f.house_kwh if f.house_kwh > 0.5 else None,
+        lambda f, _: v if (v := f.whole_house_kwh) is not None and v > 0.5 else None,
         lowest=True,
     ),
 )
@@ -323,9 +323,18 @@ class Record:
     broken_on: list[date] = field(default_factory=list)
 
 
+def _season_start(day: date, southern: bool) -> date:
+    """The first day of the season *day* is in, this year."""
+    season = season_of(day, southern)
+    while season_of(day - timedelta(days=1), southern) == season:
+        day -= timedelta(days=1)
+    return day
+
+
 def records(facts: Sequence[DayFacts], tz: tzinfo, southern: bool) -> list[Record]:
     out = []
-    today_season = season_of(facts[-1].day, southern) if facts else None
+    # This season: since it began this year, not every year's same season.
+    season_start = _season_start(facts[-1].day, southern) if facts else None
     for rule in RECORDS:
         rows = [(f.day, v) for f in facts if (v := rule.value(f, tz)) is not None]
         if not rows:
@@ -342,16 +351,19 @@ def records(facts: Sequence[DayFacts], tz: tzinfo, southern: bool) -> list[Recor
                 best_day, best = day, v
                 broken.append(day)
         season_rows = [
-            (d, v) for d, v in rows if season_of(d, southern) == today_season
+            (d, v) for d, v in rows if season_start is not None and d >= season_start
         ]
         season = None
         for d, v in season_rows:
             if season is None or better(v, season[1]):
                 season = (d, v)
-        last = rows[-1][1]
+        last_day, last = rows[-1]
         # The latest day's place: the share of days at least as good, so 2 means
-        # "top 2 % of your days".
+        # "top 2 % of your days". Only if it is the latest day there is.
         as_good = sum(1 for _, v in rows if (v <= last if rule.lowest else v >= last))
+        top_pct = (
+            round(as_good / len(rows) * 100, 1) if last_day == facts[-1].day else None
+        )
         out.append(
             Record(
                 rule.id,
@@ -362,7 +374,7 @@ def records(facts: Sequence[DayFacts], tz: tzinfo, southern: bool) -> list[Recor
                 best_day,
                 season[1] if season else None,
                 season[0] if season else None,
-                last_top_pct=round(as_good / len(rows) * 100, 1),
+                last_top_pct=top_pct,
                 broken_on=broken,
             )
         )

@@ -7,9 +7,12 @@ from datetime import date, datetime, timedelta
 
 from custom_components.solar_energy_insights.core.achievements.badges import (
     CATALOGUE,
+    BadgeState,
     evaluate,
 )
 from custom_components.solar_energy_insights.core.achievements.facts import (
+    Series,
+    build,
     with_stretches,
 )
 from custom_components.solar_energy_insights.core.achievements.profile import profile_of
@@ -18,8 +21,9 @@ from custom_components.solar_energy_insights.core.achievements.rules import (
     Memo,
     run,
 )
+from custom_components.solar_energy_insights.core.backtest import Evening
 from tests.core.achievements.homes import home, without
-from tests.core.helpers import TZ
+from tests.core.helpers import TZ, at
 
 END = date(2026, 10, 31)
 BERLIN, SYDNEY = 52.5, -33.9
@@ -112,8 +116,22 @@ def test_thresholds_never_peek_at_later_days() -> None:
 
 
 def test_hidden_badges_keep_their_name_until_earned_and_are_rare() -> None:
+    """A night that lasted down to 1.1 % above a 5 % reserve: the closest a
+    night can come and still count as lasted."""
     days = home(200, END)
-    lucky = replace(days[-1], night_lasted=True, night_spare_kwh=0.01)
+    last = days[-1].day
+    night = build(
+        last,
+        TZ,
+        Series(house={(last, h): 0.4 for h in range(24)}),
+        floor_pct=5.0,
+        capacity_kwh=10.0,
+        evening=Evening(last, 80.0, at(last + timedelta(days=1), 7), 6.1),
+    )
+    assert night is not None
+    lucky = replace(
+        days[-1], night_lasted=night.night_lasted, night_spare_kwh=night.night_spare_kwh
+    )
 
     got, _ = states([*days[:-1], lucky])
 
@@ -376,3 +394,19 @@ def test_an_unchanged_home_is_rarely_crowned_by_the_weather() -> None:
     # Badges ranked against your own days are never crowned.
     for badge_id in ("low_sun_hero", "early_bird", "midsummer"):
         assert got[badge_id].crowns == 0
+
+
+def test_an_earned_badge_keeps_its_rarity_before_the_next_tier() -> None:
+    bronze = BadgeState(CATALOGUE[0], 0, 1, 5, 0.05, earned_on=(END,), tier_days=(END,))
+    none_yet = replace(bronze, count=0, tier=0, earned_on=(), tier_days=())
+
+    assert bronze.rarity_name == "rare"
+    assert none_yet.rarity_name is None
+
+
+def test_a_missing_day_breaks_an_off_grid_week() -> None:
+    off_grid = [replace(f, import_kwh=0.0) for f in home(60, END)]
+    gappy = [f for k, f in enumerate(off_grid) if k % 4]
+
+    assert states(off_grid)[0]["off_grid_week"].count > 0
+    assert states(gappy)[0]["off_grid_week"].count == 0

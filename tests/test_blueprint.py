@@ -3,6 +3,7 @@ automation once its inputs are filled in."""
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,6 +15,7 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util.yaml import load_yaml_dict
 
 from custom_components.solar_energy_insights import const
+from custom_components.solar_energy_insights.core.achievements import moments
 
 BLUEPRINT = (
     Path(__file__).parent.parent
@@ -36,17 +38,26 @@ def test_the_blueprint_is_valid_and_listens_for_achievements() -> None:
     assert bp.data["triggers"][0]["event_type"] == const.EVENT_ACHIEVEMENT
 
 
+def announced_kinds() -> set[str]:
+    """Every "kind" a moment in moments.py is made with."""
+    tree = ast.parse(Path(moments.__file__).read_text())
+    return {
+        str(value.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Dict)
+        for key, value in zip(node.keys, node.values, strict=True)
+        if isinstance(key, ast.Constant)
+        and key.value == "kind"
+        and isinstance(value, ast.Constant)
+    }
+
+
 def test_it_offers_every_kind_the_integration_announces() -> None:
     options = blueprint().inputs["kinds"]["selector"]["select"]["options"]
 
-    assert {o["value"] for o in options} == {
-        "level",
-        "badge",
-        "crown",
-        "record",
-        "quest",
-        "recap",
-    }
+    kinds = announced_kinds()
+    assert "recap" in kinds
+    assert {o["value"] for o in options} == kinds
 
 
 async def test_filled_in_it_makes_a_valid_automation(hass: HomeAssistant) -> None:
