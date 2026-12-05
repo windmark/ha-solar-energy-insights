@@ -541,6 +541,15 @@
     };
   };
 
+  // A sensor holds its last value: a step line goes on to now, or to the
+  // window's end once it is over.
+  const held = (se, a, b, now) => {
+    const last = se.pts[se.pts.length - 1];
+    if (!se.step || !last || last[1] === null || last[1] === undefined)
+      return se.pts;
+    const end = Math.min(b, now || b);
+    return last[0] < end ? [...se.pts, [end, last[1]]] : se.pts;
+  };
   // A path through points, broken at gaps; areas close down to their base.
   const linePath = (pts, X, Yv, step) => {
     let d = "",
@@ -712,7 +721,7 @@
     model.series.forEach((se, i) => {
       if (se.type === "bar" || se.type === "band" || se.hidden) return;
       const ax = se.axis === "right" ? "right" : "left";
-      const pts = thin(se.pts, a, b, plot.w);
+      const pts = thin(held(se, a, b, model.now), a, b, plot.w);
       const Yv = (v) => Y(ax, v);
       if (se.type === "area") {
         runs(pts).forEach((run) => {
@@ -804,7 +813,11 @@
         if (
           best &&
           (se.step
-            ? t <= se.pts[se.pts.length - 1][0] + 15 * MIN
+            ? t <=
+              Math.max(
+                se.pts[se.pts.length - 1][0] + 15 * MIN,
+                Math.min(b, model.now || b),
+              )
             : dist <= Math.max(spacing, ((b - a) / plot.w) * 8))
         )
           hit = best;

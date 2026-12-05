@@ -343,6 +343,39 @@ for (const [w, h] of [
   assert.equal(r.rows.find((x) => x.name === "Used").value, bars[12][1]);
   assert.equal(C.readAt(model, L, -50), null);
 }
+// a sensor that went to 0 and stayed there: its step line goes on to now,
+// and a tap later on still reads it
+{
+  const sa = at("2025-06-18T20:00:00+02:00");
+  const stepModel = {
+    window: [sa, sa + 100 * 60e3],
+    now: sa + 90 * 60e3,
+    series: [
+      {
+        type: "line",
+        step: true,
+        color: "#f0f",
+        name: "Heat",
+        pts: [
+          [sa, 5],
+          [sa + 20 * 60e3, 0],
+        ],
+      },
+    ],
+  };
+  const SL = C.layout(stepModel, 360, 200);
+  const stepPath = C.draw(stepModel, SL)
+    .split('stroke="#f0f"')[0]
+    .split('<path d="')
+    .pop();
+  const lastX = +stepPath.match(/H([\d.]+)[^H]*$/)[1];
+  assert.ok(
+    Math.abs(lastX - SL.X(stepModel.now)) < 1,
+    "a step line is held to now",
+  );
+  const late = C.readAt(stepModel, SL, SL.X(sa + 80 * 60e3));
+  assert.equal(late.rows[0].value, 0, "and read there");
+}
 // hidden series aren't drawn or read
 const hid = {
   ...model,
