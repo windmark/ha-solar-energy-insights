@@ -42,7 +42,7 @@ def announced_kinds() -> set[str]:
     """Every "kind" a moment in moments.py is made with."""
     tree = ast.parse(Path(moments.__file__).read_text())
     return {
-        value.value
+        str(value.value)
         for node in ast.walk(tree)
         if isinstance(node, ast.Dict)
         for key, value in zip(node.keys, node.values, strict=True)
