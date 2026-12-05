@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass, fields, replace
 from datetime import date, datetime, time, timedelta, tzinfo
 from typing import Any
 
-from ..backtest import Evening
+from ..backtest import LASTED_ABOVE_FLOOR_PCT, Evening
 
 type Hourly = Mapping[tuple[date, int], float]
 
@@ -283,7 +283,9 @@ def build(
         soc_max=None if highs is None else max(highs),
         soc_min=None if lows is None else min(lows),
         full_at=full_at,
-        night_lasted=None if evening is None else evening.lowest_soc > floor_pct + 1,
+        night_lasted=None
+        if evening is None
+        else evening.lowest_soc > floor_pct + LASTED_ABOVE_FLOOR_PCT,
         night_spare_kwh=None
         if evening is None
         else round(max(evening.lowest_soc - floor_pct, 0) / 100 * capacity_kwh, 3),

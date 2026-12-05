@@ -72,7 +72,8 @@ SOURCES = (
 )
 # Raise when the same history would earn different tiers: the room is then
 # taken as it stands, without announcing it again. 2: ladders and editions.
-RULES_VERSION = 2
+# 3: Photo finish measured above the margin a night needs to have lasted.
+RULES_VERSION = 3
 
 
 class Achievements:

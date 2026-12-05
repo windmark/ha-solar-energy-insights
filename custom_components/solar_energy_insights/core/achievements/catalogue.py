@@ -13,6 +13,7 @@ from datetime import date
 
 import numpy as np
 
+from ..backtest import LASTED_ABOVE_FLOOR_PCT
 from .editions import window
 from .facts import DayFacts
 from .profile import (
@@ -218,7 +219,9 @@ def _photo_finish(f: DayFacts, c: Context) -> int | None:
         return None
     if not f.night_lasted or not c.profile.battery_kwh:
         return 0
-    spare = f.night_spare_kwh / c.profile.battery_kwh
+    # Above the margin a night needs to count as lasted: below it, it didn't.
+    margin = LASTED_ABOVE_FLOOR_PCT / 100
+    spare = f.night_spare_kwh / c.profile.battery_kwh - margin
     return steps_met(spare, (0.01, 0.005, 0.002), lowest=True)
 
 

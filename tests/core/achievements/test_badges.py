@@ -10,6 +10,8 @@ from custom_components.solar_energy_insights.core.achievements.badges import (
     evaluate,
 )
 from custom_components.solar_energy_insights.core.achievements.facts import (
+    Series,
+    build,
     with_stretches,
 )
 from custom_components.solar_energy_insights.core.achievements.profile import profile_of
@@ -18,8 +20,9 @@ from custom_components.solar_energy_insights.core.achievements.rules import (
     Memo,
     run,
 )
+from custom_components.solar_energy_insights.core.backtest import Evening
 from tests.core.achievements.homes import home, without
-from tests.core.helpers import TZ
+from tests.core.helpers import TZ, at
 
 END = date(2026, 10, 31)
 BERLIN, SYDNEY = 52.5, -33.9
@@ -112,8 +115,22 @@ def test_thresholds_never_peek_at_later_days() -> None:
 
 
 def test_hidden_badges_keep_their_name_until_earned_and_are_rare() -> None:
+    """A night that lasted down to 1.1 % above a 5 % reserve: the closest a
+    night can come and still count as lasted."""
     days = home(200, END)
-    lucky = replace(days[-1], night_lasted=True, night_spare_kwh=0.01)
+    last = days[-1].day
+    night = build(
+        last,
+        TZ,
+        Series(house={(last, h): 0.4 for h in range(24)}),
+        floor_pct=5.0,
+        capacity_kwh=10.0,
+        evening=Evening(last, 80.0, at(last + timedelta(days=1), 7), 6.1),
+    )
+    assert night is not None
+    lucky = replace(
+        days[-1], night_lasted=night.night_lasted, night_spare_kwh=night.night_spare_kwh
+    )
 
     got, _ = states([*days[:-1], lucky])
 
