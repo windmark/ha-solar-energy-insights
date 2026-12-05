@@ -87,6 +87,7 @@ your own data and has its settings in the visual editor.
 
 | Card                                           | Answers                                                   |
 | ---------------------------------------------- | --------------------------------------------------------- |
+| Solar at a glance                              | Now, tonight and the next day, in one row                 |
 | Solar now                                      | How does today look, from the battery to tonight?         |
 | Until sunrise                                  | Will the battery last the night, and with the dishwasher? |
 | Best time to run                               | When should I start my appliances today?                  |
@@ -94,6 +95,10 @@ your own data and has its settings in the visual editor.
 | Can I trust the forecast?                      | How far off is Solcast, usually?                          |
 | Scenario lab                                   | Would a bigger battery or a heat pump pay?                |
 | Solar moments, level, streaks, records, badges | Achievements, if turned on                                |
+| Today's energy                                 | Where the house's power came from, and the solar's        |
+| Solar pages                                    | Buttons between a dashboard's pages                       |
+| Solar chart                                    | Any statistic over time, as lines, areas or bars          |
+| Energy flow                                    | Where the energy came from and went to, as a Sankey       |
 
 [Every card, its settings and its YAML](docs/cards.md).
 
