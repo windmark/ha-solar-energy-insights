@@ -5,7 +5,7 @@ over, and keep the scores. The judging is in core/checkpoints.py."""
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.recorder import get_instance
@@ -17,6 +17,7 @@ from homeassistant.util import dt as dt_util
 from .const import CONF_SOLAR_ENERGY, CONF_SOLCAST_POLLED
 from .core.array import clear_day_kwh
 from .core.checkpoints import CHECKPOINTS, Judged, Snapshot, judge, scores
+from .core.nights import plausible
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -109,7 +110,7 @@ class Checkpoints:
                     str(solar), min(s.day for s in waiting), today
                 )
                 for snap in waiting:
-                    self._judge(snap, hourly)
+                    self._judge(snap, hourly, today)
                 self.c.memory.async_save_later()
         rows = [
             Judged(
@@ -126,11 +127,22 @@ class Checkpoints:
         ]
         self.scores = scores(rows, today)
 
-    def _judge(self, snap: Snapshot, hourly: dict[datetime, float]) -> None:
+    def _judge(
+        self, snap: Snapshot, hourly: dict[datetime, float], today: date
+    ) -> None:
         tz = dt_util.get_default_time_zone()
         start = datetime.combine(snap.day, datetime.min.time(), tz)
         noon = start + timedelta(hours=12)
         end = start + timedelta(days=1)
+        # Only a day the counter has every hour of: a missing hour isn't no sun.
+        hours = round(
+            (end.astimezone(UTC) - start.astimezone(UTC)).total_seconds() / 3600
+        )
+        if sum(1 for t in hourly if start <= t < end) < hours:
+            if snap.day < today - timedelta(days=1):
+                # Not coming any more: kept unjudged, so it isn't asked for again.
+                self.judged[f"{snap.day.isoformat()}|{snap.name}"] = {"rows": []}
+            return
         whole = sum(v for t, v in hourly.items() if start <= t < end)
         afternoon = sum(v for t, v in hourly.items() if noon <= t < end)
         array, lon = self.c.array, self.c.hass.config.longitude
@@ -195,10 +207,14 @@ class Checkpoints:
             None,
             {"change"},
         )
-        return {
-            dt_util.utc_from_timestamp(r["start"]): max(r.get("change") or 0.0, 0.0)
-            for r in rows.get(solar, [])
-        }
+        # The same counter jumps the achievements guard against.
+        return plausible(
+            {
+                dt_util.utc_from_timestamp(r["start"]): change
+                for r in rows.get(solar, [])
+                if (change := r.get("change")) is not None
+            }
+        )
 
     def view(self) -> dict[str, Any]:
         """Today's and tomorrow's frozen forecasts, and the scores."""

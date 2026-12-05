@@ -139,6 +139,34 @@ async def test_a_closed_day_is_judged_against_the_solar_counter(
     assert c.checkpoints.scores["06:00"]["days"] == 1
 
 
+async def test_a_day_the_counter_missed_is_not_judged_as_no_sun(
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """The counter's history starts later than the snapshots: those days are
+    left unjudged, not judged as a day without sun."""
+    yesterday = DAY - timedelta(days=1)
+    await record_solar(home, yesterday, 1.5)
+    freezer.move_to(local(DAY, 9))
+    set_states(home, peak_kw=6)
+    entry = await setup_entry(home, {const.CONF_SOLAR_ENERGY: SOLAR})
+    c = entry.runtime_data
+    before = DAY - timedelta(days=5)
+    c.memory.memory.checkpoints[f"{before.isoformat()}|06:00"] = {
+        "name": "06:00",
+        "day": before.isoformat(),
+        "taken_at": local(before, 6).isoformat(),
+        "polled_at": None,
+        "slots": [[local(before, 12).isoformat(), 2.0, 1.0, 3.0]],
+    }
+
+    await c.checkpoints.async_update()
+
+    assert c.memory.memory.judged[f"{before.isoformat()}|06:00"]["rows"] == []
+    assert "06:00" not in (c.checkpoints.scores or {}) or (
+        c.checkpoints.scores["06:00"]["days"] == 0
+    )
+
+
 async def test_without_a_solar_counter_the_sensor_says_what_it_needs(
     home: HomeAssistant,
 ) -> None:
