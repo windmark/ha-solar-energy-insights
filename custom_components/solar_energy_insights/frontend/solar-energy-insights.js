@@ -416,9 +416,9 @@
   };
 
   /* ── Day totals for a whole month: { 'YYYY-MM-DD': { y, h, i, e } } ─────────────
-     y solar · h house · i bought · e exported (kWh), from the first day with statistics.
-     Summed from hourly statistics so that counter jumps can be dropped; the daily
-     ones keep them. Past months are cached for the session, the current month for 30 min. */
+     y solar · h house · i bought · e exported (kWh), for the days with
+     statistics: the same day rows as the period cards (SolarPeriod), read once
+     for both, with counter jumps dropped. */
   const isoDay = function (d) {
     const p = function (n) {
       return String(n).padStart(2, "0");
@@ -432,86 +432,48 @@
     if (/^\d{4}-\d{2}$/.test(t)) return new Date(t + "-01T00:00");
     return new Date(/^\d{4}-\d{2}-\d{2}$/.test(t) ? t + "T00:00" : t);
   };
-  const monthDays = function (hass, y, m) {
-    const g = G();
-    g.month = g.month || {};
-    g.monthP = g.monthP || {};
-    const key = y + "-" + m,
-      c = g.month[key];
-    const now = new Date(),
-      isCur = y === now.getFullYear() && m === now.getMonth();
-    if (c && !c.failed && (!isCur || Date.now() - c.t < 30 * 60e3))
-      return Promise.resolve(c.v);
-    if (c && c.failed && Date.now() - c.t < 60e3) return Promise.resolve(c.v);
-    if (g.monthP[key]) return g.monthP[key];
-    const s = new Date(y, m, 1),
-      e = new Date(y, m + 1, 1);
-    if (s.getTime() > Date.now()) return Promise.resolve({});
-    const p = (async function () {
-      const out = {};
-      await loadConfig(hass);
-      const HID = hid(),
-        START = start();
-      const ids = [].concat(HID.solar, HID.house, HID.imp, HID.exp);
-      if (ids.length && e.getTime() > START && hass && hass.callWS) {
-        const st = new Date(Math.max(s.getTime(), START));
-        const r = await hass.callWS({
-          type: "recorder/statistics_during_period",
-          start_time: st.toISOString(),
-          end_time: e.toISOString(),
-          statistic_ids: ids,
-          period: "hour",
-          types: ["change"],
-        });
-        const K = { y: HID.solar, h: HID.house, i: HID.imp, e: HID.exp };
-        Object.keys(K).forEach(function (k) {
-          const id = K[k].find(function (x) {
-            return r && r[x] && r[x].length;
-          });
-          if (!id) return;
-          // Days with statistics, even when all their hours were dropped
-          r[id].forEach(function (row) {
-            const d = isoDay(new Date(row.start));
-            const o = (out[d] = out[d] || {});
-            if (o[k] === undefined) o[k] = 0;
-          });
-          plausible(r[id], 1).forEach(function (row) {
-            out[isoDay(new Date(row.start))][k] += row.change;
-          });
-        });
-      }
-      g.month[key] = { t: Date.now(), v: out };
-      return out;
-    })()
-      .catch(function () {
-        g.month[key] = { t: Date.now(), v: (c && c.v) || {}, failed: true };
-        return g.month[key].v;
-      })
-      .finally(function () {
-        delete g.monthP[key];
-      });
-    g.monthP[key] = p;
-    return p;
+  const DAY_KEYS = ["y", "h", "i", "e"];
+  const monthRange = function (y, m) {
+    return [isoDay(new Date(y, m, 1)), isoDay(new Date(y, m + 1, 1))];
   };
-  /* Synchronous view for button-card: returns cached data (possibly stale) or null, and calls
-     onLoad once fresh data has arrived so the card can re-render. */
+  const dayTotals = function (rows) {
+    const out = {};
+    Object.keys(rows || {}).forEach(function (d) {
+      const o = {};
+      DAY_KEYS.forEach(function (k) {
+        if (typeof rows[d][k] === "number") o[k] = rows[d][k];
+      });
+      if (Object.keys(o).length) out[d] = o;
+    });
+    return out;
+  };
+  const monthDays = function (hass, y, m) {
+    const P = window.SolarPeriod;
+    if (!P) return Promise.resolve({});
+    const r = monthRange(y, m);
+    return P.daysAsync(hass, r[0], r[1])
+      .then(dayTotals)
+      .catch(function () {
+        return {};
+      });
+  };
+  /* Synchronous view for button-card: the month's days, or null while they
+     load; onLoad is called once they have arrived, so the card can redraw. */
   const monthDaysSync = function (hass, y, m, onLoad) {
-    const g = G();
-    g.month = g.month || {};
-    const c = g.month[y + "-" + m];
-    const now = new Date(),
-      isCur = y === now.getFullYear() && m === now.getMonth();
-    const fresh = c && !c.failed && (!isCur || Date.now() - c.t < 30 * 60e3);
-    if (!fresh && !(c && c.failed && Date.now() - c.t < 60e3)) {
-      monthDays(hass, y, m).then(function () {
+    const P = window.SolarPeriod;
+    if (!P) return null;
+    const r = monthRange(y, m);
+    const waiter = {
+      requestUpdate: function () {
         if (onLoad) {
           try {
             onLoad();
           } catch (x) {}
         }
-      });
-    }
-    return c ? c.v : null;
+      },
+    };
+    const rows = P.daysSync(hass, r[0], r[1], waiter);
+    return rows ? dayTotals(rows) : null;
   };
 
   /* Tap handlers used from inline onclick="" in button-card HTML */
