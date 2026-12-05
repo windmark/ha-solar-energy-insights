@@ -954,8 +954,11 @@
       return Math.min(now + soon, next + 2 * MIN);
     };
     const trim = () => {
+      // Answers gone stale go first: rolling windows make a new key each time.
+      const now = Date.now();
+      for (const [k, v] of kept) if (v.until <= now) kept.delete(k);
       if (kept.size <= MAX_KEPT) return;
-      // Forget the oldest answers first (a Map keeps the order they came in).
+      // Then the oldest answers (a Map keeps the order they came in).
       for (const k of kept.keys()) {
         kept.delete(k);
         if (kept.size <= MAX_KEPT * 0.8) break;
