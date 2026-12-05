@@ -253,11 +253,15 @@ def _groundhog(f: DayFacts, c: Context) -> bool | None:
 
 
 def _runs(holds: Holds, length: int) -> Count:
-    """Count separate runs of *length* days in a row."""
+    """Count separate runs of *length* days in a row. A missing day breaks a run."""
 
     def count(days: Sequence[DayFacts], _c: Context) -> float:
         runs = streak = 0
+        before: date | None = None
         for f in days:
+            if before is not None and (f.day - before).days != 1:
+                streak = 0
+            before = f.day
             if holds(f):
                 streak += 1
                 if streak == length:

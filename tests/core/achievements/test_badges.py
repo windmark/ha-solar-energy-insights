@@ -402,3 +402,11 @@ def test_an_earned_badge_keeps_its_rarity_before_the_next_tier() -> None:
 
     assert bronze.rarity_name == "rare"
     assert none_yet.rarity_name is None
+
+
+def test_a_missing_day_breaks_an_off_grid_week() -> None:
+    off_grid = [replace(f, import_kwh=0.0) for f in home(60, END)]
+    gappy = [f for k, f in enumerate(off_grid) if k % 4]
+
+    assert states(off_grid)[0]["off_grid_week"].count > 0
+    assert states(gappy)[0]["off_grid_week"].count == 0

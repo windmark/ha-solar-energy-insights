@@ -72,7 +72,8 @@ SOURCES = (
 )
 # Raise when the same history would earn different tiers: the room is then
 # taken as it stands, without announcing it again. 2: ladders and editions.
-# 3: Photo finish measured above the margin a night needs to have lasted.
+# 3: Photo finish measured above the margin a night needs to have lasted, and
+# a missing day breaks an off-grid week.
 RULES_VERSION = 3
 
 
