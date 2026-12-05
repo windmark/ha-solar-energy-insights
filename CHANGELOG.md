@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.37.0] - 2026-12-05
+
 ### Fixed
 
 - Solar charts keep their last data when a refresh fails, saying so under the chart, instead of replacing it with the error.
