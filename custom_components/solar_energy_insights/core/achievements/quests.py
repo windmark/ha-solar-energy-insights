@@ -9,6 +9,7 @@ not a given; missing one still costs nothing.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import date, timedelta, tzinfo
@@ -158,8 +159,11 @@ def next_day(
     options: list[tuple[Quest, float]] = []
     if profile.has(Cap.BATTERY):
         times = [m for f in similar if (m := f.full_minutes(tz)) is not None]
-        if len(times) >= MIN_SIMILAR:
-            fill_by = float(15 * round(float(np.quantile(times, share)) / 15))
+        # A day that never filled never meets it: aim at the share of all
+        # similar days, which only the days that filled can make up.
+        of_full = share * len(similar) / len(times) if times else math.inf
+        if len(times) >= MIN_SIMILAR and of_full <= 1:
+            fill_by = float(15 * round(float(np.quantile(times, of_full)) / 15))
             met = sum(1 for m in times if m <= fill_by) / len(similar)
             title = f"Fill the battery before {_hm(fill_by)}"
             quest = Quest(

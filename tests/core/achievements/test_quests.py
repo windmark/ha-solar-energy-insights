@@ -157,3 +157,38 @@ def test_the_weeks_quest_asks_more_nights_at_a_higher_level() -> None:
     assert high is not None
     assert low.target < high.target <= 7
     assert high.reward > low.reward
+
+
+def battery_only(facts):
+    """Similar days where only the battery is measured: the quest is a fill time."""
+    return [replace(f, solar_kwh=None, import_kwh=None, export_kwh=None) for f in facts]
+
+
+def test_a_fill_time_is_met_on_the_share_of_all_similar_days() -> None:
+    """Days that never filled count as missing it."""
+    facts = battery_only(home(120, END, varied=True))
+    half = [
+        replace(f, full_at=None, soc_max=80.0) if k % 4 == 0 else f
+        for k, f in enumerate(facts)
+    ]
+    profile = profile_of(half, 10.0, 52.5)
+
+    quest = next_day(half, profile, TZ, END + timedelta(days=1), None, level=4)
+
+    assert quest is not None
+    assert quest.kind == "fill_before"
+    met = [judge(replace(quest, day=f.day), half, TZ) for f in half]
+    assert 0.4 <= sum(m is True for m in met) / len(met) <= 0.6
+
+
+def test_a_fill_time_most_days_never_reach_is_not_set() -> None:
+    facts = battery_only(home(120, END, varied=True))
+    rarely = [
+        replace(f, full_at=None, soc_max=80.0) if k % 3 else f
+        for k, f in enumerate(facts)
+    ]
+    profile = profile_of(rarely, 10.0, 52.5)
+
+    quest = next_day(rarely, profile, TZ, END + timedelta(days=1), None)
+
+    assert quest is None or quest.kind != "fill_before"
