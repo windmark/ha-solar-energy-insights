@@ -119,6 +119,9 @@
   "services": {
     "simulate": {
       "service": "mdi:chart-timeline-variant"
+    },
+    "scenario": {
+      "service": "mdi:flask-outline"
     }
   }
 }

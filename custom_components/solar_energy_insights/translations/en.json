@@ -292,9 +292,6 @@
       "night_error": {
         "name": "Night prediction error",
         "state_attributes": {
-          "weighting": {
-            "name": "Nights weighted"
-          },
           "hidden_load_w": {
             "name": "Hidden load"
           },
@@ -318,9 +315,6 @@
           },
           "heavy_share_pct": {
             "name": "Heavy night share"
-          },
-          "errors_by_weighting": {
-            "name": "Errors by weighting"
           },
           "live_nights": {
             "name": "Answers scored"
@@ -356,7 +350,6 @@
             "state": {
               "fixed": "Options",
               "entity": "Entity",
-              "helper": "Dashboard helper",
               "default": "Default"
             }
           },
@@ -387,7 +380,6 @@
             "state": {
               "fixed": "Options",
               "entity": "Entity",
-              "helper": "Dashboard helper",
               "default": "Default"
             }
           },
@@ -668,6 +660,13 @@
         "abort": {
           "gone": "That counter is no longer there, or already in use."
         }
+      }
+    }
+  },
+  "selector": {
+    "appliance": {
+      "options": {
+        "manual": "Something else"
       }
     }
   }

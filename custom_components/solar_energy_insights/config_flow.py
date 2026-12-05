@@ -355,6 +355,9 @@ class ApplianceFlow(ConfigSubentryFlow):
                             ]
                             + [SelectOptionDict(value=MANUAL, label="Something else")],
                             mode=SelectSelectorMode.LIST,
+                            # Translates "Something else"; the found ones keep
+                            # their labels.
+                            translation_key="appliance",
                         )
                     )
                 }
