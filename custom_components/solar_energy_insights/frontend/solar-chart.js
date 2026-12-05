@@ -19,7 +19,7 @@
    screen. */
 (function (root) {
   "use strict";
-  const VER = 3;
+  const VER = 4;
   if (root.SolarGraph && root.SolarGraph.v >= VER) return;
 
   const MIN = 60e3,
@@ -441,6 +441,17 @@
       const ax = s.axis === "right" ? "right" : "left";
       const r = range[ax];
       if (s.type === "bar" || s.type === "area") zero[ax] = true;
+      if (s.type === "band") {
+        for (const p of s.pts) {
+          if (p[0] < a || p[0] > b) continue;
+          [p[1], p[2]].forEach((v) => {
+            if (v === null || v === undefined || !Number.isFinite(v)) return;
+            r[0] = Math.min(r[0], v);
+            r[1] = Math.max(r[1], v);
+          });
+        }
+        return;
+      }
       const pts =
         s.type === "bar" ? bars[i] : s.pts.map((p) => [p[0], p[1], 0]);
       for (const p of pts) {
@@ -669,8 +680,29 @@
       }
       void y0;
     });
+    // Bands: the area between a low and a high line, under the lines
+    model.series.forEach((se) => {
+      if (se.type !== "band" || se.hidden) return;
+      const ax = se.axis === "right" ? "right" : "left";
+      const ok = (v) => v !== null && v !== undefined && Number.isFinite(v);
+      let run = [];
+      const flush = () => {
+        if (run.length > 1) {
+          const up = run.map((p) => `${r1(X(p[0]))} ${r1(Y(ax, p[2]))}`);
+          const dn = run
+            .map((p) => `${r1(X(p[0]))} ${r1(Y(ax, p[1]))}`)
+            .reverse();
+          s += `<path d="M${up.join("L")}L${dn.join("L")}Z" fill="${esc(
+            se.color,
+          )}" fill-opacity="${se.fill === undefined ? 0.16 : se.fill}" stroke="none"/>`;
+        }
+        run = [];
+      };
+      se.pts.forEach((p) => (ok(p[1]) && ok(p[2]) ? run.push(p) : flush()));
+      flush();
+    });
     model.series.forEach((se, i) => {
-      if (se.type === "bar" || se.hidden) return;
+      if (se.type === "bar" || se.type === "band" || se.hidden) return;
       const ax = se.axis === "right" ? "right" : "left";
       const pts = thin(se.pts, a, b, plot.w);
       const Yv = (v) => Y(ax, v);
@@ -773,7 +805,9 @@
         rows.push({
           name: se.name,
           color: se.color,
-          value: hit[1],
+          // A series drawn below the line (scale < 0) reads as its amount
+          value: +se.scale < 0 ? -hit[1] : hit[1],
+          high: se.type === "band" ? hit[2] : undefined,
           unit: se.unit,
           decimals: se.decimals,
         });
@@ -1198,7 +1232,7 @@
   /* ══ the card ═════════════════════════════════════════════════════════════════ */
 
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-  const TYPES = ["line", "area", "bar"];
+  const TYPES = ["line", "area", "bar", "band"];
   const PALETTE = [
     "#f5b83d",
     "#4c7cf3",
@@ -1229,10 +1263,19 @@
         throw new Error(`Series ${i + 1} is empty.`);
       if (
         (!s.entity || (Array.isArray(s.entity) && !s.entity.length)) &&
-        !s.data
+        !s.data &&
+        !(s.field && config.rows)
       )
         throw new Error(
-          `Series ${i + 1} needs an entity (a statistic) or data.`,
+          `Series ${i + 1} needs an entity (a statistic), data, or a field of the chart's rows.`,
+        );
+      if (
+        s.type === "band" &&
+        !s.data &&
+        !(Array.isArray(s.field) && s.field.length === 2)
+      )
+        throw new Error(
+          `Series ${i + 1}: a band needs data returning [time, low, high] or field: [low, high].`,
         );
       const type = s.type || "line";
       if (!TYPES.includes(type))
@@ -1283,6 +1326,17 @@
         fn,
       };
     });
+    const compile = (what, args, body) => {
+      if (!body) return null;
+      try {
+        return new AsyncFunction(...args, String(body));
+      } catch (e) {
+        throw new Error(`${what} doesn't read as JavaScript (${e.message}).`);
+      }
+    };
+    const rowsFn = compile("rows", ["hass", "start", "end", "ctx"], config.rows);
+    const tapFn = compile("tap", ["hass", "t", "row", "ctx"], config.tap);
+    const noteFn = compile("note", ["hass", "series", "ctx"], config.note);
     if (config.span && !parseSpan(config.span))
       throw new Error(
         `span "${config.span}" isn't a length of time like 24h, 7d or 1y.`,
@@ -1291,7 +1345,38 @@
       throw new Error(
         `offset "${config.offset}" isn't a length of time like -1d or +6h.`,
       );
-    return { ...config, series: out };
+    return { ...config, series: out, rowsFn, tapFn, noteFn };
+  };
+
+  /* Legend entries: one per series, or one per `group` for series that show and
+     hide together (a flow drawn above and below the line, say). */
+  const legendItems = (series) => {
+    const out = [],
+      seen = new Map();
+    series.forEach((s, i) => {
+      if (s.legend === false && !s.group) return;
+      const key = s.group ? "g:" + s.group : "#" + i;
+      if (seen.has(key)) {
+        seen.get(key).idx.push(i);
+        return;
+      }
+      if (s.legend === false) return;
+      const g = {
+        name: s.group || s.name,
+        color: s.color,
+        type: s.type,
+        idx: [i],
+      };
+      seen.set(key, g);
+      out.push(g);
+    });
+    return out;
+  };
+  /* Opens a period on the History page: ("Day", "2026-11-04") or "Month|2026-11-01". */
+  const openPeriod = (P, d) => {
+    const SP = root.SolarPeriod;
+    if (!SP || !SP.go) return;
+    SP.go(d === undefined ? String(P) : `${P}|${d}`);
   };
 
   const STYLE = `
@@ -1307,6 +1392,8 @@
     .tip b{font-weight:600}
     .tip i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
     .cross{position:absolute;top:0;width:1px;pointer-events:none;background:var(--secondary-text-color,#8e8e93);opacity:.7}
+    .note{font-size:12px;line-height:1.45;color:var(--secondary-text-color,#c7c7cc);margin-top:6px}
+    .note:empty{display:none}
     .legend{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:6px;font-size:12px;color:var(--secondary-text-color,#c7c7cc)}
     .legend button{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:5px;min-height:24px}
     .legend button[aria-pressed=false]{opacity:.4}
@@ -1427,16 +1514,44 @@
     }
     _build() {
       this.attachShadow({ mode: "open" });
-      this.shadowRoot.innerHTML = `<style>${STYLE}</style><ha-card><div class="head"></div><div class="plot"></div><div class="legend"></div></ha-card>`;
+      this.shadowRoot.innerHTML = `<style>${STYLE}</style><ha-card><div class="head"></div><div class="plot"></div><div class="note"></div><div class="legend"></div></ha-card>`;
       this._header = this.shadowRoot.querySelector(".head");
       this._plotEl = this.shadowRoot.querySelector(".plot");
       this._legendEl = this.shadowRoot.querySelector(".legend");
+      this._noteEl = this.shadowRoot.querySelector(".note");
       const read = (ev) => this._read(ev);
       this._plotEl.addEventListener("pointermove", (ev) => {
-        if (ev.pointerType === "mouse") read(ev);
+        if (ev.pointerType === "mouse") {
+          this._mouse = true;
+          read(ev);
+        }
       });
       this._plotEl.addEventListener("pointerdown", (ev) => {
-        if (ev.pointerType !== "mouse") read(ev);
+        if (ev.pointerType === "mouse") return;
+        const before = this._lastRead;
+        const r = read(ev);
+        // The same bar tapped again within a few seconds: open it
+        if (
+          r &&
+          before &&
+          before.t === r.t &&
+          Date.now() - before.at < 6000 &&
+          this._config.tapFn
+        )
+          this._tap(r);
+      });
+      this._plotEl.addEventListener("click", (ev) => {
+        // Only a mouse click opens at once; a tap shows the readout first
+        if (!(ev.pointerType === "mouse" || (!ev.pointerType && this._mouse)))
+          return;
+        // Nothing to open: no tap set, or nothing drawn yet
+        if (!this._config.tapFn || !this._L) return;
+        const r = readAt(
+          this._M,
+          this._L,
+          ev.clientX - this._plotEl.getBoundingClientRect().left,
+        );
+        if (r && r.rows.length && this._config.tapFn) this._tap(r);
       });
       this._plotEl.addEventListener("pointerleave", (ev) => {
         if (ev.pointerType === "mouse") this._hideTip();
@@ -1446,9 +1561,10 @@
           (n) => n && n.dataset && n.dataset.i !== undefined,
         );
         if (!btn) return;
-        const i = +btn.dataset.i;
-        if (this._hidden.has(i)) this._hidden.delete(i);
-        else this._hidden.add(i);
+        // A group's series show and hide together
+        const idx = String(btn.dataset.i).split(",").map(Number);
+        const show = idx.every((i) => this._hidden.has(i));
+        idx.forEach((i) => (show ? this._hidden.delete(i) : this._hidden.add(i)));
         this._paint();
       });
     }
@@ -1488,32 +1604,55 @@
         (parseSpan(c.update_interval) &&
           addSpan(0, parseSpan(c.update_interval)) - 0) ||
         5 * MIN;
+      const ctxOf = () => ({
+        hass: h,
+        start: a,
+        end: b,
+        SolarPeriod: root.SolarPeriod,
+        SolarDash: root.SolarDash,
+        core,
+        open: openPeriod,
+      });
+      const num = (v) =>
+        v === null || v === undefined || v === "" || !Number.isFinite(+v)
+          ? null
+          : +v;
       try {
+        let rows = null;
+        if (c.rowsFn) {
+          const r = await c.rowsFn(h, new Date(a), new Date(b), ctxOf());
+          rows = (Array.isArray(r) ? r : [])
+            .filter((x) => x && Number.isFinite(+x.t))
+            .sort((x, y) => x.t - y.t);
+        }
+        this._rows = rows;
         const pts = await Promise.all(
           c.series.map(async (se) => {
+            if (se.field && rows) {
+              const k = se.scale === undefined ? 1 : +se.scale;
+              const f = Array.isArray(se.field) ? se.field : [se.field];
+              const got = rows.map((r) => {
+                const v = f.map((key) => num(r[key]));
+                return [+r.t, ...v.map((x) => (x === null ? null : x * k))];
+              });
+              return { pts: centre(got, se.align, se.bucket), period: null };
+            }
             if (se.fn) {
-              const ctx = {
-                hass: h,
-                start: a,
-                end: b,
-                SolarPeriod: root.SolarPeriod,
-                SolarDash: root.SolarDash,
-                core,
-              };
+              const ctx = ctxOf();
               const entity = se.entities.length
                 ? h.states[se.entities[0]]
                 : undefined;
               const r = await se.fn(h, new Date(a), new Date(b), entity, ctx);
               const k = se.scale === undefined ? 1 : +se.scale;
+              const val = (v) => (num(v) === null ? null : num(v) * k);
               const got = Array.isArray(r)
                 ? r
                     .filter((p) => Array.isArray(p) && Number.isFinite(+p[0]))
-                    .map((p) => [
-                      +p[0],
-                      p[1] === null || p[1] === undefined || p[1] === ""
-                        ? null
-                        : +p[1] * k,
-                    ])
+                    .map((p) =>
+                      se.type === "band"
+                        ? [+p[0], val(p[1]), val(p[2])]
+                        : [+p[0], val(p[1])],
+                    )
                     .sort((x, y) => x[0] - y[0])
                 : [];
               return { pts: centre(got, se.align, se.bucket), period: null };
@@ -1534,6 +1673,17 @@
         if (gen !== this._gen) return;
         this._pts = pts;
         this._error = null;
+        // A line of text under the chart, from its series' points by name
+        this._note = "";
+        if (c.noteFn) {
+          const byName = {};
+          c.series.forEach((se, i) => (byName[se.name] = pts[i].pts));
+          try {
+            this._note = String((await c.noteFn(h, byName, ctxOf())) || "");
+          } catch (e) {
+            this._note = "";
+          }
+        }
       } catch (e) {
         if (gen !== this._gen) return;
         this._error =
@@ -1541,7 +1691,8 @@
         next = Date.now() + 30e3;
       }
       // Functions are asked again on a clock; statistics when theirs change.
-      if (c.series.some((s) => s.fn)) next = Math.min(next, Date.now() + every);
+      if (c.rowsFn || c.series.some((s) => s.fn))
+        next = Math.min(next, Date.now() + every);
       if (Number.isFinite(next))
         this._timer = setTimeout(
           () => this._load(),
@@ -1649,31 +1800,68 @@
           draw(model, L) +
           `<div class="cross" hidden></div><div class="tip" hidden></div>`;
       }
+      if (this._noteEl) this._noteEl.textContent = this._note || "";
       if (c.legend === false) this._legendEl.innerHTML = "";
       else
-        this._legendEl.innerHTML = c.series
-          .map((s, i) =>
-            s.legend === false
-              ? ""
-              : `<button type="button" data-i="${i}" aria-pressed="${!this._hidden.has(
-                  i,
-                )}"><i class="${
-                  s.type === "bar" || s.type === "area" ? "" : "l"
-                }" style="background:${esc(s.color)}"></i>${esc(
-                  s.name,
-                )}</button>`,
+        this._legendEl.innerHTML = legendItems(c.series)
+          .map(
+            (g) =>
+              `<button type="button" data-i="${g.idx.join(
+                ",",
+              )}" aria-pressed="${!g.idx.every((i) =>
+                this._hidden.has(i),
+              )}"><i class="${
+                g.type === "line" ? "l" : ""
+              }" style="background:${esc(g.color)}"></i>${esc(
+                g.name,
+              )}</button>`,
           )
           .join("");
     }
+    // The row of the chart's rows nearest to t, for a tap
+    _rowAt(t) {
+      const rows = this._rows || [];
+      let best = null,
+        d = Infinity;
+      rows.forEach((r) => {
+        if (Math.abs(r.t - t) < d) {
+          d = Math.abs(r.t - t);
+          best = r;
+        }
+      });
+      return best;
+    }
+    async _tap(r) {
+      const c = this._config;
+      try {
+        await c.tapFn(this._hass, r.t, this._rowAt(r.t), {
+          hass: this._hass,
+          SolarPeriod: root.SolarPeriod,
+          SolarDash: root.SolarDash,
+          core,
+          open: openPeriod,
+          window: this._window,
+        });
+      } catch (e) {
+        if (typeof console !== "undefined") console.warn("Solar chart tap:", e);
+      }
+      this._lastRead = null;
+      this._hideTip();
+    }
     _read(ev) {
-      if (!this._L || this._config.tooltip === false) return;
+      if (!this._L || this._config.tooltip === false) return null;
       const box = this._plotEl.getBoundingClientRect();
       const x = ev.clientX - box.left;
       const r = readAt(this._M, this._L, x);
       const tip = this._plotEl.querySelector(".tip"),
         cross = this._plotEl.querySelector(".cross");
-      if (!tip || !cross) return;
-      if (!r || !r.rows.length) return this._hideTip();
+      if (!tip || !cross) return null;
+      if (!r || !r.rows.length) {
+        this._lastRead = null;
+        this._hideTip();
+        return null;
+      }
+      this._lastRead = { t: r.t, at: Date.now() };
       const when = new Date(r.t);
       const span = this._window[1] - this._window[0];
       const fmtT = (o, t) => {
@@ -1716,10 +1904,18 @@
               `<div><i style="background:${esc(w.color)}"></i>${esc(
                 w.name,
               )} <b>${esc(fmtNum(w.value, w.decimals))}${
-                w.unit ? " " + esc(w.unit) : ""
-              }</b></div>`,
+                w.high !== undefined && w.high !== null
+                  ? "–" + esc(fmtNum(w.high, w.decimals))
+                  : ""
+              }${w.unit ? " " + esc(w.unit) : ""}</b></div>`,
           )
-          .join("");
+          .join("") +
+        (this._config.tapFn && this._config.tap_hint !== false
+          ? `<div style="opacity:.7;margin-top:3px">${esc(
+              this._config.tap_hint ||
+                (this._mouse ? "Click to open" : "Tap again to open"),
+            )}</div>`
+          : "");
       tip.hidden = false;
       cross.hidden = false;
       cross.style.left = `${Math.round(r.x)}px`;
@@ -1730,6 +1926,7 @@
       const left = r.x + 12 + tw > this._L.width ? r.x - 12 - tw : r.x + 12;
       tip.style.left = `${Math.max(0, Math.round(left))}px`;
       tip.style.top = `${Math.round(this._L.plot.y)}px`;
+      return r;
     }
     _hideTip() {
       const tip = this._plotEl && this._plotEl.querySelector(".tip"),
@@ -2172,6 +2369,141 @@
     }
   }
   Object.assign(core, { energyFlows, sankey, drawSankey, energySankey });
+
+  /* ══ at a glance: what the home ran on ════════════════════════════════════════ */
+
+  /* Per hour of a day, what the home ran on: hours is { y, h, i, e, bc, bd }, each
+     24 kWh values (null where unknown). Each hour's flows as in energyFlows. */
+  const coverage = (hours) => {
+    const H = hours || {};
+    const at = (k, i) => (H[k] && H[k][i] !== undefined ? H[k][i] : null);
+    const cells = [];
+    let free = 0,
+      known = 0;
+    for (let i = 0; i < 24; i++) {
+      const house = at("h", i);
+      if (house === null) {
+        cells.push(null);
+        continue;
+      }
+      const F = energyFlows({
+        y: at("y", i),
+        h: house,
+        i: at("i", i),
+        e: at("e", i),
+        bc: at("bc", i),
+        bd: at("bd", i),
+      });
+      known++;
+      if ((at("i", i) || 0) - F.g2b < 0.02) free++;
+      cells.push({
+        house,
+        solar: at("y", i) || 0,
+        s2h: F.s2h,
+        b2h: F.b2h,
+        g2h: F.g2h,
+        net: (at("y", i) || 0) - house,
+      });
+    }
+    return { cells, free, known };
+  };
+
+  const rgba = (hex, a) => {
+    const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+    if (!m) return hex;
+    const n = parseInt(m[1], 16);
+    return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a.toFixed(2)})`;
+  };
+
+  /* The day as 24 bars, each the share of the hour's use from solar, battery and
+     grid, with a strip below: spare solar (solar colour) or shortfall (home
+     colour), stronger the bigger. SVG that scales to its width. */
+  const coverageSvg = (cov, opts) => {
+    const o = opts || {};
+    const C = { ...FLOW_COLOURS, ...(o.colors || {}) };
+    const W = 480,
+      bw = W / 24,
+      bh = o.height || 84,
+      gap = 8,
+      sh = 12;
+    const big = Math.max(
+      0.5,
+      ...cov.cells.filter(Boolean).map((c) => Math.abs(c.net)),
+    );
+    let s = "";
+    cov.cells.forEach((c, i) => {
+      const x = r1(i * bw + 1.5),
+        w = r1(bw - 3);
+      const hh = String(i).padStart(2, "0");
+      if (!c) {
+        s += `<rect x="${x}" y="0" width="${w}" height="${bh}" rx="3" fill="${o.empty || "#2c2c2e"}"/>`;
+        return;
+      }
+      let y = bh;
+      const tot = c.s2h + c.b2h + c.g2h || 1;
+      [
+        [c.s2h, C.solar],
+        [c.b2h, C.battery],
+        [c.g2h, C.grid],
+      ].forEach(([v, col]) => {
+        const h = (v / tot) * bh;
+        if (h < 0.5) return;
+        y -= h;
+        s += `<rect x="${x}" y="${r1(y)}" width="${w}" height="${r1(Math.max(h - 1, 0.5))}" rx="2" fill="${col}"/>`;
+      });
+      const a = 0.15 + 0.85 * Math.min(1, Math.abs(c.net) / big);
+      s += `<rect x="${x}" y="${bh + gap}" width="${w}" height="${sh}" rx="2" fill="${rgba(c.net >= 0 ? C.solar : C.house, a)}"><title>${hh}:00 · ${fmtNum(c.house, 2)} kWh used: ${Math.round((c.s2h / tot) * 100)} % solar, ${Math.round((c.b2h / tot) * 100)} % battery, ${Math.round((c.g2h / tot) * 100)} % grid · ${c.net >= 0 ? "spare" : "short"} ${fmtNum(Math.abs(c.net), 2)} kWh</title></rect>`;
+    });
+    const H = bh + gap + sh;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="none" style="display:block;height:${o.px || 110}px" role="img" aria-label="What the home ran on, hour by hour">${s}</svg>`;
+  };
+
+  /* Days as a calendar, weeks in rows from Monday: cells [{ d: "YYYY-MM-DD", v:
+     0…1 or null, tip }], coloured by v; the day of the month inside. */
+  const calendarSvg = (cells, opts) => {
+    const o = opts || {};
+    const cs = 40,
+      g = 4;
+    if (!cells.length) return "";
+    const first = new Date(cells[0].d + "T12:00");
+    const off = (first.getDay() + 6) % 7;
+    const rows = Math.ceil((cells.length + off) / 7);
+    const col = o.color || FLOW_COLOURS.battery;
+    let s = "";
+    cells.forEach((c, k) => {
+      const j = k + off,
+        x = (j % 7) * cs,
+        y = Math.floor(j / 7) * cs;
+      const known = c.v !== null && c.v !== undefined;
+      const fill = known ? rgba(col, 0.1 + 0.9 * Math.max(0, Math.min(1, c.v))) : o.empty || "#232325";
+      const dark = known && c.v > 0.55;
+      s += `<g${o.tap ? ` data-d="${esc(c.d)}" style="cursor:pointer"` : ""}><rect x="${x}" y="${y}" width="${cs - g}" height="${cs - g}" rx="7" fill="${fill}"${c.today ? ` stroke="${o.text || "#fff"}" stroke-width="1.5"` : ""}/><text x="${x + (cs - g) / 2}" y="${y + (cs - g) / 2 + 4.5}" text-anchor="middle" font-size="13" fill="${dark ? o.dark || "#0c1a07" : o.sub || "#8e8e93"}">${+c.d.slice(8)}</text>${c.tip ? `<title>${esc(c.tip)}</title>` : ""}</g>`;
+    });
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${7 * cs - g} ${rows * cs - g}" width="100%" style="display:block;max-width:${o.max || 360}px;margin:0 auto" role="img" aria-label="${esc(o.label || "Calendar")}">${s}</svg>`;
+  };
+
+  /* A grid of cells coloured by value 0…1 (null: nothing known), rows by cols,
+     e.g. hours down and weeks across a year. */
+  const heatSvg = (grid, opts) => {
+    const o = opts || {};
+    const rows = grid.length,
+      cols = Math.max(0, ...grid.map((r) => r.length));
+    const cw = 6,
+      ch = o.cell || 6;
+    const col = o.color || FLOW_COLOURS.battery;
+    let s = "";
+    grid.forEach((r, i) =>
+      r.forEach((v, j) => {
+        if (v === null || v === undefined) {
+          s += `<rect x="${j * cw}" y="${i * ch}" width="${cw}" height="${ch}" fill="${o.empty || "#232325"}"/>`;
+          return;
+        }
+        s += `<rect x="${j * cw}" y="${i * ch}" width="${cw}" height="${ch}" fill="${rgba(col, 0.08 + 0.92 * Math.max(0, Math.min(1, v)))}"/>`;
+      }),
+    );
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${cols * cw} ${rows * ch}" width="100%" preserveAspectRatio="none" shape-rendering="crispEdges" style="display:block;height:${o.px || rows * ch}px" role="img" aria-label="${esc(o.label || "Heatmap")}">${s}</svg>`;
+  };
+  Object.assign(core, { coverage, coverageSvg, calendarSvg, heatSvg });
 
   data.history = history.get;
   data.forgetHistory = history.forget;
