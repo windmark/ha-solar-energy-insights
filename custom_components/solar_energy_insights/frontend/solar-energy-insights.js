@@ -2751,8 +2751,8 @@
     <div style="font-size:13px">${headline}</div></div>`
     }
   <div style="font-size:12px;color:${C.muted};margin-top:2px">
-    ${hm(rise)} · ${Math.floor(hours)} h ${String(
-      Math.round((hours % 1) * 60),
+    ${hm(rise)} · ${Math.floor(Math.round(hours * 60) / 60)} h ${String(
+      Math.round(hours * 60) % 60,
     ).padStart(2, "0")} min · ${
       socNow !== undefined ? Math.round(socNow) + "% now" : ""
     }${
