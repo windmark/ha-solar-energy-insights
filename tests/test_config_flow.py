@@ -119,6 +119,39 @@ async def test_options_suggest_powerocean_counters_for_achievements(
     assert suggested(result, const.CONF_SOLAR_ENERGY) == solar.entity_id
 
 
+async def test_a_discovered_option_cleared_by_the_user_stays_cleared(
+    home: HomeAssistant,
+) -> None:
+    set_states(home)
+    er.async_get(home).async_get_or_create(
+        "sensor", "ef_powerocean_tcpmodbus", "abc_solar_total"
+    )
+    entry = await setup_entry(home)
+    assert entry.options.get(const.CONF_SOLAR_ENERGY)
+    discovered = entry.options[const.CONF_DISCOVERED]
+
+    # Saved as shown, with the solar counter cleared.
+    result = await home.config_entries.options.async_init(entry.entry_id)
+    schema = result["data_schema"]
+    assert schema is not None
+    fields = {str(key) for key in schema.schema}
+    result = await home.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            k: v
+            for k, v in entry.options.items()
+            if k in fields and k != const.CONF_SOLAR_ENERGY
+        },
+    )
+    await home.async_block_till_done(wait_background_tasks=True)
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert const.CONF_SOLAR_ENERGY not in entry.options
+    assert entry.options[const.CONF_DISCOVERED] == discovered
+    again = await home.config_entries.options.async_init(entry.entry_id)
+    assert suggested(again, const.CONF_SOLAR_ENERGY) is None
+
+
 async def test_options_set_the_sun_level_the_plan_reports(home: HomeAssistant) -> None:
     set_states(home)
     entry = await setup_entry(home)

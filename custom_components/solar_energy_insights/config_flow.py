@@ -44,6 +44,7 @@ from .const import (
     CONF_BATTERY_RESERVE,
     CONF_BATTERY_SOC,
     CONF_CHARGE_LIMIT,
+    CONF_DISCOVERED,
     CONF_FEED_IN,
     CONF_FEED_IN_CAP,
     CONF_FEED_IN_ENTITY,
@@ -60,6 +61,7 @@ from .const import (
     CONF_OUTDOOR_TEMPERATURE,
     CONF_PRICE,
     CONF_PRICE_ENTITY,
+    CONF_REJECTED_APPLIANCES,
     CONF_ROUND_TRIP,
     CONF_RUN_HOURS,
     CONF_RUN_KWH,
@@ -388,9 +390,21 @@ class InsightsOptionsFlow(OptionsFlow):
             if single and single in (chosen.get(COMPARE_AGAINST) or []):
                 errors["base"] = "compared_with_itself"
             else:
-                return self.async_create_entry(data=user_input)
+                # What discovery filled and the appliances refused aren't on
+                # the form: kept, so a cleared field stays cleared.
+                kept = {
+                    k: v
+                    for k, v in self.config_entry.options.items()
+                    if k in (CONF_DISCOVERED, CONF_REJECTED_APPLIANCES)
+                }
+                return self.async_create_entry(data={**user_input, **kept})
         entry = self.config_entry
-        found = suggestions(self.hass, entry)
+        # Only what discovery hasn't filled before: one the user cleared isn't
+        # suggested again.
+        done = set(entry.options.get(CONF_DISCOVERED) or [])
+        found = {
+            k: v for k, v in suggestions(self.hass, entry).items() if k not in done
+        }
         shown = {**found, **entry.options}
         sites = shown.get(CONF_SOLCAST_SITES) or []
         strings = [n for n in STRINGS if shown.get(string_power_key(n))]
