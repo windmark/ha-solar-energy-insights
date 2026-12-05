@@ -63,7 +63,10 @@ export function moveUnreleased(changelog, version, date) {
     "- Internal changes only.";
   const rest = end === -1 ? "" : changelog.slice(end);
   return {
-    changelog: `${changelog.slice(0, from)}\n## [${version}] - ${date}\n\n${notes}\n${rest}`,
+    changelog: `${changelog.slice(
+      0,
+      from,
+    )}\n## [${version}] - ${date}\n\n${notes}\n${rest}`,
     notes,
   };
 }
