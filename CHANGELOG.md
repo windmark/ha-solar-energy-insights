@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.39.0] - 2026-12-05
+
 ### Fixed
 
 - The monthly recap is announced once a month closes; it never was.
