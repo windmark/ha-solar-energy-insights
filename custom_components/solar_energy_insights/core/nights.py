@@ -10,7 +10,8 @@ from __future__ import annotations
 import statistics
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, tzinfo
+from datetime import date, datetime, time, timedelta, tzinfo
+from functools import cache
 
 from .battery import Rate
 
@@ -86,7 +87,16 @@ class PastDay:
         local = t.astimezone(self.tz)
         key = (local.date() - timedelta(days=self.days_ago), local.hour)
         value = self.use.get(key)
-        return value if value is not None else self.fallback.get(local.hour, 0.0)
+        if value is None:
+            return self.fallback.get(local.hour, 0.0)
+        return value / _real_hours(*key, self.tz)
+
+
+@cache
+def _real_hours(day: date, hour: int, tz: tzinfo) -> int:
+    """2 for the clock hour the autumn change repeats (it holds both), else 1."""
+    t = datetime.combine(day, time(hour), tz)
+    return 2 if t.utcoffset() != t.replace(fold=1).utcoffset() else 1
 
 
 def hourly_means(
