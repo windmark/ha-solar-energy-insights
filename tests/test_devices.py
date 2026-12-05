@@ -55,7 +55,9 @@ async def test_the_options_show_solcasts_array_size_without_setting_it(
     result = await home.config_entries.options.async_init(entry.entry_id)
 
     assert suggested(result, const.CONF_ARRAY_KWP) is None
-    assert result["description_placeholders"]["solcast_kwp"] == "15.20 kWp"
+    placeholders = result["description_placeholders"]
+    assert placeholders is not None
+    assert placeholders["solcast_kwp"] == "15.20 kWp"
 
 
 async def test_the_trophy_room_knows_the_array_and_where_it_faces(
