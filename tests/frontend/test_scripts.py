@@ -25,6 +25,9 @@ SCRIPTS = (
     # Week, month and year helpers: nothing is fetched before the settings
     # arrive, periods add up their days, today uses five-minute statistics.
     "periods.mjs",
+    # The release script picks the next version and moves the changelog's
+    # Unreleased notes under it.
+    "release.mjs",
     # Requests: a lost connection keeps the last answer, says what happened,
     # and retries; one that never answers gives up.
     "requests.mjs",

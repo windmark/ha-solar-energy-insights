@@ -489,7 +489,8 @@ series:
 | `height`, `font_size`                              | The plot's height and its labels' size, in pixels.                                                                                                                                     |
 | `axes.left`, `axes.right`                          | `unit`, `min`, `max` (a number, or `~n` for at least n), `decimals`, `show`.                                                                                                           |
 | `legend`, `tooltip`, `now`                         | `false` hides the legend, the tap readout or the line at the current time.                                                                                                             |
-| `update_interval`                                  | How often series from a function are asked again; 5 minutes by default.                                                                                                                |
+| `update_interval`                                  | How often series from a function are asked again, and history series topped up; 5 minutes by default.                                                                                  |
+| `empty`                                            | The words shown when there is nothing to draw; "Nothing recorded for this time yet." by default.                                                                                       |
 | series `stat`                                      | `mean`, `min`, `max` or `change`; `change` for bars, `mean` for the rest.                                                                                                              |
 | series `source`                                    | `statistics` (the default) or `history`: every recorded state, not averaged, as steps that take each new state as it comes. Older than the recorder keeps states, it shows statistics. |
 | series `entity` as a list                          | Adds the entities up, e.g. two strings as one roof.                                                                                                                                    |
@@ -499,6 +500,11 @@ series:
 | series `data`                                      | A function body given `hass`, `start`, `end`, `entity` and `ctx`, returning `[[time, value], …]`. It may `await`, and `ctx` has `SolarPeriod` and `SolarDash`.                         |
 | series `align`, `bucket`                           | Where a function's points sit in their bar: `start`, `end` or the middle; and how long a bar is (`hour`, `day`, `week`, `month` or milliseconds), for series with a single point.      |
 | series `hidden`, `legend`                          | Start hidden, or leave it out of the legend.                                                                                                                                           |
+| series `tooltip`                                   | `false` leaves the series out of the tap readout.                                                                                                                                      |
+| series `unit`, `decimals`                          | How the series reads in the tap readout.                                                                                                                                               |
+| series `step`                                      | Draw in steps, each value held until the next; on by default for `source: history`.                                                                                                    |
+| series `period`                                    | This series' own `period`, instead of the chart's.                                                                                                                                     |
+| series `thresholds`                                | Bar colours by value: `[{ below: 0, color: red }, { above: 5, color: green }]`.                                                                                                        |
 | series `show`                                      | `false` leaves the series out, for templates that switch series.                                                                                                                       |
 | `rows`                                             | A function body given `hass`, `start`, `end` and `ctx`, returning rows `[{ t, … }]`; series then take a `field` of them. One request feeds many series.                                |
 | series `field`                                     | The row key a series draws; a band takes two, `[low, high]`.                                                                                                                           |
@@ -511,6 +517,9 @@ Theme variables `--sei-chart-axis`, `--sei-chart-grid`, `--sei-chart-now` and
 `--sei-chart-tip` change its colours. The chart is its own script,
 `solar-chart.js`, with its parts on `window.SolarGraph`: `core` lays out and
 draws without a page, and `data` asks the recorder for every chart at once.
+For at-a-glance tiles of your own, `core.coverage` and `core.coverageSvg` draw
+what the home ran on hour by hour, `core.calendarSvg` a calendar of days, and
+`core.heatSvg` an hour-by-week heatmap.
 
 ## Energy flow
 
@@ -532,9 +541,10 @@ type: custom:solar-energy-insights-flow
 title: Energy flow
 height: 220
 # Optional: totals of your own instead of the History page's period.
-# A function body given hass and ctx, returning { y, h, i, e, bc, bd }
-# (solar, home, grid import, export, battery charged, discharged) or a list.
-# data: return { y: 12, h: 9, i: 2, e: 4, bc: 3, bd: 2 }
+# A function body given hass and ctx, returning { y, i, e, bc, bd }
+# (solar, grid import, export, battery charged, discharged) or a list. Home
+# is what they leave, so an `h` is not needed.
+# data: return { y: 12, i: 2, e: 4, bc: 3, bd: 2 }
 # when: Today
 ```
 

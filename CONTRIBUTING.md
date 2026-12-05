@@ -33,10 +33,11 @@ For a patch or major release instead, set `version` in `manifest.json` to it in 
   - `forecast.py`: reads Solcast;
   - `nights.py`: lays recent days over the hours ahead;
   - `plan.py`: the answers;
-  - `batch.py`: many battery runs at once, with numpy; `tests/core/test_batch.py` holds it to `battery.simulate`;
-  - `backtest.py`: replays recent evenings to score the night answer, learn the hidden load and heavy share, and choose the weighting;
+  - `batch.py`: many battery runs at once, with numpy; `tests/core/test_engine.py` holds it to the original step-by-step loop in `tests/core/reference.py`;
+  - `backtest.py`: replays recent evenings to score the night answer and learn the hidden load and heavy share;
   - `correction.py`: a per-hour correction to Solcast, learned from saved mornings;
-  - `live.py`: scores the plan's own saved answers.
+  - `live.py`: scores the plan's own saved answers;
+  - and more beside them: the summary's wording, appliances, checkpoints, the scenario lab and the achievements.
 - `memory.py`: the small store for what the recorder can't give back.
 - `coordinator.py`: reads the states, re-reads the house's hourly use from the recorder once an hour, and recomputes the plan when the battery or the forecast changes.
 - On top: the entities, the `simulate` action, the WebSocket command and the config flow.
@@ -50,6 +51,6 @@ When the dashboard shows something that looks wrong, download diagnostics (Setti
 1. Save it in `tests/fixtures/` under a name that says what looked wrong. From then on, `tests/test_replays.py` replays it and runs every check on it.
 2. To pin down the fix, add a test that loads it with `tests/replay.py` and asserts what the answer should have been. The test fails first, then passes once the fix is in.
 
-The file holds your own energy data and entity ids, and nothing else.
+The file holds your energy data, entity ids, settings and time zone, and Home Assistant adds its own system information.
 
 Keep it this size. A new input or model earns its place only by fixing a miss the current answers show. Tests state what the integration does (a cloudier day fills the battery later), not how.

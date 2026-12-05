@@ -70,7 +70,9 @@ data:
 response_variable: with_dryer
 ```
 
-The plan with an extra load started now.
+The plan with an extra load started now. `without_runs` takes appliance
+energy counters whose past runs come out of the replayed nights, so the run
+added isn't counted twice.
 
 ```yaml
 action: solar_energy_insights.scenario
@@ -142,7 +144,10 @@ sizing.
 
 `solar_energy_insights/plan`, `/backtest`, `/achievements` and `/config`
 return the full plan, the scored evenings, the trophy room and this home's
-settings.
+settings. `solar_energy_insights/string_worth` with `string: 1` (to 3) replays
+the recorded year with and without that string: what it made, what the grid
+would have given and taken without it, and the meters to check the replay
+against.
 
 ## Card colours
 
