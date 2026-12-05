@@ -1068,5 +1068,28 @@ await tick();
 assert.equal(nc._noteEl.textContent, "Peak 5");
 nc.disconnectedCallback();
 
+// a recorder that never answers: the request fails in time, and the next ask goes out again
+{
+  const D2 = G.data;
+  let n = 0;
+  const silent = { states: {}, callWS: () => (n++, new Promise(() => {})) };
+  const realSet = globalThis.setTimeout;
+  globalThis.setTimeout = (f, ms) => realSet(f, ms >= 45e3 ? 5 : ms);
+  await assert.rejects(
+    D2.statistics(silent, "sensor.slow", pa, pb, "hour", ["mean"]),
+    /took too long/,
+  );
+  await assert.rejects(
+    D2.history(silent, "sensor.slow", Date.now() - HOUR, Date.now()),
+    /took too long/,
+  );
+  await assert.rejects(
+    D2.statistics(silent, "sensor.slow", pa, pb, "hour", ["mean"]),
+    /took too long/,
+  );
+  globalThis.setTimeout = realSet;
+  assert.equal(n, 3, "each ask after a timeout goes out again");
+}
+
 console.log("ok");
 process.exit(0);

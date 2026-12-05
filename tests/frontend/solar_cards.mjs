@@ -815,4 +815,18 @@ check(
 );
 delete window.SolarDash.config().entities.battery_discharged;
 delete window.SolarDash.config().entities.battery_charged;
+// A request that never answers gives up, so a card asks again instead of waiting for good
+const never = new Promise(() => {});
+let gaveUp = null;
+await window.SolarDash.within(never, 20, "The test").catch(
+  (e) => (gaveUp = e.message),
+);
+check(
+  "a request without an answer gives up",
+  gaveUp === "The test took too long",
+);
+check(
+  "an answer in time comes through",
+  (await window.SolarDash.within(Promise.resolve(7), 50)) === 7,
+);
 console.log("ok");
