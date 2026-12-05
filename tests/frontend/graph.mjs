@@ -376,6 +376,25 @@ for (const [w, h] of [
   const late = C.readAt(stepModel, SL, SL.X(sa + 80 * 60e3));
   assert.equal(late.rows[0].value, 0, "and read there");
 }
+// a bar outside the window doesn't stretch the scale
+{
+  const ba = at("2025-06-18T00:00:00+02:00");
+  const outside = {
+    window: [ba, ba + 3 * HOUR],
+    series: [
+      {
+        type: "bar",
+        period: "hour",
+        pts: [
+          [ba + HOUR / 2, 5],
+          [ba + 1.5 * HOUR, 6],
+          [ba + 10.5 * HOUR, 50],
+        ],
+      },
+    ],
+  };
+  assert.ok(C.layout(outside, 360, 200).ys.left.max < 20, "scaled to what shows");
+}
 // hidden series aren't drawn or read
 const hid = {
   ...model,

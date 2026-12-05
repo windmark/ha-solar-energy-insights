@@ -464,6 +464,12 @@
         if (p[1] === null || p[1] === undefined || !Number.isFinite(p[1]))
           continue;
         if (s.type !== "bar" && (p[0] < a || p[0] > b)) continue;
+        // A bar counts while any of its bucket is in the window.
+        if (s.type === "bar") {
+          const bk = bucketOf(s);
+          const half = (typeof bk === "string" ? bucketEnd(p[0], bk) - p[0] : bk) / 2;
+          if (p[0] + half <= a || p[0] - half >= b) continue;
+        }
         const top = p[2] + p[1];
         r[0] = Math.min(r[0], top, p[2]);
         r[1] = Math.max(r[1], top, p[2]);
