@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from homeassistant.components.recorder import get_instance
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -780,7 +781,7 @@ class StringEnergySensor(_StringSensor):
         built = await store.async_load() or {}
         basis = {"solar": self.solar, "strings": sorted(self.powers.items())}
         basis = json.loads(json.dumps(basis))
-        await backfill_energy(
+        written = await backfill_energy(
             self.hass,
             self.n,
             self.powers,
@@ -792,6 +793,10 @@ class StringEnergySensor(_StringSensor):
         )
         if start is not None:
             await store.async_save({"basis": basis})
+        if written:
+            # The backfill is only queued: the check below must see it, not
+            # the series it replaces.
+            await get_instance(self.hass).async_block_till_done()
         # The recorder starts its own running total at zero after a backfill;
         # check for that drop now and every hour, from the last hour checked.
         self.async_on_remove(
