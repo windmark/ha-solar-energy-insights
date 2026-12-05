@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, fields, replace
-from datetime import date, datetime, time, timedelta, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any
 
 from ..backtest import LASTED_ABOVE_FLOOR_PCT, Evening
@@ -44,6 +44,9 @@ FIVE_MINUTES = timedelta(minutes=5)
 class DayFacts:
     day: date
     house_kwh: float
+    # Whether every clock hour of the house's use is there; None if built
+    # before it was kept. A day missing hours looks thriftier than it was.
+    house_complete: bool | None = None
     solar_kwh: float | None = None
     # Stands in for the array's size where it isn't configured.
     solar_best_hour_kwh: float | None = None
@@ -78,6 +81,12 @@ class DayFacts:
     said_full_at: datetime | None = None
     said_full: bool | None = None
     said_outlook: str | None = None
+
+    @property
+    def whole_house_kwh(self) -> float | None:
+        """The house's use, only if no hour of it is missing: for measures
+        where less is better."""
+        return None if self.house_complete is False else self.house_kwh
 
     @property
     def own_import_kwh(self) -> float | None:
@@ -274,6 +283,7 @@ def build(
     return DayFacts(
         day=day,
         house_kwh=round(sum(house), 3),
+        house_complete=len(house) >= _clock_hours(day, tz),
         solar_kwh=None if solar is None else round(sum(solar), 3),
         solar_best_hour_kwh=None if solar is None else round(max(solar), 3),
         import_kwh=None if imported is None else round(sum(imported), 3),
@@ -295,6 +305,14 @@ def build(
         said_full=None if "full_at" not in said else said_full_at is not None,
         said_outlook=said.get("outlook"),
     )
+
+
+def _clock_hours(day: date, tz: tzinfo) -> int:
+    """The day's clock hours: 23 the day the clocks go forward. The repeated
+    hour in autumn is one clock hour."""
+    start = datetime.combine(day, time(), tz).astimezone(UTC)
+    end = datetime.combine(day + timedelta(days=1), time(), tz).astimezone(UTC)
+    return min(round((end - start).total_seconds() / 3600), 24)
 
 
 def _dawn(

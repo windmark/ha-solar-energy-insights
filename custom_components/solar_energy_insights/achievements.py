@@ -60,7 +60,8 @@ _LOGGER = logging.getLogger(__name__)
 # Raise when the same history would give different facts: they are rebuilt
 # quietly. 2: counter jumps dropped. 3: no cycle counts. 4: load spikes.
 # 5: the inverter's trickle excused, and the day judged from sunrise.
-FACTS_VERSION = 5
+# 6: whether the house's hours were all there.
+FACTS_VERSION = 6
 SPIKE_DAYS = 30
 SOURCES = (
     CONF_HOUSE_ENERGY,

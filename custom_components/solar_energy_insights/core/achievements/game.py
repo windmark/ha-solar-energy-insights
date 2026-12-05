@@ -301,7 +301,7 @@ RECORDS: tuple[RecordRule, ...] = (
         "Thriftiest day",
         "mdi:leaf",
         "kWh",
-        lambda f, _: f.house_kwh if f.house_kwh > 0.5 else None,
+        lambda f, _: v if (v := f.whole_house_kwh) is not None and v > 0.5 else None,
         lowest=True,
     ),
 )

@@ -201,3 +201,17 @@ def test_the_dawn_survives_storage() -> None:
 
     assert f is not None
     assert DayFacts.from_dict(f.as_dict()) == f
+
+
+def test_a_day_missing_house_hours_is_no_thrifty_day() -> None:
+    spring = date(2026, 3, 29)
+    missing = Series(house={(DAY, h): 0.3 for h in range(23)})
+    clocks_forward = Series(house={(spring, h): 0.3 for h in range(24) if h != 2})
+
+    short = build(DAY, TZ, missing)
+    whole = build(spring, TZ, clocks_forward)
+
+    assert short is not None
+    assert whole is not None
+    assert short.whole_house_kwh is None
+    assert whole.whole_house_kwh == pytest.approx(6.9)
