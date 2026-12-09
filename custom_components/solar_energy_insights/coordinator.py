@@ -323,6 +323,7 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
     async def _async_update_data(self) -> Plan:
         await self.async_load_use()
         previous: Plan | None = self.data
+        self._observe_sky()
         self.last_inputs = self.inputs()
         result = plan(self.last_inputs)
         self._remember(result)
@@ -337,6 +338,18 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         except Exception:
             _LOGGER.exception("Could not estimate today's curtailment")
         return result
+
+    def _observe_sky(self) -> None:
+        """Let the weather corrections read the solar counter, against the
+        forecast as corrected per hour."""
+        capped = self.curtailed is not None and self.curtailed.minutes_at_cap > 0
+        self.sky = self.sky.observe(
+            dt_util.utcnow(),
+            self._solar_counter_kwh(),
+            self.correction.apply(self.raw_forecast(), self.tz),
+            self.tz,
+            capped=capped,
+        )
 
     async def _async_curtailed(self) -> None:
         """Estimate today's curtailment from the five-minute statistics of

@@ -10,11 +10,12 @@ from datetime import date, timedelta
 import pytest
 
 from custom_components.solar_energy_insights.core.sky import Sky
+from custom_components.solar_energy_insights.core.sky.nowcast import FLOOR
 from custom_components.solar_energy_insights.core.sky.recent import (
     LIMITS,
     MIN_DAYS,
 )
-from tests.core.helpers import TZ, sunny
+from tests.core.helpers import TZ, at, sunny
 
 TODAY = date(2026, 12, 9)
 FORECAST_KWH = 15.0
@@ -39,7 +40,7 @@ def grey_spells(n: int) -> float:
 
 
 def test_a_grey_spell_carries_into_today_and_tomorrow() -> None:
-    sky = Sky.learn(*days(40, grey_spells), TODAY)
+    sky = Sky.none().learned(*days(40, grey_spells), TODAY)
 
     assert sky.active
     assert sky.factor(TODAY) < 0.7
@@ -54,7 +55,7 @@ def test_after_clear_days_today_is_not_lowered() -> None:
     def clear_lately(n: int) -> float:
         return FORECAST_KWH if n <= 2 else grey_spells(n)
 
-    sky = Sky.learn(*days(40, clear_lately), TODAY)
+    sky = Sky.none().learned(*days(40, clear_lately), TODAY)
 
     assert sky.factor(TODAY) >= 0.95
 
@@ -63,14 +64,14 @@ def test_a_forecast_that_is_right_is_left_alone() -> None:
     def on_target(n: int) -> float:
         return FORECAST_KWH * (1 + 0.1 * math.sin(n * 1.7))
 
-    sky = Sky.learn(*days(40, on_target), TODAY)
+    sky = Sky.none().learned(*days(40, on_target), TODAY)
 
     assert not sky.active
     assert sky.factor(TODAY) == 1.0
 
 
 def test_too_few_days_teach_nothing() -> None:
-    sky = Sky.learn(*days(MIN_DAYS, grey_spells), TODAY)
+    sky = Sky.none().learned(*days(MIN_DAYS, grey_spells), TODAY)
 
     assert not sky.active
 
@@ -81,13 +82,15 @@ def test_a_gap_in_the_last_days_leaves_today_alone() -> None:
         day = TODAY - timedelta(days=n)
         del forecast[day], actual[day]
 
-    sky = Sky.learn(forecast, actual, TODAY)
+    sky = Sky.none().learned(forecast, actual, TODAY)
 
     assert sky.factor(TODAY) == 1.0
 
 
 def test_the_factor_stays_bounded() -> None:
-    sky = Sky.learn(*days(40, lambda n: 0.0 if n <= 5 else grey_spells(n)), TODAY)
+    sky = Sky.none().learned(
+        *days(40, lambda n: 0.0 if n <= 5 else grey_spells(n)), TODAY
+    )
 
     for ahead in range(3):
         assert LIMITS[0] <= sky.factor(TODAY + timedelta(days=ahead)) <= LIMITS[1]
@@ -95,7 +98,7 @@ def test_the_factor_stays_bounded() -> None:
 
 @pytest.mark.parametrize("ahead", (-1, 2, 5))
 def test_days_it_has_not_learned_are_left_alone(ahead: int) -> None:
-    sky = Sky.learn(*days(40, grey_spells), TODAY)
+    sky = Sky.none().learned(*days(40, grey_spells), TODAY)
 
     assert sky.factor(TODAY + timedelta(days=ahead)) == 1.0
 
@@ -103,7 +106,7 @@ def test_days_it_has_not_learned_are_left_alone(ahead: int) -> None:
 def test_only_today_and_tomorrow_change_in_the_forecast() -> None:
     later = TODAY + timedelta(days=2)
     forecast = sunny(TODAY, TODAY + timedelta(days=1), later)
-    sky = Sky.learn(*days(40, grey_spells), TODAY)
+    sky = Sky.none().learned(*days(40, grey_spells), TODAY)
 
     corrected = sky.apply(forecast, TZ)
 
@@ -117,3 +120,80 @@ def test_nothing_learned_changes_nothing() -> None:
 
     assert Sky.none().apply(forecast, TZ) == forecast
     assert not Sky.none().as_dict()["active"]
+
+
+def watched(made_share: float, until_hour: int = 11, *, capped: bool = False) -> Sky:
+    """Readings of the solar counter every five minutes over the hour before
+    *until_hour*, the panels making *made_share* of the forecast."""
+    forecast = sunny(TODAY)
+    start = at(TODAY, until_hour - 1)
+    sky, counter = Sky.none(), 100.0
+    for step in range(13):
+        now = start + timedelta(minutes=5 * step)
+        if step:
+            counter += made_share * forecast.energy(now - timedelta(minutes=5), now)
+        sky = sky.observe(now, counter, forecast, TZ, capped=capped)
+    return sky
+
+
+def test_a_foggy_hour_lowers_the_rest_of_today_then_eases_back() -> None:
+    forecast = sunny(TODAY, TODAY + timedelta(days=1))
+    now = at(TODAY, 11)
+
+    corrected = watched(0.3).apply(forecast, TZ)
+
+    assert corrected.energy(now, at(TODAY, 13)) < 0.6 * forecast.energy(
+        now, at(TODAY, 13)
+    )
+    late = at(TODAY, 17, 30)
+    assert corrected.kw_at(late) == pytest.approx(forecast.kw_at(late))
+    assert corrected.energy(at(TODAY, 6), now) == pytest.approx(
+        forecast.energy(at(TODAY, 6), now)
+    )
+    tomorrow = TODAY + timedelta(days=1)
+    assert corrected.hourly(tomorrow, TZ) == forecast.hourly(tomorrow, TZ)
+
+
+@pytest.mark.parametrize("share", (0.8, 1.0, 1.6))
+def test_an_hour_near_or_above_its_forecast_changes_nothing(share: float) -> None:
+    forecast = sunny(TODAY)
+
+    assert watched(share).apply(forecast, TZ) == forecast
+
+
+def test_output_held_at_the_feed_in_cap_is_not_read_as_fog() -> None:
+    forecast = sunny(TODAY)
+
+    assert watched(0.3, capped=True).apply(forecast, TZ) == forecast
+
+
+def test_the_nowcast_never_drops_below_its_floor() -> None:
+    forecast = sunny(TODAY)
+    now = at(TODAY, 11)
+
+    corrected = watched(0.0).apply(forecast, TZ)
+
+    assert corrected.kw_at(now) >= FLOOR * forecast.kw_at(now) - 1e-9
+
+
+def test_before_sunrise_there_is_too_little_light_to_judge() -> None:
+    assert not watched(0.0, until_hour=6).nowcast.active
+
+
+def test_a_stale_reading_stands_the_nowcast_down() -> None:
+    forecast = sunny(TODAY)
+    sky = watched(0.3)
+
+    later = sky.observe(at(TODAY, 11, 30), None, forecast, TZ)
+
+    assert not later.nowcast.active
+
+
+def test_a_counter_that_goes_back_starts_again() -> None:
+    forecast = sunny(TODAY)
+    sky = watched(0.3)
+
+    reset = sky.observe(at(TODAY, 11, 5), 0.0, forecast, TZ)
+
+    assert reset.seen == ((at(TODAY, 11, 5), 0.0),)
+    assert not reset.nowcast.active
