@@ -9,7 +9,12 @@
 
 ## [0.45.0] - 2026-12-09
 
-- Internal changes only.
+### Added
+
+- A nowcast for the rest of today: when the last hour made under 70 % of its forecast,
+  such as under fog that holds, the rest of today is lowered by that share, easing back
+  over six hours. It only ever lowers, and stands down while output is held at the
+  feed-in cap.
 
 ## [0.44.0] - 2026-12-09
 
@@ -19,10 +24,6 @@
   an inversion, today's and tomorrow's forecast follow the last two days' miss. Each
   lead time is learned and judged on past mornings, and used only where it cuts the
   error by at least 10 %. Diagnostics show it under `weather_correction`.
-- A nowcast for the rest of today: when the last hour made under 70 % of its forecast,
-  such as under fog that holds, the rest of today is lowered by that share, easing back
-  over six hours. It only ever lowers, and stands down while output is held at the
-  feed-in cap.
 
 ## [0.43.0] - 2026-12-05
 
