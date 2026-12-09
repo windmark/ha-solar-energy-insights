@@ -43,6 +43,7 @@ async def test_a_download_replays_to_the_same_plan(
     )
 
     assert plan(from_snapshot(download)) == entry.runtime_data.plan
+    assert download["weather_correction"] == entry.runtime_data.sky.as_dict()
     scored = entry.runtime_data.score
     assert scored is not None
     assert {n.day for n in scored.nights} <= {

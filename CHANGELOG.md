@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- A weather correction on top of the per-hour one: on grey spells, such as fog under
+  an inversion, today's and tomorrow's forecast follow the last two days' miss. Each
+  lead time is learned and judged on past mornings, and used only where it cuts the
+  error by at least 10 %. Diagnostics show it under `weather_correction`.
+
 ## [0.43.0] - 2026-12-05
 
 ### Fixed

@@ -38,6 +38,9 @@ trust the forecast.
 - **Today.** When the battery will be full, and the best window for heavy loads.
 - **The forecast.** Freezes Solcast at 18:00, 21:00, 06:00 and 12:00 and scores
   each against what came, so you know how far to trust it when you decide.
+  On grey spells, when Solcast keeps expecting more than the panels make, the
+  plan follows the last days' miss for today and tomorrow, once that has
+  beaten Solcast on past days.
 - **Strings.** Energy and yield per kWp for each string, adding up to the
   solar counter.
 - **Appliances.** When to start the dishwasher on spare sun, and what it leaves

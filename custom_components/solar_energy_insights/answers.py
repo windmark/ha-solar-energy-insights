@@ -42,6 +42,7 @@ from .core.nights import (
     plausible,
 )
 from .core.plan import Plan, PlanInputs
+from .core.sky import Sky
 from .readings import ReadingsMixin
 
 _LOGGER = logging.getLogger(__name__)
@@ -315,10 +316,10 @@ class AnswersMixin(ReadingsMixin):
         self.live_full = live.score_full(predicted_full, actual_full)
         solar = self.config_entry.options.get(CONF_SOLAR_ENERGY)
         if not solar:
-            self.correction = Correction.none()
+            self.correction, self.sky = Correction.none(), Sky.none()
             return
         if not memory.forecasts:
-            self.correction = Correction.none()
+            self.correction, self.sky = Correction.none(), Sky.none()
             return
         oldest = date.fromisoformat(min(memory.forecasts))
         made = await get_instance(self.hass).async_add_executor_job(
@@ -356,6 +357,13 @@ class AnswersMixin(ReadingsMixin):
             forecasts[day] = np.array(saved.hourly(day, self.tz))
             actual[day] = np.array([hourly[(day, h)] for h in range(24)])
         self.correction = correction.learn(forecasts, actual)
+        # The weather corrections start from the forecast as corrected per hour.
+        factors = self.correction.factors if self.correction.active else 1.0
+        self.sky = Sky.learn(
+            {day: float((f * factors).sum()) for day, f in forecasts.items()},
+            {day: float(a.sum()) for day, a in actual.items()},
+            today,
+        )
 
     @property
     def score(self) -> Score | None:

@@ -77,6 +77,7 @@ if TYPE_CHECKING:
 
     from .coordinator import InsightsConfigEntry
     from .core.correction import Correction
+    from .core.sky import Sky
     from .memory import MemoryStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -99,6 +100,7 @@ class ReadingsMixin:
     memory: MemoryStore
     remembered: set[str]
     correction: Correction
+    sky: Sky
     # The charge limit's values over the last day: (since, %).
     limits_seen: list[tuple[datetime, float]]
     # The level the battery is held at above its floor, giving nothing; None
@@ -413,8 +415,11 @@ class ReadingsMixin:
         )
 
     def forecast(self) -> PvForecast:
-        """Solcast, with this roof's correction once it has earned its place."""
-        return self.correction.apply(self.raw_forecast(), self.tz)
+        """Solcast, with this roof's corrections once they have earned their place:
+        per hour, then for the weather."""
+        return self.sky.apply(
+            self.correction.apply(self.raw_forecast(), self.tz), self.tz
+        )
 
     def raw_forecast(self) -> PvForecast:
         return PvForecast.from_solcast(
