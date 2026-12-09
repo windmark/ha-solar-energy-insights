@@ -68,6 +68,17 @@ class Sky:
     def apply(self, forecast: PvForecast, tz: tzinfo) -> PvForecast:
         return self.nowcast.apply(self.recent.apply(forecast, tz))
 
+    def reason(self, day: date, tz: tzinfo) -> str:
+        """Why the forecast for *day* differs from Solcast's, beyond the
+        per-hour correction: "fog now", "grey spell", both, or "none"."""
+        at = self.nowcast.at
+        reasons = []
+        if self.nowcast.active and at is not None and at.astimezone(tz).date() == day:
+            reasons.append("fog now")
+        if self.recent.factor(day) != 1.0:
+            reasons.append("grey spell")
+        return ", ".join(reasons) or "none"
+
     def as_dict(self) -> dict[str, Any]:
         """For diagnostics and the sensor: what is applied, and why."""
         today = self.recent.today

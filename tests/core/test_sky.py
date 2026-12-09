@@ -197,3 +197,14 @@ def test_a_counter_that_goes_back_starts_again() -> None:
 
     assert reset.seen == ((at(TODAY, 11, 5), 0.0),)
     assert not reset.nowcast.active
+
+
+def test_the_reason_says_which_correction_is_at_work() -> None:
+    tomorrow = TODAY + timedelta(days=1)
+    grey = Sky.none().learned(*days(40, grey_spells), TODAY)
+    foggy = watched(0.3)
+
+    assert Sky.none().reason(TODAY, TZ) == "none"
+    assert grey.reason(TODAY, TZ) == "grey spell"
+    assert foggy.reason(TODAY, TZ) == "fog now"
+    assert foggy.reason(tomorrow, TZ) == "none"

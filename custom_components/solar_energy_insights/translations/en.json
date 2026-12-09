@@ -412,6 +412,35 @@
           }
         }
       },
+      "forecast_today": {
+        "name": "Solar forecast today",
+        "state_attributes": {
+          "remaining_kwh": {
+            "name": "Still to come"
+          },
+          "tomorrow_kwh": {
+            "name": "Tomorrow"
+          },
+          "solcast_kwh": {
+            "name": "Solcast today"
+          },
+          "solcast_tomorrow_kwh": {
+            "name": "Solcast tomorrow"
+          },
+          "reason": {
+            "name": "Why it differs"
+          },
+          "reason_tomorrow": {
+            "name": "Why tomorrow differs"
+          },
+          "grey_spell_factor": {
+            "name": "Grey spell factor"
+          },
+          "fog_now_ratio": {
+            "name": "Last hour against forecast"
+          }
+        }
+      },
       "forecast_correction": {
         "name": "Solcast correction gain",
         "state_attributes": {

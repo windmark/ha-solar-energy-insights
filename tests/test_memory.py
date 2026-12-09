@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
@@ -98,3 +99,21 @@ async def test_the_solcast_correction_says_how_far_it_has_got(
     assert correction.attributes["active"] is False
     assert correction.attributes["days"] == 0
     assert state(home, f"sensor.{PREFIX}battery_full_at") not in ("unavailable",)
+
+
+async def test_the_solar_forecast_is_solcast_until_a_correction_earns_its_place(
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    await record_house(home, recent(14), evening_load)
+    freezer.move_to(local(DAY, 8))
+    set_states(home, peak_kw=9)
+
+    await setup_entry(home)
+
+    forecast = home.states.get(f"sensor.{PREFIX}solar_forecast_today")
+    assert forecast is not None
+    assert float(forecast.state) > 0
+    assert float(forecast.state) == pytest.approx(forecast.attributes["solcast_kwh"])
+    assert 0 < forecast.attributes["remaining_kwh"] <= float(forecast.state)
+    assert forecast.attributes["reason"] == "none"
+    assert forecast.attributes["grey_spell_factor"] == 1.0

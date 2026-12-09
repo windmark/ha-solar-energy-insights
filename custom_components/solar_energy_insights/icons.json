@@ -51,6 +51,9 @@
       "forecast_correction": {
         "default": "mdi:tune-variant"
       },
+      "forecast_today": {
+        "default": "mdi:weather-partly-cloudy"
+      },
       "score_today": {
         "default": "mdi:star-circle-outline"
       },
