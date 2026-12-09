@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 from homeassistant.components.recorder import get_instance
@@ -345,6 +345,44 @@ STATUS: tuple[InsightsStatusDescription, ...] = (
 )
 
 
+def _day_kwh(c: InsightsCoordinator, ahead: int, *, solcast: bool = False) -> float:
+    """The forecast for today (or *ahead* days on), in kWh: as the plan uses
+    it, or Solcast's own."""
+    start = datetime.combine(
+        dt_util.now(c.tz).date() + timedelta(days=ahead), time(), c.tz
+    )
+    pv = c.raw_forecast() if solcast else c.forecast()
+    return round(pv.energy(start, start + timedelta(days=1)), 2)
+
+
+def _forecast_attrs(c: InsightsCoordinator) -> dict[str, Any]:
+    now = dt_util.now(c.tz)
+    today = now.date()
+    midnight = datetime.combine(today + timedelta(days=1), time(), c.tz)
+    return {
+        "remaining_kwh": round(c.forecast().energy(now, midnight), 2),
+        "tomorrow_kwh": _day_kwh(c, 1),
+        "solcast_kwh": _day_kwh(c, 0, solcast=True),
+        "solcast_tomorrow_kwh": _day_kwh(c, 1, solcast=True),
+        "reason": c.sky.reason(today, c.tz),
+        "reason_tomorrow": c.sky.reason(today + timedelta(days=1), c.tz),
+        # The full working is in diagnostics: kept out of the recorder here.
+        "grey_spell_factor": round(c.sky.factor(today), 2),
+        "fog_now_ratio": _r(c.sky.nowcast.ratio) if c.sky.nowcast.active else None,
+    }
+
+
+# Solcast with this roof's corrections: what the plan works from.
+FORECAST_TODAY = InsightsStatusDescription(
+    key="forecast_today",
+    translation_key="forecast_today",
+    device_class=SensorDeviceClass.ENERGY,
+    native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+    suggested_display_precision=1,
+    value_fn=lambda c: _day_kwh(c, 0),
+    attrs_fn=_forecast_attrs,
+)
+
 CURTAILED = InsightsStatusDescription(
     key="curtailed_today",
     translation_key="curtailed_today",
@@ -371,6 +409,7 @@ async def async_setup_entry(
     sensors: list[SensorEntity] = [
         *(InsightsSensor(coordinator, d) for d in SENSORS),
         *(InsightsStatusSensor(coordinator, d) for d in STATUS),
+        InsightsStatusSensor(coordinator, FORECAST_TODAY),
     ]
     if entry.options.get(CONF_FEED_IN_CAP):
         sensors += [
