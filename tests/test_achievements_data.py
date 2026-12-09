@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import Event, HomeAssistant
+from pytest_homeassistant_custom_component.common import async_fire_time_changed
 from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
 from custom_components.solar_energy_insights import const
@@ -123,8 +124,12 @@ async def test_each_new_day_rebuilds_only_the_last_few_days(
     memory.facts[older]["full_at"] = local(DAY - timedelta(days=10), 11, 35).isoformat()
     memory.facts[recent_day]["house_kwh"] = 0.0
 
-    freezer.move_to(local(DAY + timedelta(days=1), 9))
-    await entry.runtime_data.async_refresh_history()
+    # The next day's own history read rebuilds them, as it does at home. Reading
+    # again by hand on top of it put two recorder reads on the test database's
+    # one connection at once, which now and then left it held for good.
+    freezer.move_to(local(DAY + timedelta(days=1), 0, 10))
+    async_fire_time_changed(home)
+    await home.async_block_till_done(wait_background_tasks=True)
 
     assert memory.facts[older]["full_at"].startswith(
         (DAY - timedelta(days=10)).isoformat() + "T11:35"
