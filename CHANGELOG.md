@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.44.0] - 2026-12-09
+
 ### Added
 
 - A weather correction on top of the per-hour one: on grey spells, such as fog under
