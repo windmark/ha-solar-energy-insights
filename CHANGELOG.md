@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.46.0] - 2026-12-09
+
 ### Added
 
 - A Solar forecast today sensor: Solcast with this roof's corrections, as the plan uses
