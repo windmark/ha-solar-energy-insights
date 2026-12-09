@@ -74,6 +74,7 @@ from .core.nights import (
     without,
 )
 from .core.plan import HEAVY_SHARE, Plan, PlanInputs, plan
+from .core.sky import Sky
 from .core.snapshot import to_snapshot
 from .forecast_checkpoints import Checkpoints
 from .memory import MemoryStore
@@ -116,6 +117,8 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         # What the recorder can't give back: morning forecasts and our own answers.
         self.memory = MemoryStore(hass, entry.entry_id)
         self.correction = Correction.none()
+        # On top of it, for the weather Solcast misses.
+        self.sky = Sky.none()
         self.live_nights: NightScore | None = None
         self.live_full: FullScore | None = None
         self.achievements = Achievements(self)
