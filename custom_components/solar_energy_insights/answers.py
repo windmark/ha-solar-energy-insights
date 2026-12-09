@@ -359,7 +359,7 @@ class AnswersMixin(ReadingsMixin):
         self.correction = correction.learn(forecasts, actual)
         # The weather corrections start from the forecast as corrected per hour.
         factors = self.correction.factors if self.correction.active else 1.0
-        self.sky = Sky.learn(
+        self.sky = self.sky.learned(
             {day: float((f * factors).sum()) for day, f in forecasts.items()},
             {day: float(a.sum()) for day, a in actual.items()},
             today,
