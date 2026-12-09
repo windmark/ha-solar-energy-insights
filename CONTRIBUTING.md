@@ -37,8 +37,9 @@ For a patch or major release instead, set `version` in `manifest.json` to it in 
   - `backtest.py`: replays recent evenings to score the night answer and learn the hidden load and heavy share;
   - `correction.py`: a per-hour correction to Solcast, learned from saved mornings;
   - `sky/`: corrections for the weather Solcast misses, such as fog that holds
-    for days, on top of the per-hour one. The rest of the integration only
-    learns a `Sky` and passes the forecast through `Sky.apply`;
+    for days, and a nowcast from the last hour, on top of the per-hour one. The
+    rest of the integration only learns a `Sky`, lets it observe the solar
+    counter and passes the forecast through `Sky.apply`;
   - `live.py`: scores the plan's own saved answers;
   - and more beside them: the summary's wording, appliances, checkpoints, the scenario lab and the achievements.
 - `memory.py`: the small store for what the recorder can't give back.
