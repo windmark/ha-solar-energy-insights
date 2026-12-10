@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- A battery that ran down to 0 % stays at 0 % when the reserve is raised afterwards, such
+  as to let it charge but not discharge. Before, it read as sitting at the new reserve.
+
 ## [0.46.0] - 2026-12-09
 
 ### Added

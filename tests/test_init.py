@@ -134,6 +134,54 @@ async def test_readings_are_kept_while_the_battery_sleeps(home: HomeAssistant) -
     }
 
 
+async def test_a_battery_reading_zero_after_sleeping_at_its_reserve_is_there(
+    home: HomeAssistant,
+) -> None:
+    set_states(home, soc=31.0, reserve=30.0)
+    entry = await setup_entry(home)
+    coordinator = entry.runtime_data
+
+    set_states(home, soc=0.0, reserve=30.0)
+    await coordinator.async_refresh()
+
+    assert coordinator.battery().soc_pct == 30.0
+
+
+async def test_a_battery_that_counted_down_to_zero_stays_empty_below_a_raised_reserve(
+    home: HomeAssistant,
+) -> None:
+    """Raising the reserve after the battery emptied keeps it from discharging
+    once the sun charges it; it puts nothing in it."""
+    set_states(home, soc=1.0, reserve=0.0)
+    entry = await setup_entry(home)
+    coordinator = entry.runtime_data
+
+    set_states(home, soc=0.0, reserve=0.0)
+    await coordinator.async_refresh()
+    set_states(home, soc=0.0, reserve=30.0)
+    await coordinator.async_refresh()
+
+    battery = coordinator.battery()
+    assert battery.soc_pct == 0.0
+    assert battery.floor_pct == 30.0
+
+
+async def test_an_empty_battery_below_a_raised_reserve_is_read_from_the_recorder(
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """Home Assistant may start long after the battery emptied: the recorder
+    still shows it counting down to 0 %."""
+    for level in (2.0, 1.0, 0.0):
+        set_states(home, soc=level, reserve=0.0)
+        freezer.tick(timedelta(minutes=5))
+    await async_wait_recording_done(home)
+    set_states(home, soc=0.0, reserve=30.0)
+
+    entry = await setup_entry(home)
+
+    assert entry.runtime_data.battery().soc_pct == 0.0
+
+
 async def test_a_live_reading_replaces_the_remembered_one(home: HomeAssistant) -> None:
     set_states(home, soc=42.0, capacity_wh=10000)
     entry = await setup_entry(home)

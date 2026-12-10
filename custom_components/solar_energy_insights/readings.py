@@ -63,8 +63,10 @@ from .core.battery import Battery, held_floor
 from .core.forecast import PvForecast
 from .strings import energy_kwh, power_kw
 
-# A state of charge below this, with a floor above it, is a sleeping battery.
+# A state of charge below this, with a floor above it, is a sleeping battery,
+# if it fell asleep at that floor: its last level above zero was this close to it.
 SLEEPING_READING_PCT = 0.5
+ASLEEP_WITHIN_PCT = 2.0
 # The hour in progress counts towards "today so far" once this much of it is seen.
 MIN_PARTIAL_HOUR = timedelta(minutes=15)
 # A charge limit lowered for part of the day, such as by an automation keeping
@@ -109,6 +111,8 @@ class ReadingsMixin:
     # The battery's level and since when it has read so, across restarts and
     # spells of being unavailable.
     soc_steady: tuple[float, datetime] | None
+    # The battery's last level above zero; None while not known.
+    soc_awake_pct: float | None
 
     @property
     def tz(self) -> tzinfo:
@@ -210,6 +214,23 @@ class ReadingsMixin:
             level, since = value, state.last_changed
         if level is not None and since is not None:
             self.soc_steady = (level, since)
+        if self.soc_awake_pct is None:
+            self.soc_awake_pct = next(
+                (
+                    value
+                    for state in reversed(states.get(entity_id, []))
+                    if (value := _number(state)) is not None
+                    and value >= SLEEPING_READING_PCT
+                ),
+                None,
+            )
+
+    def _fell_asleep_at(self, floor: float) -> bool:
+        """Whether a battery reading 0 % went to sleep at *floor*. One that
+        counted down to 0 % is empty, even below a reserve raised since to keep
+        it from discharging. Without a level above zero to go by, it did."""
+        awake = self.soc_awake_pct
+        return awake is None or awake >= floor - ASLEEP_WITHIN_PCT
 
     def _unchanged_for(self, soc: float) -> timedelta:
         """How long the battery's level has read *soc*."""
@@ -352,6 +373,8 @@ class ReadingsMixin:
         *as_reported* keeps the floor it reports, for judging past days."""
         # Nothing changes while a battery is switched off, so its last readings stand.
         reading = soc = _number(self._state(CONF_BATTERY_SOC))
+        if reading is not None and reading >= SLEEPING_READING_PCT:
+            self.soc_awake_pct = reading
         soc = (
             self._keep_reading("soc_pct", soc)
             if soc is not None
@@ -369,7 +392,7 @@ class ReadingsMixin:
             else self._kept_reading("reserve_pct")
         ) or 0.0
         floor = max(reserve, self._option(CONF_MIN_RESERVE, DEFAULT_MIN_RESERVE_PCT))
-        if soc < SLEEPING_READING_PCT < floor:
+        if soc < SLEEPING_READING_PCT < floor and self._fell_asleep_at(floor):
             # Some inverters report 0 % while the battery sleeps at its reserve;
             # it cannot be below a floor it never discharges past.
             soc = floor
