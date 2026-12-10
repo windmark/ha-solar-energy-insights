@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.47.0] - 2026-12-10
+
 ### Fixed
 
 - A battery that ran down to 0 % stays at 0 % when the reserve is raised afterwards, such
