@@ -44,6 +44,9 @@ CONF_GRID_IMPORT_TODAY: Final = "grid_import_energy_today"
 CONF_GRID_EXPORT_TODAY: Final = "grid_export_energy_today"
 CONF_BATTERY_CHARGED_TODAY: Final = "battery_charged_energy_today"
 CONF_BATTERY_DISCHARGED_TODAY: Final = "battery_discharged_energy_today"
+# What the battery holds now, in energy: the Energy flow card reads it at the
+# start and end of a period for what the battery carried in and kept.
+CONF_BATTERY_ENERGY: Final = "battery_energy"
 # Solcast's rooftop site sensors, its "API last polled" sensor, and its
 # forecasts for the days after tomorrow, in order.
 CONF_SOLCAST_SITES: Final = "solcast_sites"

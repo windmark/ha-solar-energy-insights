@@ -155,6 +155,16 @@ async def test_powerocean_daily_counters_are_filled_in(home: HomeAssistant) -> N
     assert entry.options[const.CONF_HOUSE_TODAY] == house.entity_id
 
 
+async def test_powerocean_stored_energy_is_filled_in(home: HomeAssistant) -> None:
+    set_states(home)
+    held = er.async_get(home).async_get_or_create(
+        "sensor", "ef_powerocean_tcpmodbus", "abc_bat_remaining"
+    )
+    entry = await setup_entry(home)
+
+    assert entry.options[const.CONF_BATTERY_ENERGY] == held.entity_id
+
+
 async def test_a_discovered_option_cleared_by_the_user_stays_cleared(
     home: HomeAssistant,
 ) -> None:

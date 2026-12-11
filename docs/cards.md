@@ -530,10 +530,20 @@ what the home ran on hour by hour, `core.calendarSvg` a calendar of days, and
 
 ## Energy flow
 
-Where the energy came from and went to, as a Sankey: solar, grid and battery on
-the left; home, battery and what was sold on the right. Each band is as thick as
-its kWh; tap one for its share. Above it, how self-sufficient the home was and
-how much of the solar was kept rather than sold.
+Where the energy came from and went to, as a Sankey: solar and grid on the left,
+the battery in the middle, home and what was sold on the right, so solar →
+battery → home reads left to right once. Each band is as thick as its kWh; tap
+one for its share. Above it, how self-sufficient the home was and how much of the
+solar was kept rather than sold.
+
+Under the diagram, the battery's figures: what went in and came out; the least
+of its charge that was certainly sun (each hour, charging beyond what was
+bought); and, when either is over 0.2 kWh, what it held from before the period
+and what is left at its end. Those two count from the lowest the battery was in
+between, from its stored energy's hourly statistics (or its state of charge and
+capacity). They show only when known to 0.1 kWh and when they add up with what
+was charged and discharged. `layout: sides` shows the battery on both sides
+instead, as before.
 
 By default it follows the History page's day, week, month or year
 (`input_select.solar_history_period` and `input_datetime.solar_day`). Periods
@@ -557,12 +567,13 @@ height: 220
 
 </details>
 
-| Option            | What it does                                                         |
-| ----------------- | -------------------------------------------------------------------- |
-| `title`, `height` | The heading and the diagram's height in pixels.                      |
-| `stats`           | `false` hides self-sufficiency and solar kept.                       |
-| `colors`          | `solar`, `grid`, `battery`, `house`.                                 |
-| `data`, `when`    | Totals from a function instead of the History page, and their label. |
+| Option            | What it does                                                                |
+| ----------------- | --------------------------------------------------------------------------- |
+| `title`, `height` | The heading and the diagram's height in pixels.                             |
+| `stats`           | `false` hides self-sufficiency and solar kept.                              |
+| `layout`          | `through` (the default): the battery in the middle. `sides`: on both sides. |
+| `colors`          | `solar`, `grid`, `battery`, `house`.                                        |
+| `data`, `when`    | Totals from a function instead of the History page, and their label.        |
 
 ## Tints and scenes
 

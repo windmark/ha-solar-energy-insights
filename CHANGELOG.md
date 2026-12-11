@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Changed
+
+- The Energy flow card puts the battery in the middle, so solar → battery → home reads
+  left to right. Under it: what went in and out, the least of the charge that was
+  certainly sun, and what the battery held from before and kept. `layout: sides` keeps
+  the battery on both sides.
+
+### Added
+
+- Battery stored energy, an optional setting for what the Energy flow card says the
+  battery carried in and kept. EF-PowerOcean-TcpModbus's Battery Remaining Energy is
+  filled in.
+
 ## [0.49.0] - 2026-12-11
 
 ### Added

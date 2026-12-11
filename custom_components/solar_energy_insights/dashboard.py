@@ -17,10 +17,12 @@ from homeassistant.util import dt as dt_util
 
 from .appliance import card_appliances
 from .const import (
+    CONF_BATTERY_CAPACITY,
     CONF_BATTERY_CHARGED_ENERGY,
     CONF_BATTERY_CHARGED_TODAY,
     CONF_BATTERY_DISCHARGED_ENERGY,
     CONF_BATTERY_DISCHARGED_TODAY,
+    CONF_BATTERY_ENERGY,
     CONF_BATTERY_SOC,
     CONF_GRID_EXPORT_ENERGY,
     CONF_GRID_EXPORT_TODAY,
@@ -240,6 +242,9 @@ async def dashboard_config(c: InsightsCoordinator) -> dict[str, Any]:
         "import": setting.get(CONF_GRID_IMPORT_ENERGY),
         "export": setting.get(CONF_GRID_EXPORT_ENERGY),
         "soc": setting.get(CONF_BATTERY_SOC),
+        "battery_capacity": setting.get(CONF_BATTERY_CAPACITY),
+        # What the battery holds, for the Energy flow card's carried in and kept
+        "battery_energy": setting.get(CONF_BATTERY_ENERGY),
         "solar_power": setting.get(CONF_SOLAR_POWER),
         "grid_power": setting.get(CONF_GRID_POWER),
         "battery_charged": setting.get(CONF_BATTERY_CHARGED_ENERGY),
