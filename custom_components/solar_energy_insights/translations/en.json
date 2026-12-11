@@ -620,6 +620,22 @@
       "appliance_good_time": {
         "name": "Good time to start"
       }
+    },
+    "select": {
+      "history_period": {
+        "name": "History period",
+        "state": {
+          "Day": "Day",
+          "Week": "Week",
+          "Month": "Month",
+          "Year": "Year"
+        }
+      }
+    },
+    "date": {
+      "history_day": {
+        "name": "History day"
+      }
     }
   },
   "services": {

@@ -546,7 +546,7 @@ was charged and discharged. `layout: sides` shows the battery on both sides
 instead, as before.
 
 By default it follows the History page's day, week, month or year
-(`input_select.solar_history_period` and `input_datetime.solar_day`). Periods
+(the integration's History period and History day entities). Periods
 are split day by day and added up, so a sunny day doesn't hide a dark one.
 Export counts as solar before battery, and charging as solar before grid.
 
@@ -623,9 +623,11 @@ plan.
 ### History by week, month and year
 
 The shipped script also provides `window.SolarPeriod`, for button-card and
-chart cards on a history page. Create two helpers: a dropdown
-`input_select.solar_history_period` with `Day`, `Week`, `Month` and `Year`, and a
-date `input_datetime.solar_day`. `SolarPeriod.view(hass, states, this)` returns the
+chart cards on a history page. The page's period and day are the integration's own
+entities: History period (`select.solar_energy_insights_history_period`: `Day`,
+`Week`, `Month`, `Year`) and History day (`date.solar_energy_insights_history_day`),
+kept across restarts; `SolarPeriod.PERIOD_ENTITY` and `SolarPeriod.DAY_ENTITY` give
+their ids as they are now. `SolarPeriod.view(hass, states, this)` returns the
 selected period's totals with the previous period and the same period last year;
 `SolarPeriod.series(hass, key)` and `SolarPeriod.profile(hass, key, opts)` feed
 a chart's `data`: the profile is the period's typical day, per hour, for any key
@@ -654,7 +656,7 @@ SolarChart.open({
     { label: "Week", days: 7 }, // 7 days up to the end of the anchor's day
     { label: "Year", months: 12 }, // 12 months up to the end of its month
   ],
-  anchor: "input_datetime.solar_day", // optional: the day the ranges count from
+  anchor: "date.solar_energy_insights_history_day", // optional: the day the ranges count from
   axes: { left: { unit: "kW" }, right: { min: 0, max: 100, unit: "%" } },
   series: [
     { name: "Solar", color: "#f5b83d", type: "area", stat: "sensor.solar_power" },

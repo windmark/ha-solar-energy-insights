@@ -27,7 +27,7 @@ from .repairs import check_appliances, check_reserve
 from .services import async_setup_services
 from .websocket import async_setup_websocket
 
-PLATFORMS = (Platform.SENSOR, Platform.BINARY_SENSOR)
+PLATFORMS = (Platform.SENSOR, Platform.BINARY_SENSOR, Platform.SELECT, Platform.DATE)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 

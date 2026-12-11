@@ -1089,7 +1089,7 @@ assert.equal(
 win.SolarPeriod = {
   ready: () => true,
   sel: (st) => ({
-    P: st["input_select.solar_history_period"].state,
+    P: st["select.solar_energy_insights_history_period"].state,
     start: "2026-11-01",
     upto: "2026-11-03",
   }),
@@ -1105,8 +1105,8 @@ fc.connectedCallback();
 fc._width = 360;
 fc.hass = {
   states: {
-    "input_select.solar_history_period": { state: "Month" },
-    "input_datetime.solar_day": { state: "2026-11-02" },
+    "select.solar_energy_insights_history_period": { state: "Month" },
+    "date.solar_energy_insights_history_day": { state: "2026-11-02" },
   },
 };
 await tick();
@@ -1596,7 +1596,9 @@ nc.disconnectedCallback();
   f3.connectedCallback();
   f3._width = 340;
   f3.hass = {
-    states: { "input_select.solar_history_period": { state: "Month" } },
+    states: {
+      "select.solar_energy_insights_history_period": { state: "Month" },
+    },
   };
   await tick();
   const grid = f3._S.bands.findIndex((b) => b.from === "l:grid");
@@ -1785,7 +1787,7 @@ nc.disconnectedCallback();
   fh.connectedCallback();
   fh._width = 360;
   fh.hass = {
-    states: { "input_select.solar_history_period": { state: "Day" } },
+    states: { "select.solar_energy_insights_history_period": { state: "Day" } },
     callWS: async (q) => {
       asked++;
       assert.equal(q.statistic_ids[0], "sensor.bat_kwh");
@@ -1827,7 +1829,7 @@ nc.disconnectedCallback();
   fo.connectedCallback();
   fo._width = 360;
   fo.hass = {
-    states: { "input_select.solar_history_period": { state: "Day" } },
+    states: { "select.solar_energy_insights_history_period": { state: "Day" } },
   };
   await tick();
   assert.ok(!fo._S.mid, "no middle column");

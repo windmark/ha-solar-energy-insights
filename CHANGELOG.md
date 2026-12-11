@@ -12,6 +12,8 @@
 - The settings are a menu of pages instead of one long form: prices, battery, sun and
   forecast, strings and roofs, features, and counters. A page saves only its own
   settings.
+- The History cards' period and day are the integration's own entities (History period
+  and History day), so no helpers have to be made by hand.
 
 ## [0.50.0] - 2026-12-11
 

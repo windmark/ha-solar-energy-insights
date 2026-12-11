@@ -2959,7 +2959,7 @@
 
   /* custom:solar-energy-insights-flow — where the energy came from and went to,
      as a Sankey. By default it follows the History page's day, week, month or
-     year (input_select.solar_history_period and input_datetime.solar_day),
+     year (the integration's History period and day entities),
      reading each day's totals from window.SolarPeriod. `data` instead is a
      function body given (hass, ctx) that returns totals { y, h, i, e, bc, bd }
      or a list of them. */
@@ -3076,9 +3076,10 @@
         h = this._hass;
       if (!c || !h || !this._plotEl) return;
       // Ask again when the page's period or day changes, or every two minutes.
+      const SPh = root.SolarPeriod;
       const key = [
-        "input_select.solar_history_period",
-        "input_datetime.solar_day",
+        SPh ? SPh.PERIOD_ENTITY : "select.solar_energy_insights_history_period",
+        SPh ? SPh.DAY_ENTITY : "date.solar_energy_insights_history_day",
       ]
         .map((id) => h.states[id] && h.states[id].state)
         .join("|");
