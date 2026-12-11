@@ -160,7 +160,9 @@ eval(
 const SP = window.SolarPeriod;
 const settle = () => new Promise((r) => setTimeout(r, 50));
 const show = (P, date) => {
-  hass.states["select.solar_energy_insights_history_period"] = { state: P };
+  hass.states["select.solar_energy_insights_history_period"] = {
+    state: P.toLowerCase(),
+  };
   hass.states["date.solar_energy_insights_history_day"] = { state: date };
 };
 

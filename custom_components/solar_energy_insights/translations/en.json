@@ -625,10 +625,10 @@
       "history_period": {
         "name": "History period",
         "state": {
-          "Day": "Day",
-          "Week": "Week",
-          "Month": "Month",
-          "Year": "Year"
+          "day": "Day",
+          "week": "Week",
+          "month": "Month",
+          "year": "Year"
         }
       }
     },

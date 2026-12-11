@@ -4543,8 +4543,12 @@
   }
 
   function periodOf(states) {
+    // The entity's options are lowercase keys; the cards use Day, Week, …
     const id = periodEntity();
-    const s = states && states[id] && states[id].state;
+    const raw = states && states[id] && states[id].state;
+    const s = raw
+      ? raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase()
+      : "";
     return PERIODS.includes(s) ? s : "Day";
   }
   function dateOf(states) {
@@ -5751,7 +5755,7 @@
     if (P && PERIODS.includes(P) && periodOf(hass.states) !== P)
       hass.callService("select", "select_option", {
         entity_id: periodEntity(),
-        option: P,
+        option: P.toLowerCase(),
       });
     if (d)
       hass.callService("date", "set_value", {
@@ -5786,6 +5790,8 @@
     isoWeek,
     mKey,
     ready,
+    periodOf,
+    dateOf,
     range,
     step,
     sel,

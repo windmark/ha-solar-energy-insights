@@ -13,7 +13,8 @@ from .const import DOMAIN
 
 PERIOD_KEY = "history_period"
 DAY_KEY = "history_day"
-PERIODS = ["Day", "Week", "Month", "Year"]
+# Option keys; shown translated as Day, Week, Month and Year.
+PERIODS = ["day", "week", "month", "year"]
 
 
 def device_info(entry_id: str) -> DeviceInfo:

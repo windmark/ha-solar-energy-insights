@@ -79,7 +79,7 @@ check("30 November so far", Math.round(r["2026-11-30"].h) === 17);
 
 // Monday evening: this week so far against last week up to the same time,
 // not against the whole of last Monday.
-hass.states["select.solar_energy_insights_history_period"] = { state: "Week" };
+hass.states["select.solar_energy_insights_history_period"] = { state: "week" };
 hass.states["date.solar_energy_insights_history_day"] = { state: "2026-11-30" };
 let week = null;
 for (let k = 0; k < 50 && !(week && week.prev); k++) {
