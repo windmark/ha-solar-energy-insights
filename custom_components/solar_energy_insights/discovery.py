@@ -16,6 +16,7 @@ from .const import (
     CONF_BATTERY_CHARGED_TODAY,
     CONF_BATTERY_DISCHARGED_ENERGY,
     CONF_BATTERY_DISCHARGED_TODAY,
+    CONF_BATTERY_ENERGY,
     CONF_BATTERY_SOC,
     CONF_FEED_IN_CAP,
     CONF_GRID_EXPORT_ENERGY,
@@ -53,6 +54,7 @@ POWEROCEAN_OPTION_KEYS: dict[str, tuple[str, ...]] = {
     CONF_GRID_EXPORT_TODAY: ("grid_export_today",),
     CONF_BATTERY_CHARGED_TODAY: ("bat_charged_today",),
     CONF_BATTERY_DISCHARGED_TODAY: ("bat_discharged_today",),
+    CONF_BATTERY_ENERGY: ("bat_remaining",),
     CONF_SOLAR_POWER: ("solar_power",),
     # The cap in force, which is where the inverter curtails.
     CONF_FEED_IN_CAP: ("feed_in_power_max",),

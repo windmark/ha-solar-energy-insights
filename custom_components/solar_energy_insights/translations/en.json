@@ -106,7 +106,8 @@
           "grid_import_energy_today": "Grid import today (optional)",
           "grid_export_energy_today": "Grid export today (optional)",
           "battery_charged_energy_today": "Battery charged today (optional)",
-          "battery_discharged_energy_today": "Battery discharged today (optional)"
+          "battery_discharged_energy_today": "Battery discharged today (optional)",
+          "battery_energy": "Battery stored energy (optional)"
         },
         "data_description": {
           "nights": "How many recent nights the battery is tested against.",
@@ -151,7 +152,8 @@
           "grid_import_energy_today": "A counter of energy bought that starts again at midnight. The Today's energy card reads it live; without it, the card adds up the total counter's hourly statistics, which lag up to an hour.",
           "grid_export_energy_today": "A counter of energy sold that starts again at midnight. The Today's energy card reads it live; without it, the card adds up the total counter's hourly statistics, which lag up to an hour.",
           "battery_charged_energy_today": "A counter of energy into the battery that starts again at midnight. The Today's energy card reads it live; without it, the card adds up the total counter's hourly statistics, which lag up to an hour.",
-          "battery_discharged_energy_today": "A counter of energy out of the battery that starts again at midnight. The Today's energy card reads it live; without it, the card adds up the total counter's hourly statistics, which lag up to an hour."
+          "battery_discharged_energy_today": "A counter of energy out of the battery that starts again at midnight. The Today's energy card reads it live; without it, the card adds up the total counter's hourly statistics, which lag up to an hour.",
+          "battery_energy": "What the battery holds now, in energy. The Energy flow card reads it at the start and end of a period for what the battery carried in and kept; without it, the card uses the state of charge and the capacity."
         },
         "sections": {
           "comparisons": {
