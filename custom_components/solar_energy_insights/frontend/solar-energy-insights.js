@@ -1084,17 +1084,24 @@
             ["heavy", "Heavy night"],
           ]),
         },
+        { name: "chart", selector: { boolean: {} } },
         { name: "footnotes", selector: { boolean: {} } },
         APPLIANCES,
         RUNNING,
       ],
       labels: {
         columns: "Columns",
+        chart: "Show the recent nights as a chart",
         footnotes: "Show the notes underneath",
         appliances: "Appliances you might start",
         running: "An appliance that may already be running",
       },
-      stub: { columns: ["typical", "heavy"], footnotes: true, appliances: [] },
+      stub: {
+        columns: ["typical", "heavy"],
+        chart: true,
+        footnotes: true,
+        appliances: [],
+      },
     },
     bestTime: {
       schema: [{ name: "chart", selector: { boolean: {} } }, APPLIANCES],
@@ -1153,13 +1160,19 @@
     forecastTrust: {
       schema: [
         { name: "checkpoints", selector: choose(CHECKPOINTS) },
+        { name: "correction", selector: { boolean: {} } },
         { name: "footnotes", selector: { boolean: {} } },
       ],
       labels: {
         checkpoints: "Checkpoints",
+        correction: "Show what was learned about Solcast on your roof",
         footnotes: "Show the notes underneath",
       },
-      stub: { checkpoints: CHECKPOINTS.map(([k]) => k), footnotes: true },
+      stub: {
+        checkpoints: CHECKPOINTS.map(([k]) => k),
+        correction: true,
+        footnotes: true,
+      },
     },
     level: {
       schema: [
@@ -1261,6 +1274,7 @@
           name: "battery_price_per_kwh",
           selector: { number: { min: 0, max: 2000, step: 10, mode: "box" } },
         },
+        { name: "battery_curve", selector: { boolean: {} } },
       ],
       labels: {
         extra_battery_kwh: "Extra battery to start from",
@@ -1275,6 +1289,7 @@
         gas_price: "Gas price per kWh, to compare with",
         gas_standing_charge: "Gas standing charge a year, saved without gas",
         battery_price_per_kwh: "Battery price per kWh, for the payback",
+        battery_curve: "Show the saving for each battery size",
       },
       stub: { extra_battery_kwh: 5, heat_loss_w_per_k: 0 },
     },
@@ -2788,6 +2803,83 @@
       .map((t) => `<div>${t}</div>`)
       .join("");
     el.__status = headline;
+    // Each recent night replayed from tonight's battery, the typical and the
+    // heavy one drawn over the rest; red where one reached the reserve.
+    const nightChart = () => {
+      const cv = n.curves;
+      // Inside the Appliances card, its own chart setting is about today.
+      if (embedded || (this._config || {}).chart === false || !cv || !n.each)
+        return "";
+      const times = cv.times.map((t) => new Date(t).getTime());
+      const t0 = times[0],
+        t1 = times[times.length - 1];
+      if (!(t1 > t0)) return "";
+      const Wd = 340,
+        H = 120,
+        T = 6,
+        B = 16;
+      const x = (t) => ((t - t0) / (t1 - t0)) * Wd;
+      const y = (p) => T + ((100 - p) / 100) * (H - T - B);
+      const f1 = (v) => v.toFixed(1);
+      const path = (row) =>
+        row
+          .map((p, k) => `${k ? "L" : "M"}${f1(x(times[k]))} ${f1(y(p))}`)
+          .join(" ");
+      const each = n.each;
+      // The typical and heavy night stand out as far as the card shows them.
+      const typicalK = COLS.includes("typical")
+        ? each.findIndex((o) => o.days_ago === n.typical?.days_ago)
+        : -1;
+      const heavyK = COLS.includes("heavy")
+        ? each.findIndex((o) => o.days_ago === n.heavy?.days_ago)
+        : -1;
+      const g = [0, 50, 100].map(
+        (p) =>
+          `<line x1="0" y1="${f1(y(p))}" x2="${Wd}" y2="${f1(y(p))}" stroke="${
+            C.track
+          }"/>`,
+      );
+      cv.levels.forEach((r, k) => {
+        if (k !== typicalK && k !== heavyK)
+          g.push(
+            `<path d="${path(r)}" fill="none" stroke="${
+              each[k]?.lasts ? C.muted : C.bad
+            }" stroke-width="1" opacity=".45"/>`,
+          );
+      });
+      if (heavyK >= 0)
+        g.push(
+          `<path d="${path(cv.levels[heavyK])}" fill="none" stroke="${
+            C.heavy
+          }" stroke-width="2.5"/>`,
+        );
+      if (typicalK >= 0)
+        g.push(
+          `<path d="${path(cv.levels[typicalK])}" fill="none" stroke="${
+            C.typical
+          }" stroke-width="2.5"/>`,
+        );
+      g.push(
+        `<text x="0" y="${H - 3}" fill="${C.muted}" font-size="10">${hm(
+          t0,
+        )}</text>`,
+        `<text x="${Wd}" y="${H - 3}" fill="${
+          C.muted
+        }" font-size="10" text-anchor="end">sunrise ${hm(t1)}</text>`,
+      );
+      const key = (col, txt) =>
+        `<span style="display:inline-flex;align-items:center;gap:5px"><span style="display:inline-block;width:14px;border-top:3px solid ${col};border-radius:2px"></span>${txt}</span>`;
+      return `<svg viewBox="0 0 ${Wd} ${H}" style="display:block;width:100%;height:auto;margin-top:10px" role="img" aria-label="Recent nights replayed from the battery as it is now">${g.join(
+        "",
+      )}</svg><div style="display:flex;flex-wrap:wrap;gap:4px 14px;font-size:11px;color:${
+        C.muted
+      };margin-top:4px">${
+        typicalK >= 0 ? key(C.typical, "Typical night") : ""
+      }${heavyK >= 0 ? key(C.heavy, "Heavy night") : ""}${key(
+        C.bad,
+        "Reached the reserve",
+      )}</div>`;
+    };
     return `${mark}${
       embedded
         ? ""
@@ -2805,7 +2897,7 @@
       beforeSunset && setPct !== null && setPct !== undefined
         ? ` · ${setPct}% at sunset`
         : ""
-    }</div>
+    }</div>${nightChart()}
   <div style="display:grid;grid-template-columns:minmax(0,1.4fr)${" minmax(0,1fr)".repeat(
     COLS.length,
   )};gap:6px 8px;align-items:center;justify-items:stretch;margin-top:14px">
@@ -3235,6 +3327,87 @@
       const today = frozen("today"),
         tomorrow = frozen("tomorrow");
       const days = (S["06:00"] || {}).days || 0;
+      // What the integration learned about Solcast on this roof, hour by hour:
+      // up where the roof makes more than Solcast says, down where less.
+      const correction = () => {
+        if ((this._config || {}).correction === false) return "";
+        const id = own("forecast_correction");
+        const a = states[id]?.attributes;
+        if (!a) return "";
+        const learned = a.days ?? 0,
+          active = !!a.active;
+        const gain = parseFloat(states[id].state);
+        const title = `<div style="display:flex;justify-content:space-between;align-items:baseline;padding-top:9px;border-top:1px solid ${
+          C.track
+        }"><span style="color:${
+          C.text
+        }">Solcast on your roof</span><span style="color:${
+          C.muted
+        };font-size:12px">${
+          active
+            ? "in use"
+            : learned < 14
+              ? `${learned} of 14 mornings`
+              : "not in use"
+        }</span></div>`;
+        if (!active && learned < 14)
+          return (
+            title +
+            sub(
+              "Learning: each morning’s forecast is held against what the panels made. The correction is shown, and used if it helps, after 14 mornings.",
+            )
+          );
+        const f = a.factors_by_hour || [];
+        const hours = [];
+        for (let h = 5; h <= 21; h++) hours.push(h);
+        const Wd = 340,
+          H = 70,
+          mid = 34,
+          scale = 60,
+          bw = Wd / hours.length;
+        const bars = hours
+          .map((h, k) => {
+            const d = Math.max(
+              -mid + 2,
+              Math.min(mid - 2, ((f[h] ?? 1) - 1) * scale),
+            );
+            return `<rect x="${(k * bw + 2).toFixed(1)}" y="${(d > 0
+              ? mid - d
+              : mid
+            ).toFixed(1)}" width="${(bw - 4).toFixed(1)}" height="${Math.max(
+              Math.abs(d),
+              1,
+            ).toFixed(1)}" rx="2" fill="${d >= 0 ? C.ok : C.heavy}" opacity="${
+              active ? 1 : 0.4
+            }"/>`;
+          })
+          .join("");
+        const svg = `<svg viewBox="0 0 ${Wd} ${H}" style="width:100%;display:block;margin-top:6px" role="img" aria-label="Solcast's correction by hour">
+  <line x1="0" y1="${mid}" x2="${Wd}" y2="${mid}" stroke="${
+    C.faint
+  }" stroke-dasharray="3 3"/>${bars}
+  <text x="0" y="${H - 1}" fill="${
+    C.muted
+  }" font-size="10">5 h</text><text x="${Wd}" y="${H - 1}" fill="${
+    C.muted
+  }" font-size="10" text-anchor="end">21 h</text></svg>`;
+        const g = isNaN(gain) ? "–" : Math.round(gain);
+        return (
+          title +
+          svg +
+          sub(
+            `<span style="color:${
+              C.ok
+            }">Up</span>: your roof makes more than Solcast says · <span style="color:${
+              C.heavy
+            }">down</span>: less. ${
+              active
+                ? `In use: it cuts Solcast’s miss by ${g} % on days it was not learned from.`
+                : `Not in use: on your days it doesn’t beat Solcast as it is (${g} %).`
+            }`,
+          )
+        );
+      };
       return (
         head(
           "mdi:target-account",
@@ -3242,6 +3415,7 @@
           days ? `${days} days scored` : "",
         ) +
         SHOWN.map(row).join("") +
+        correction() +
         ((this._config || {}).footnotes === false
           ? ""
           : (waits.length ? sub(waits.join("<br>")) : "") +
@@ -3403,6 +3577,9 @@
           : {}),
         ...(cfg.battery_price_per_kwh && lab.battery
           ? { battery_price: cfg.battery_price_per_kwh * lab.battery }
+          : {}),
+        ...(lab.battery && cfg.battery_curve !== false
+          ? { battery_curve: true }
           : {}),
       };
       const key = JSON.stringify(params);
@@ -3886,12 +4063,85 @@
           : "",
         `<button type="button" data-act="reset" style="border:0;padding:0;font:inherit;background:none;color:${C.muted};text-decoration:underline;cursor:pointer">Back to the card’s settings</button>`,
       ];
+      // Each size of extra battery on its own: what it saves a year, and with a
+      // price, what it must save to pay for itself in 15 years.
+      const sizes = (() => {
+        const pts = shown.battery_curve;
+        if (!lab.battery || !Array.isArray(pts) || pts.length < 2) return "";
+        const per = +cfg.battery_price_per_kwh || 0;
+        const W_ = 320,
+          H_ = 110,
+          xmax = Math.max(...pts.map((p) => p.kwh)),
+          vmax =
+            Math.max(
+              ...pts.map((p) => p.saving_per_year),
+              per ? (per * xmax) / 15 : 0,
+              1,
+            ) * 1.1;
+        const X = (k) => (k / xmax) * W_,
+          Y = (v) => H_ - (Math.max(v, 0) / vmax) * H_;
+        const line = [[0, 0], ...pts.map((p) => [p.kwh, p.saving_per_year])]
+          .map(([k, v]) => `${X(k).toFixed(1)},${Y(v).toFixed(1)}`)
+          .join(" ");
+        const here = pts.find((p) => p.kwh === lab.battery);
+        const next = pts.find((p) => p.kwh > lab.battery);
+        const need = per
+          ? `<line x1="0" y1="${H_}" x2="${W_}" y2="${Y(
+              (per * xmax) / 15,
+            ).toFixed(1)}" stroke="${C.faint}" stroke-dasharray="4 3"/>`
+          : "";
+        const dot = here
+          ? `<circle cx="${X(here.kwh).toFixed(1)}" cy="${Y(
+              here.saving_per_year,
+            ).toFixed(1)}" r="4.5" fill="${C.ok}"/>`
+          : "";
+        const ticks = [0, xmax / 4, xmax / 2, (3 * xmax) / 4, xmax]
+          .map(
+            (k) =>
+              `<text x="${X(k).toFixed(1)}" y="${H_ + 13}" fill="${
+                C.muted
+              }" font-size="10" text-anchor="${
+                k === 0 ? "start" : k === xmax ? "end" : "middle"
+              }">+${n(k)}</text>`,
+          )
+          .join("");
+        const step =
+          here && next
+            ? `Going from +${n(here.kwh, here.kwh % 1 ? 1 : 0)} to +${n(
+                next.kwh,
+                next.kwh % 1 ? 1 : 0,
+              )} kWh adds about ${money(
+                next.saving_per_year - here.saving_per_year,
+              )} a year.`
+            : "";
+        return `<div style="margin-top:14px"><div style="font-size:12px;color:${
+          C.muted
+        }">Saving per year by extra battery, on its own</div><svg viewBox="-2 -6 ${
+          W_ + 4
+        } ${
+          H_ + 20
+        }" width="100%" role="img" aria-label="Saving per year by extra battery">
+  <line x1="0" y1="${H_}" x2="${W_}" y2="${H_}" stroke="${C.track}"/>${need}
+  <polyline points="${line}" fill="none" stroke="${
+    C.heavy
+  }" stroke-width="2.5" stroke-linejoin="round"/>${dot}${ticks}</svg>${sub(
+    [
+      step,
+      per
+        ? "Dashed: what each size must save to pay for itself in 15 years."
+        : "",
+    ]
+      .filter(Boolean)
+      .join(" "),
+  )}</div>`;
+      })();
       return (
         top +
         controls +
         rows +
         chart +
         verdict +
+        sizes +
         sub(notes.filter(Boolean).join(" "))
       );
     },

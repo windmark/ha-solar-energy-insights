@@ -152,6 +152,16 @@ const scenario = (sd) => {
       })),
       price: 0.3,
       feed_in: 0.08,
+      ...(sd.battery_curve
+        ? {
+            battery_curve: [2, 4, sd.extra_battery_kwh, 10, 20]
+              .sort((a, b) => a - b)
+              .map((kwh) => ({
+                kwh,
+                saving_per_year: Math.round(400 * (1 - Math.exp(-kwh / 6))),
+              })),
+          }
+        : {}),
     },
   };
 };
@@ -352,6 +362,44 @@ check(
   "until sunrise: one column",
   typicalOnly.includes("Typical night") && !typicalOnly.includes("Heavy night"),
 );
+const sunriseHtml = await html("until-sunrise", {});
+check(
+  "until sunrise: the recent nights replayed as a chart",
+  sunriseHtml.includes("Recent nights replayed") &&
+    (sunriseHtml.match(/<path /g) || []).length === 14,
+);
+check(
+  "until sunrise: the chart can go",
+  !(await html("until-sunrise", { chart: false })).includes(
+    "Recent nights replayed",
+  ),
+);
+const factors = Array.from({ length: 24 }, (_, h) => (h < 12 ? 1.15 : 0.9));
+hass.states["sensor.solar_energy_insights_forecast_correction"] = {
+  state: "18",
+  attributes: { active: true, days: 40, factors_by_hour: factors },
+};
+const trusted = text(await html("forecast-trust", {}));
+check(
+  "forecast trust: what was learned about Solcast on the roof",
+  trusted.includes("Solcast on your roof") &&
+    trusted.includes("cuts Solcast’s miss by 18 %"),
+);
+check(
+  "forecast trust: the correction can go",
+  !text(await html("forecast-trust", { correction: false })).includes(
+    "Solcast on your roof",
+  ),
+);
+hass.states["sensor.solar_energy_insights_forecast_correction"] = {
+  state: "unknown",
+  attributes: { active: false, days: 5, factors_by_hour: [] },
+};
+check(
+  "forecast trust: still learning",
+  text(await html("forecast-trust", {})).includes("Learning"),
+);
+delete hass.states["sensor.solar_energy_insights_forecast_correction"];
 check(
   "until sunrise: notes can go",
   !text(await html("until-sunrise", { footnotes: false })).includes(
@@ -516,6 +564,18 @@ check(
 check(
   "and how much of the year was recorded",
   lab.includes("197 days recorded, 168 filled"),
+);
+check(
+  "and what each size of battery would save, against what it must to pay back",
+  scenarioCalls.at(-1).battery_curve === true &&
+    lab.includes("Saving per year by extra battery") &&
+    lab.includes("Going from +5 to +10 kWh adds about") &&
+    lab.includes("pay for itself in 15 years"),
+);
+const noCurve = await drawLab({ ...LAB, battery_curve: false });
+check(
+  "the size curve can be switched off",
+  !text(noCurve.shadowRoot.innerHTML).includes("Saving per year by extra"),
 );
 // Dragging the slider shows its value at once, without asking again.
 const asked = scenarioCalls.length;
