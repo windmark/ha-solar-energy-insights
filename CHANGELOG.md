@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.48.0] - 2026-12-11
+
 ### Fixed
 
 - The Today's energy card is up to date. It reads daily counters, which start again at
