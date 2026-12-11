@@ -140,6 +140,21 @@ async def test_options_suggest_powerocean_counters_for_achievements(
     assert suggested(result, const.CONF_SOLAR_ENERGY) == solar.entity_id
 
 
+async def test_powerocean_daily_counters_are_filled_in(home: HomeAssistant) -> None:
+    set_states(home)
+    registry = er.async_get(home)
+    solar = registry.async_get_or_create(
+        "sensor", "ef_powerocean_tcpmodbus", "abc_solar_today"
+    )
+    house = registry.async_get_or_create(
+        "sensor", "ef_powerocean_tcpmodbus", "abc_house_energy_today"
+    )
+    entry = await setup_entry(home)
+
+    assert entry.options[const.CONF_SOLAR_TODAY] == solar.entity_id
+    assert entry.options[const.CONF_HOUSE_TODAY] == house.entity_id
+
+
 async def test_a_discovered_option_cleared_by_the_user_stays_cleared(
     home: HomeAssistant,
 ) -> None:

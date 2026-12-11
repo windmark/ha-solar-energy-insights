@@ -18,14 +18,20 @@ from homeassistant.util import dt as dt_util
 from .appliance import card_appliances
 from .const import (
     CONF_BATTERY_CHARGED_ENERGY,
+    CONF_BATTERY_CHARGED_TODAY,
     CONF_BATTERY_DISCHARGED_ENERGY,
+    CONF_BATTERY_DISCHARGED_TODAY,
     CONF_BATTERY_SOC,
     CONF_GRID_EXPORT_ENERGY,
+    CONF_GRID_EXPORT_TODAY,
     CONF_GRID_IMPORT_ENERGY,
+    CONF_GRID_IMPORT_TODAY,
     CONF_GRID_POWER,
     CONF_HOUSE_ENERGY,
+    CONF_HOUSE_TODAY,
     CONF_SOLAR_ENERGY,
     CONF_SOLAR_POWER,
+    CONF_SOLAR_TODAY,
     CONF_SOLCAST_DAYS,
     CONF_SOLCAST_SITES,
     CONF_SOLCAST_TODAY,
@@ -266,6 +272,15 @@ async def dashboard_config(c: InsightsCoordinator) -> dict[str, Any]:
     ]
     return {
         "entities": entities,
+        # Daily counters, read live by the Today's energy card.
+        "today": {
+            "solar": setting.get(CONF_SOLAR_TODAY),
+            "house": setting.get(CONF_HOUSE_TODAY),
+            "import": setting.get(CONF_GRID_IMPORT_TODAY),
+            "export": setting.get(CONF_GRID_EXPORT_TODAY),
+            "battery_charged": setting.get(CONF_BATTERY_CHARGED_TODAY),
+            "battery_discharged": setting.get(CONF_BATTERY_DISCHARGED_TODAY),
+        },
         # The integration's own entities, by key, so a renamed one is found.
         "own": own_entities(c.hass, entry.entry_id),
         # Kept for dashboards written before every sensor was in the settings.

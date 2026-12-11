@@ -249,6 +249,30 @@
     return W.todayH && W.todayH.day === day ? W.todayH.r || null : null;
   };
 
+  /* Today's totals in kWh from the configured daily counters, as they read now,
+     by the keys hid uses. A key without a daily counter, or one that has no
+     number, is null. */
+  const todayLive = function (states) {
+    const t = (config() || {}).today || {};
+    const ids = {
+      solar: t.solar,
+      house: t.house,
+      imp: t.import,
+      exp: t.export,
+      bchg: t.battery_charged,
+      bdis: t.battery_discharged,
+    };
+    const scale = { Wh: 1e-3, kWh: 1, MWh: 1e3 };
+    const out = {};
+    Object.keys(ids).forEach(function (k) {
+      const s = ids[k] && states ? states[ids[k]] : null;
+      const v = s ? parseFloat(s.state) : NaN;
+      const f = s ? scale[(s.attributes || {}).unit_of_measurement] || 1 : 1;
+      out[k] = isFinite(v) ? v * f : null;
+    });
+    return out;
+  };
+
   /* Energy-dashboard solar forecast (all configured forecasts summed), cached 30 min */
   const loadFc = function (hass) {
     const g = G();
@@ -818,6 +842,7 @@
     dayRange,
     loadHourly,
     todayHours,
+    todayLive,
     within,
     loadFc,
     fcHourly,
@@ -4259,10 +4284,20 @@
       const cfg = el._config || {};
       const SD = window.SolarDash;
       const { W, C } = SD.ui(el, hass, states);
-      // The same hours as the Now card: one request for both.
-      const r = todayHours(hass);
+      // A daily counter is read live. Only a counter without one adds up the
+      // hourly statistics, the same hours as the Now card's: these lag up to an hour.
+      const live = todayLive(states);
+      const HID = hid();
+      const needHours = Object.keys(live).some(
+        (k) => live[k] === null && HID[k] && HID[k].length,
+      );
+      const r = needHours ? todayHours(hass) : {};
       const total = (k) =>
-        r && r[k] ? r[k].reduce((s, v) => s + (v || 0), 0) : null;
+        live[k] !== null
+          ? live[k]
+          : r && r[k]
+            ? r[k].reduce((s, v) => s + (v || 0), 0)
+            : null;
       const title = `<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span style="font-size:17px;font-weight:600;color:${
         C.text
       }">${cfg.title || "Today's energy"}</span>`;

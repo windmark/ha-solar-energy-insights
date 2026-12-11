@@ -100,7 +100,13 @@
           "solcast_days": "Solcast forecast, day 3 onwards",
           "string_power_pv1": "PV1 power",
           "string_power_pv2": "PV2 power",
-          "string_power_pv3": "PV3 power"
+          "string_power_pv3": "PV3 power",
+          "solar_energy_today": "Solar energy today (optional)",
+          "house_energy_today": "House energy today (optional)",
+          "grid_import_energy_today": "Grid import today (optional)",
+          "grid_export_energy_today": "Grid export today (optional)",
+          "battery_charged_energy_today": "Battery charged today (optional)",
+          "battery_discharged_energy_today": "Battery discharged today (optional)"
         },
         "data_description": {
           "nights": "How many recent nights the battery is tested against.",
@@ -139,7 +145,13 @@
           "solcast_days": "Solcast's forecasts for the day after tomorrow and later, in order: day 3 first.",
           "string_power_pv1": "String 1's power, for its share of the solar. Leave empty if there is no string 1.",
           "string_power_pv2": "String 2's power, for its share of the solar. Leave empty if there is no string 2.",
-          "string_power_pv3": "String 3's power, for its share of the solar. Leave empty if there is no string 3."
+          "string_power_pv3": "String 3's power, for its share of the solar. Leave empty if there is no string 3.",
+          "solar_energy_today": "A counter of what the panels made that starts again at midnight. The Today's energy card reads it live; without it, the card adds up the total counter's hourly statistics, which lag up to an hour.",
+          "house_energy_today": "A counter of what the house used that starts again at midnight. The Today's energy card reads it live; without it, the card adds up the total counter's hourly statistics, which lag up to an hour.",
+          "grid_import_energy_today": "A counter of energy bought that starts again at midnight. The Today's energy card reads it live; without it, the card adds up the total counter's hourly statistics, which lag up to an hour.",
+          "grid_export_energy_today": "A counter of energy sold that starts again at midnight. The Today's energy card reads it live; without it, the card adds up the total counter's hourly statistics, which lag up to an hour.",
+          "battery_charged_energy_today": "A counter of energy into the battery that starts again at midnight. The Today's energy card reads it live; without it, the card adds up the total counter's hourly statistics, which lag up to an hour.",
+          "battery_discharged_energy_today": "A counter of energy out of the battery that starts again at midnight. The Today's energy card reads it live; without it, the card adds up the total counter's hourly statistics, which lag up to an hour."
         },
         "sections": {
           "comparisons": {
