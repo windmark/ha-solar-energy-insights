@@ -36,11 +36,36 @@
     });
   };
   const notify = wake;
+  /* What this device kept from an earlier visit (the chart module's store, when
+     it is on the page), so a card opened again draws at once and then tops up. */
+  const devStore = function () {
+    const S = window.SolarGraph;
+    return (S && S.data && S.data.store) || null;
+  };
+  const devGet = function (key, scope) {
+    const st = devStore();
+    const e = st ? st.get(key, scope) : null;
+    return e ? e.v : undefined;
+  };
+  const devSet = function (key, v, scope) {
+    const st = devStore();
+    if (st && v !== undefined && v !== null) st.set(key, v, scope);
+  };
   const config = function () {
-    return G().cfg || null;
+    const g = G();
+    // The settings from the last visit, while they are read again
+    if (!g.cfg) {
+      const kept = devGet("sei:config");
+      if (kept) {
+        g.cfg = kept;
+        g.cfgT = 0;
+      }
+    }
+    return g.cfg || null;
   };
   const loadConfig = function (hass) {
     const g = G();
+    config();
     const fresh = g.cfg && Date.now() - (g.cfgT || 0) < CONFIG_TTL_MS;
     if (fresh || (g.cfg && g.cfgP)) return Promise.resolve(g.cfg);
     if (g.cfgP) return g.cfgP;
@@ -58,6 +83,7 @@
       .then(function (c) {
         g.cfg = c;
         g.cfgT = Date.now();
+        devSet("sei:config", c);
         notify();
         return c;
       })
@@ -233,12 +259,17 @@
   const todayHours = function (hass) {
     const W = (window.__sei = window.__sei || {});
     const day = isoDay(new Date());
+    if (!W.todayH || W.todayH.day !== day) {
+      const kept = devGet("sei:todayHours", day);
+      if (kept) W.todayH = { day, t: 0, r: kept, retry: true };
+    }
     const c = W.todayH && W.todayH.day === day ? W.todayH : null;
     const due = !c || Date.now() - c.t > (c.r && !c.retry ? 300e3 : 15e3);
     if (due && !W.todayHP && hass && hass.callWS) {
       W.todayHP = loadHourly(hass, day)
         .then(function (r) {
           W.todayH = { day, t: Date.now(), r: r || (c && c.r), retry: !r };
+          if (r) devSet("sei:todayHours", r, day);
         })
         .catch(function () {})
         .finally(function () {
@@ -276,6 +307,11 @@
   /* Energy-dashboard solar forecast (all configured forecasts summed), cached 30 min */
   const loadFc = function (hass) {
     const g = G();
+    const fday = isoDay(new Date());
+    if (!g.fc) {
+      const kept = devGet("sei:forecast", fday);
+      if (kept) g.fc = { state: "done", t: 0, hours: kept, p: null };
+    }
     const f = g.fc;
     if (f && f.p && Date.now() - f.t < 30 * 60e3) return f.p;
     const p = hass
@@ -294,6 +330,7 @@
           hours: hours,
           p: p,
         };
+        if (Object.keys(hours).length) devSet("sei:forecast", hours, fday);
         return hours;
       })
       .catch(function () {
@@ -791,6 +828,10 @@
     // A failed request keeps the last good answer, so tiles show slightly older
     // data instead of an error while it retries.
     const ws = (key, type, maxAgeS) => {
+      if (!W[key]) {
+        const kept = devGet("sei:ws:" + type);
+        if (kept !== undefined) W[key] = { t: 0, data: kept };
+      }
       const c = W[key];
       const due =
         !c ||
@@ -802,6 +843,7 @@
         within(hass.callWS({ type }), 30e3)
           .then((d) => {
             W[key] = { t: Date.now(), data: d };
+            devSet("sei:ws:" + type, d);
           })
           .catch((e) => {
             const before = W[key] || {};
@@ -843,6 +885,8 @@
     loadHourly,
     todayHours,
     todayLive,
+    devGet,
+    devSet,
     within,
     loadFc,
     fcHourly,
@@ -4958,8 +5002,13 @@
   // configured counters are usually lifetime totals.
   const TODAY_TTL = 2 * 60e3;
   function ensureToday(hass) {
-    const t = todayIso(),
-      c = C.today;
+    const t = todayIso();
+    const SDk = window.SolarDash;
+    if ((!C.today || C.today.d !== t) && SDk && SDk.devGet) {
+      const kept = SDk.devGet("sei:todayRow", t);
+      if (kept) C.today = { d: t, row: kept, t: 0 };
+    }
+    const c = C.today;
     if (c && c.d === t && (c.p || Date.now() - c.t < TODAY_TTL))
       return c.p || Promise.resolve(c.row);
     const I = ids();
@@ -5001,6 +5050,7 @@
           });
         });
         C.today = { d: t, row, t: Date.now() };
+        if (SDk && SDk.devSet) SDk.devSet("sei:todayRow", row, t);
         wake();
         return row;
       })

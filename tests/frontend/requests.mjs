@@ -183,4 +183,43 @@ check(
   "today's hours are read again after five minutes",
   window.SolarDash.todayHours(today).house[1] === 2,
 );
+// A page opened again: today's hours and the settings from the device at once,
+// before the recorder answers, and read again straight away.
+const devMem = new Map();
+window.SolarGraph = {
+  data: {
+    store: {
+      get: (k, scope) => {
+        const e = devMem.get(k);
+        return e && (scope === undefined || e.scope === (scope ?? null))
+          ? e
+          : null;
+      },
+      set: (k, v, scope) => devMem.set(k, { v, scope: scope ?? null }),
+    },
+  },
+};
+houseKwh = 3;
+await tick(301_000);
+window.SolarDash.todayHours(today);
+await tick(0);
+check("kept on the device", devMem.has("sei:todayHours"));
+delete W().todayH;
+delete G.cfg;
+houseKwh = 4;
+let asked = 0;
+const slow = {
+  ...today,
+  callWS: (q) => {
+    asked++;
+    return new Promise(() => {});
+  },
+};
+const atOnce = window.SolarDash.todayHours(slow);
+check(
+  "today's hours drawn from the device at once",
+  atOnce && atOnce.house[1] === 3,
+);
+check("and read again straight away", asked === 1);
+check("the settings too", !!window.SolarDash.config());
 console.log("ok");
