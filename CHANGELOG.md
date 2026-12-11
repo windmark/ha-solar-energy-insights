@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added
+
+- Cards draw at once when a page opens again: what they showed last is kept on the
+  device and shown while the recorder answers, with a small ring in the corner. A failed
+  refresh keeps what is shown. Tiles of your own can do the same with
+  `SolarGraph.data.keep`.
+
+### Changed
+
+- Charts of raw history show 5-minute means by default, as the inverter's own app does.
+  `aggregate: raw` gives every state again.
+
 ## [0.48.0] - 2026-12-11
 
 ### Fixed
