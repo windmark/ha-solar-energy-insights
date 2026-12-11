@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- Ready-made charts: `preset: power`, `strings` or `battery` on the Solar chart builds it
+  from the integration's settings, with no series to write.
+- Until sunrise draws the recent nights replayed from tonight's battery as a chart.
+- Can I trust the forecast? shows what was learned about Solcast on your roof, hour by
+  hour, and whether that correction is in use.
+- The Scenario lab shows what each size of extra battery would save, and what the next
+  step adds. The scenario action returns it with `battery_curve: true`.
+
 ## [0.51.0] - 2026-12-11
 
 ### Changed
