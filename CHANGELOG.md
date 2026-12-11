@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.50.0] - 2026-12-11
+
 ### Changed
 
 - The Energy flow card puts the battery in the middle, so solar → battery → home reads
