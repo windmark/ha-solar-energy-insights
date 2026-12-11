@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.52.0] - 2026-12-11
+
 ### Added
 
 - Ready-made charts: `preset: power`, `strings` or `battery` on the Solar chart builds it
