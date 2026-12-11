@@ -933,6 +933,8 @@ for (const [w, h] of [
     C.energyFlows({ y: 38, h: 14.1, i: 0.4, e: 22.9, bc: 7, bd: 5.6 }),
     w,
     h,
+    null,
+    { layout: "sides" },
   );
   [S.left, S.right].forEach((ns) => {
     for (let j = 1; j < ns.length; j++)
@@ -961,7 +963,127 @@ for (const [w, h] of [
 }
 // nothing to show: no nodes, no bands
 const none = C.energySankey(C.energyFlows([]), 300, 200);
-assert.equal(none.left.length + none.right.length + none.bands.length, 0);
+assert.equal(
+  none.left.length + none.right.length + none.mid.length + none.bands.length,
+  0,
+);
+
+// ── the battery in the middle: solar → battery → home reads left to right ──
+{
+  const F2 = C.energyFlows({ y: 12.1, i: 4.8, e: 1.2, bc: 6.04, bd: 5.83 });
+  for (const [w, h] of [
+    [340, 220],
+    [900, 260],
+  ]) {
+    const S = C.energySankey(F2, w, h, null, {
+      sun: { all: 6.04, sun: 5.9, share: 0.977 },
+      carry: { from: 2, left: 2, lost: 0.2 },
+    });
+    assert.deepEqual(
+      S.left.map((n) => n.id),
+      ["solar", "grid"],
+      "the battery isn't a source",
+    );
+    assert.deepEqual(
+      S.right.map((n) => n.id),
+      ["house", "grid"],
+    );
+    const bat = S.mid[0];
+    assert.equal(bat.id, "battery");
+    assert.ok(S.left[0].x < bat.x && bat.x < S.right[0].x, "in the middle");
+    const node = (ref) =>
+      ({ l: S.left, m: S.mid, r: S.right })[ref[0]].find(
+        (n) => n.id === ref.slice(2),
+      );
+    S.bands.forEach((b) => {
+      const a = node(b.from),
+        z = node(b.to);
+      assert.ok(
+        b.y0 - b.w / 2 >= a.y - 0.01 && b.y0 + b.w / 2 <= a.y + a.h + 0.01,
+        `${b.label} leaves inside its source`,
+      );
+      assert.ok(
+        b.y1 - b.w / 2 >= z.y - 0.01 && b.y1 + b.w / 2 <= z.y + z.h + 0.01,
+        `${b.label} arrives inside its target`,
+      );
+    });
+    // Solar's bands leave home first, battery next, sold last: no crossing there
+    const fromSolar = S.bands.filter((b) => b.from === "l:solar");
+    assert.deepEqual(
+      fromSolar.map((b) => b.to),
+      ["r:house", "m:battery", "r:grid"],
+    );
+    assert.ok(
+      fromSolar[0].y0 < fromSolar[1].y0 && fromSolar[1].y0 < fromSolar[2].y0,
+    );
+    assert.deepEqual(bat.lines, [
+      "6.0 in · 5.8 out",
+      "≥ 97 % of it from sun",
+      "2.0 from before · 2.0 left",
+    ]);
+    const svg = C.drawSankey(S, { bg: "#000" });
+    assert.ok(!/NaN|undefined/.test(svg));
+    assert.equal((svg.match(/<path /g) || []).length, S.bands.length);
+    const height = +svg.match(/height="(\d+)"/)[1];
+    assert.ok(height > h, "the battery's lines get room under the diagram");
+    assert.ok(svg.includes(">2.0 from before · 2.0 left</text>"));
+  }
+  // Small or unknown carry-over and too little charge: only in and out
+  const plain = C.energySankey(F2, 340, 220, null, {
+    carry: { from: 0.1, left: 0, lost: 0.2 },
+    sun: { all: 0.1, sun: 0.1, share: 1 },
+  });
+  assert.deepEqual(plain.mid[0].lines, ["6.0 in · 5.8 out"]);
+  // No battery: no middle column
+  const sunOnly = C.energySankey(C.energyFlows({ y: 5, i: 1, e: 2 }), 340, 220);
+  assert.equal(sunOnly.mid.length, 0);
+
+  // Charging beyond what was bought in the hour is certainly sun
+  const sc = C.sunCharged({
+    "2026-12-10": {
+      bc: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4.3, 1, ...new Array(12).fill(0)],
+      i: [0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, ...new Array(12).fill(0)],
+    },
+  });
+  assert.ok(
+    close(sc.all, 5.3) && close(sc.sun, 1.3),
+    "the grid's 4 kWh can't count",
+  );
+  assert.equal(C.sunCharged(null), null);
+  assert.equal(C.sunCharged({ d: { bc: [0], i: [0] } }), null);
+
+  // What the battery held at midnight: where the hour before and after meet
+  const HR = 36e5,
+    t = 10 * HR;
+  const rows = [
+    { start: t - HR, min: 3.4, max: 3.9 },
+    { start: t, min: 3.0, max: 3.4 },
+    { start: t + HR, min: 2.8, max: 3.0 },
+  ];
+  const at = C.heldAt(rows, t);
+  assert.ok(close(at.v, 3.4) && at.err === 0, "falling across midnight: exact");
+  assert.ok(close(C.heldAt([{ start: t, min: 2, max: 2.1 }], t).err, 0.05));
+  assert.equal(C.heldAt([], t), null);
+  // Carried in and kept, above the lowest point; dropped when they don't add up
+  const day = [
+    { start: t - HR, min: 5, max: 5 },
+    { start: t, min: 4, max: 5 },
+    { start: t + HR, min: 3, max: 4 },
+  ];
+  const cy = C.carryOf(day, t, t + 2 * HR, 4.5, 1, 1.4);
+  assert.ok(close(cy.from, 2) && close(cy.left, 1.5), JSON.stringify(cy));
+  assert.ok(close(cy.lost, 0.1));
+  assert.equal(
+    C.carryOf(day, t, t + 2 * HR, 4.5, 1, 0.2),
+    null,
+    "1.2 kWh unaccounted for: no stubs",
+  );
+  assert.equal(
+    C.carryOf([{ start: t, min: 1, max: 3 }], t, t + HR, 2, 0, 0),
+    null,
+    "not known to 0.1 kWh",
+  );
+}
 
 // the card follows the History page's period through SolarPeriod
 win.SolarPeriod = {
@@ -1477,7 +1599,7 @@ nc.disconnectedCallback();
     states: { "input_select.solar_history_period": { state: "Month" } },
   };
   await tick();
-  const grid = f3._S.bands.findIndex((b) => b.from === "grid");
+  const grid = f3._S.bands.findIndex((b) => b.from === "l:grid");
   f3._hot = grid;
   f3._paint();
   assert.ok(
@@ -1638,6 +1760,82 @@ nc.disconnectedCallback();
     !second._plotEl.innerHTML.includes('class="spin"'),
     "no ring once answered",
   );
+}
+
+// ── the flow card: carried in and kept from the battery's stored energy ──
+{
+  const d0 = new Date("2026-12-10T00:00").getTime(),
+    d1 = new Date("2026-12-11T00:00").getTime(),
+    HR = 36e5;
+  win.SolarDash = {
+    config: () => ({ entities: { battery_energy: "sensor.bat_kwh" } }),
+  };
+  win.SolarPeriod = {
+    ready: () => true,
+    sel: () => ({ start: "2026-12-10", upto: "2026-12-11" }),
+    labels: () => ({ label: "10 Dec" }),
+    daysSync: () => ({ "2026-12-10": { y: 12, i: 4, e: 1, bc: 6, bd: 6.3 } }),
+    hoursSync: () => ({
+      "2026-12-10": { bc: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6], i: [4] },
+    }),
+  };
+  let asked = 0;
+  const fh = new G.FlowCard();
+  fh.setConfig({});
+  fh.connectedCallback();
+  fh._width = 360;
+  fh.hass = {
+    states: { "input_select.solar_history_period": { state: "Day" } },
+    callWS: async (q) => {
+      asked++;
+      assert.equal(q.statistic_ids[0], "sensor.bat_kwh");
+      const out = [];
+      for (let t = d0 - HR; t <= d1; t += HR) {
+        // 5.1 at midnight, down to 3.1 by morning, 4.4 again at the next midnight
+        const v =
+          t < d0 + 6 * HR
+            ? 5.1 - Math.max(0, (t - d0) / HR) * 0.4
+            : t >= d1 - HR
+              ? 4.4
+              : 3.1;
+        out.push({
+          start: t,
+          min: v - (t >= d0 && t < d0 + 5 * HR ? 0.4 : 0),
+          max: v,
+        });
+      }
+      return { "sensor.bat_kwh": out };
+    },
+  };
+  await tick();
+  await tick();
+  fh._paint();
+  const lines = fh._S.mid[0].lines;
+  assert.ok(asked >= 1, "the battery's statistics are asked for");
+  assert.ok(
+    lines.includes("2.0 from before · 1.3 left"),
+    "carried in and kept, above the day's lowest: " + JSON.stringify(lines),
+  );
+  assert.ok(
+    lines.includes("≥ 100 % of it from sun"),
+    "nothing bought while charging",
+  );
+  fh.disconnectedCallback();
+  // The old layout, kept: the battery on both sides
+  const fo = new G.FlowCard();
+  fo.setConfig({ layout: "sides" });
+  fo.connectedCallback();
+  fo._width = 360;
+  fo.hass = {
+    states: { "input_select.solar_history_period": { state: "Day" } },
+  };
+  await tick();
+  assert.ok(!fo._S.mid, "no middle column");
+  assert.ok(
+    fo._S.left.some((n) => n.id === "battery") &&
+      fo._S.right.some((n) => n.id === "battery"),
+  );
+  fo.disconnectedCallback();
 }
 
 console.log("ok");

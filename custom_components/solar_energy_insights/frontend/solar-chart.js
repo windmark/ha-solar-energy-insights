@@ -2493,6 +2493,72 @@
     };
   };
 
+  /* The least of the battery's charge that can only have come from the sun:
+     each hour, charging beyond what was bought. From hourly rows
+     { day: { bc: [24], i: [24] } }; null without them. */
+  const sunCharged = (hours) => {
+    if (!hours) return null;
+    let all = 0,
+      sun = 0;
+    Object.values(hours).forEach((d) => {
+      const bc = (d && d.bc) || [],
+        im = (d && d.i) || [];
+      bc.forEach((v, h) => {
+        if (!(v > 0)) return;
+        all += v;
+        sun += Math.max(0, v - Math.max(0, +im[h] || 0));
+      });
+    });
+    return all > 0 ? { all, sun, share: sun / all } : null;
+  };
+
+  /* What the battery held at a moment, from the hourly statistics around it:
+     the value at a full hour is within both the hour before's range and the
+     hour after's, so where the two ranges meet it is known, to half their
+     overlap. rows: [{ start, min, max }] sorted, in kWh. */
+  const heldAt = (rows, t) => {
+    const before = rows.find((r) => r.start === t - HOUR),
+      after = rows.find((r) => r.start === t);
+    const rs = [before, after].filter(
+      (r) => r && Number.isFinite(r.min) && Number.isFinite(r.max),
+    );
+    if (!rs.length) return null;
+    const lo = Math.max(...rs.map((r) => r.min)),
+      hi = Math.min(...rs.map((r) => r.max));
+    if (lo > hi + 1e-6) return null;
+    return { v: (lo + hi) / 2, err: Math.max(0, hi - lo) / 2 };
+  };
+
+  /* What the battery carried into a period and kept at its end, counted above
+     the lowest it was in between (what never moved isn't drawn). Each figure is
+     dropped if it isn't known to within 0.1 kWh, and both if they don't add up
+     with what was charged and discharged: then the counters and the battery
+     disagree, and no stub is better than a wrong one. */
+  const carryOf = (rows, a, b, live, bc, bd) => {
+    if (!rows || !rows.length) return null;
+    const s0 = heldAt(rows, a),
+      s1 =
+        live !== null && live !== undefined
+          ? { v: live, err: 0 }
+          : heldAt(rows, b);
+    const inside = rows.filter((r) => r.start >= a && r.start < b);
+    const mins = inside.map((r) => r.min).filter(Number.isFinite);
+    if (live !== null && live !== undefined) mins.push(live);
+    if (!s0 || !s1 || !mins.length) return null;
+    if (s0.err > 0.1 || s1.err > 0.1) return null;
+    const floor = Math.min(...mins, s0.v, s1.v);
+    const from = s0.v - floor,
+      left = s1.v - floor;
+    // In + charged = out + kept + what the round trip lost
+    const lost = from + (bc || 0) - (bd || 0) - left;
+    if (
+      lost < -Math.max(0.2, 0.03 * (bc || 0)) ||
+      lost > 0.15 * (bc || 0) + 0.2
+    )
+      return null;
+    return { from, left, lost: Math.max(0, lost) };
+  };
+
   /* A two-column Sankey: sources on the left, uses on the right, each node as
      tall as its total, each flow a band from one to the other. Bands leave a
      source in the order of their targets and arrive in the order of their
@@ -2583,6 +2649,136 @@
     return { left: L, right: R, bands, k, nodeW, width, height };
   };
 
+  /* A Sankey with a middle column: sources on the left, uses on the right, and
+     what energy passes through (the battery) in between, so solar → battery →
+     home reads left to right once. Flows name their ends as "l:solar",
+     "m:battery", "r:house". A middle node is as tall as the more of what went
+     in and came out, set level with what it joins; bands from left to right
+     pass behind it. */
+  const sankey3 = (left, mid, right, flows, width, height, opts) => {
+    const o = opts || {};
+    const gap = o.gap || 12,
+      minH = o.minLabel || 30,
+      nodeW = o.nodeW || 10;
+    const labelW = o.labelW || 92;
+    const xL = labelW,
+      xR = width - labelW - nodeW,
+      xM = Math.round((xL + xR) / 2 - nodeW / 2);
+    const live = flows.filter((f) => f.value > 1e-9);
+    const sideOf = (ref) => ref.split(":")[0],
+      idOf = (ref) => ref.split(":")[1];
+    const sum = (pred) =>
+      live.filter(pred).reduce((acc, f) => acc + f.value, 0);
+    const L = left
+      .map((n) => ({
+        ...n,
+        side: "l",
+        value: sum((f) => f.from === "l:" + n.id),
+      }))
+      .filter((n) => n.value > 1e-9);
+    const R = right
+      .map((n) => ({
+        ...n,
+        side: "r",
+        value: sum((f) => f.to === "r:" + n.id),
+      }))
+      .filter((n) => n.value > 1e-9);
+    const M = mid
+      .map((n) => {
+        const vin = sum((f) => f.to === "m:" + n.id),
+          vout = sum((f) => f.from === "m:" + n.id);
+        return { ...n, side: "m", vin, vout, value: Math.max(vin, vout) };
+      })
+      .filter((n) => n.value > 1e-9);
+    const scaleFor = (ns) => {
+      const total = ns.reduce((acc, n) => acc + n.value, 0) || 1;
+      let room = height - gap * Math.max(0, ns.length - 1),
+        rest = total;
+      let k = room / total;
+      for (let pass = 0; pass < 3; pass++) {
+        const small = ns.filter((n) => n.value * k < minH);
+        room = height - gap * Math.max(0, ns.length - 1) - small.length * minH;
+        rest = total - small.reduce((acc, n) => acc + n.value, 0);
+        k = rest > 0 ? Math.max(0, room) / rest : k;
+      }
+      return k;
+    };
+    const k = Math.min(
+      scaleFor(L),
+      scaleFor(R),
+      ...M.map((n) => (height * 0.7) / n.value),
+    );
+    const place = (ns, x) => {
+      const slots = ns.map((n) => Math.max(n.value * k, minH));
+      const used = slots.reduce((acc, v) => acc + v, 0) + gap * (ns.length - 1);
+      let y = Math.max(0, (height - used) / 2);
+      ns.forEach((n, j) => {
+        n.h = Math.max(n.value * k, 2);
+        n.y = y + (slots[j] - n.h) / 2;
+        n.x = x;
+        y += slots[j] + gap;
+      });
+    };
+    place(L, xL);
+    place(R, xR);
+    const node = (ref) => {
+      const list = { l: L, m: M, r: R }[sideOf(ref)];
+      return list ? list.find((n) => n.id === idOf(ref)) : null;
+    };
+    const mid0 = (n) => n.y + n.h / 2;
+    const bands = live
+      .filter((f) => node(f.from) && node(f.to))
+      .map((f) => ({ ...f, w: f.value * k }));
+    // Bands leave a node in the order they are given (home first, then the
+    // battery, then sold), so the one through the battery runs between the two
+    const leave = (n) => {
+      let y = n.y;
+      bands
+        .filter((b) => b.from === n.side + ":" + n.id)
+        .forEach((b) => {
+          b.y0 = y + b.w / 2;
+          b.x0 = n.x + nodeW;
+          y += b.w;
+        });
+    };
+    L.forEach(leave);
+    // A middle node sits level between where its energy leaves the left and the
+    // middle of where it goes on the right
+    M.forEach((n) => {
+      const ins = bands.filter((b) => b.to === "m:" + n.id),
+        outs = bands.filter((b) => b.from === "m:" + n.id);
+      const ys = [
+        ...ins.map((b) => b.y0),
+        ...outs.map((b) => mid0(node(b.to))),
+      ];
+      const c = ys.length
+        ? ys.reduce((acc, v) => acc + v, 0) / ys.length
+        : height / 2;
+      n.h = Math.max(n.value * k, 2);
+      n.y = Math.min(Math.max(0, c - n.h / 2), Math.max(0, height - n.h));
+      n.x = xM;
+    });
+    M.forEach(leave);
+    [...M, ...R].forEach((n) => {
+      let y = n.y;
+      bands
+        .filter((b) => b.to === n.side + ":" + n.id)
+        .sort((a, b) => mid0(node(a.from)) - mid0(node(b.from)))
+        .forEach((b) => {
+          b.y1 = y + b.w / 2;
+          b.x1 = n.x;
+          y += b.w;
+        });
+    });
+    bands.forEach((b) => {
+      const cx = (b.x0 + b.x1) / 2;
+      b.d = `M${r1(b.x0)} ${r1(b.y0)}C${r1(cx)} ${r1(b.y0)} ${r1(cx)} ${r1(
+        b.y1,
+      )} ${r1(b.x1)} ${r1(b.y1)}`;
+    });
+    return { left: L, mid: M, right: R, bands, k, nodeW, width, height };
+  };
+
   const fmtKwh = (v) =>
     v >= 1000
       ? Math.round(v).toLocaleString("en-GB")
@@ -2632,11 +2828,32 @@
         )}" rx="2" fill="${esc(n.color)}"/>` +
         label(n, n.x + S.nodeW + 8, "start");
     });
+    // A middle node in front of the bands that pass it; its text under the whole
+    // diagram, in line with it, where no band runs: the name, then its lines
+    let bottom = S.height;
+    (S.mid || []).forEach((n) => {
+      const lines = [n.label, ...(n.lines || [])];
+      const lh = font + 4;
+      const top = S.height + 10 + font;
+      bottom = Math.max(bottom, top + (lines.length - 1) * lh + 6);
+      const cx = n.x + S.nodeW / 2;
+      s += `<rect x="${r1(n.x)}" y="${r1(n.y)}" width="${S.nodeW}" height="${r1(
+        n.h,
+      )}" rx="2" fill="${esc(n.color)}" stroke="${esc(
+        o.bg || "#1c1c1e",
+      )}" stroke-width="2" paint-order="stroke"/>`;
+      lines.forEach((t, j) => {
+        s += `<text x="${r1(cx)}" y="${r1(
+          top + j * lh,
+        )}" text-anchor="middle" font-size="${j ? font - 1 : font}" fill="${
+          j ? o.sub || "#8e8e93" : o.text || "#e5e5e7"
+        }">${esc(t)}</text>`;
+      });
+    });
+    const H = Math.ceil(bottom);
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${
       S.width
-    }" height="${S.height}" viewBox="0 0 ${S.width} ${
-      S.height
-    }" role="img" aria-label="${esc(
+    }" height="${H}" viewBox="0 0 ${S.width} ${H}" role="img" aria-label="${esc(
       o.label || "Energy flow",
     )}" style="display:block;overflow:visible">${s}</svg>`;
   };
@@ -2650,6 +2867,52 @@
   // The energy model's nodes and bands, coloured by where the energy came from.
   const energySankey = (F, width, height, colours, opts) => {
     const C = { ...FLOW_COLOURS, ...(colours || {}) };
+    const o = opts || {};
+    if (o.layout !== "sides") {
+      // The battery once, in the middle: what went in on its left, what came
+      // out on its right, and in words what it carried in, kept and how much of
+      // its charge was certainly sun
+      const band = (from, to, value, label, colour) => ({
+        from,
+        to,
+        value,
+        color: C[colour],
+        label,
+      });
+      const lines = [];
+      const bc = F.s2b + F.g2b,
+        bd = F.b2h + F.b2e;
+      lines.push(`${fmtKwh(bc)} in · ${fmtKwh(bd)} out`);
+      const sun = o.sun;
+      if (sun && sun.all >= 0.2)
+        lines.push(`≥ ${Math.floor(sun.share * 100)} % of it from sun`);
+      const cy = o.carry;
+      if (cy && (cy.from >= 0.2 || cy.left >= 0.2))
+        lines.push(`${fmtKwh(cy.from)} from before · ${fmtKwh(cy.left)} left`);
+      return sankey3(
+        [
+          { id: "solar", label: "Solar", color: C.solar },
+          { id: "grid", label: "Grid", color: C.grid },
+        ],
+        [{ id: "battery", label: "Battery", color: C.battery, lines }],
+        [
+          { id: "house", label: "Home", color: C.house },
+          { id: "grid", label: "Sold", color: C.grid },
+        ],
+        [
+          band("l:solar", "r:house", F.s2h, "Solar → home", "solar"),
+          band("l:solar", "m:battery", F.s2b, "Solar → battery", "solar"),
+          band("l:solar", "r:grid", F.s2e, "Solar → sold", "solar"),
+          band("l:grid", "m:battery", F.g2b, "Grid → battery", "grid"),
+          band("l:grid", "r:house", F.g2h, "Grid → home", "grid"),
+          band("m:battery", "r:house", F.b2h, "Battery → home", "battery"),
+          band("m:battery", "r:grid", F.b2e, "Battery → sold", "battery"),
+        ],
+        width,
+        height,
+        o,
+      );
+    }
     const left = [
       { id: "solar", label: "Solar", color: C.solar },
       { id: "grid", label: "Grid", color: C.grid },
@@ -2796,7 +3059,17 @@
       };
       const rows = SP.daysSync(h, S.start, S.upto, host);
       if (!rows) return null;
-      return { rows: Object.values(rows), when: L.label || S.start };
+      // The hours, for how much of the charge was certainly sun: shown once there
+      const hours = SP.hoursSync
+        ? SP.hoursSync(h, S.start, S.upto, host)
+        : null;
+      return {
+        rows: Object.values(rows),
+        hours,
+        start: S.start,
+        upto: S.upto,
+        when: L.label || S.start,
+      };
     }
     async _update() {
       const c = this._config,
@@ -2830,6 +3103,8 @@
         } else {
           this._waitSince = null;
           this._F = energyFlows(T.rows);
+          this._sun = sunCharged(T.hours);
+          this._span = T.start && T.upto ? [T.start, T.upto] : null;
           this._when = T.when;
           this._msg =
             this._F.solar + this._F.house > 0
@@ -2849,6 +3124,81 @@
       if (key !== this._hotFor) this._hot = null;
       this._hotFor = key;
       this._paint();
+    }
+    /* What the battery carried in and kept, from its stored energy's hourly
+       statistics around the period's ends (the live value for a period not
+       over yet); null until known or where it can't be. Kept on the device. */
+    _carry(F) {
+      const h = this._hass,
+        span = this._span,
+        K = data.keep;
+      const cfg =
+        (root.SolarDash && root.SolarDash.config && root.SolarDash.config()) ||
+        {};
+      const E = cfg.entities || {};
+      const id = E.battery_energy || E.soc;
+      if (!h || !span || !id || !h.callWS) return null;
+      const a = new Date(span[0] + "T00:00").getTime(),
+        b = new Date(span[1] + "T00:00").getTime();
+      const asPct = !E.battery_energy;
+      // Capacity for a state of charge: the capacity sensor's value, in kWh
+      let cap = null;
+      if (asPct) {
+        const cs = E.battery_capacity && h.states[E.battery_capacity];
+        const cv = cs ? parseFloat(cs.state) : NaN;
+        const unit =
+          cs && cs.attributes ? cs.attributes.unit_of_measurement : "";
+        cap = Number.isFinite(cv)
+          ? unit === "Wh"
+            ? cv / 1000
+            : unit === "MWh"
+              ? cv * 1000
+              : cv
+          : null;
+        if (!cap) return null;
+      }
+      const toKwh = (v) => (asPct ? (v / 100) * cap : v);
+      const now = Date.now();
+      const r = K(
+        `flow:held:${id}:${span[0]}:${span[1]}`,
+        {
+          every: b > now ? 10 * MIN : 24 * 3600e3,
+          el:
+            this._host || (this._host = { requestUpdate: () => this._paint() }),
+        },
+        () =>
+          h
+            .callWS({
+              type: "recorder/statistics_during_period",
+              start_time: new Date(a - HOUR).toISOString(),
+              end_time: new Date(Math.min(b + HOUR, now)).toISOString(),
+              statistic_ids: [id],
+              period: "hour",
+              types: ["min", "max"],
+            })
+            .then((res) =>
+              ((res && res[id]) || []).map((x) => ({
+                start:
+                  typeof x.start === "number" ? x.start : Date.parse(x.start),
+                min: x.min,
+                max: x.max,
+              })),
+            ),
+      );
+      if (!r.v) return null;
+      const rows = r.v.map((x) => ({
+        start: x.start,
+        min: toKwh(x.min),
+        max: toKwh(x.max),
+      }));
+      let live = null;
+      if (b > now) {
+        const st = h.states[id];
+        const lv = st ? parseFloat(st.state) : NaN;
+        if (!Number.isFinite(lv)) return null;
+        live = toKwh(lv);
+      }
+      return carryOf(rows, a, b, live, F.s2b + F.g2b, F.b2h + F.b2e);
     }
     _paint() {
       const c = this._config;
@@ -2875,8 +3225,13 @@
       const W = this._width || this._plotEl.clientWidth || 0;
       if (!W) return;
       const H = Math.max(140, +c.height || 220);
+      const layout = c.layout === "sides" ? "sides" : "through";
+      const carry = layout === "through" ? this._carry(F) : null;
       const S = energySankey(F, W, H, c.colors, {
         labelW: Math.min(96, Math.max(70, W * 0.24)),
+        layout,
+        sun: this._sun,
+        carry,
       });
       this._S = S;
       let cs = null;
@@ -2888,24 +3243,40 @@
         hot: this._hot,
         text: v("--primary-text-color", "#e5e5e7"),
         sub: v("--secondary-text-color", "#8e8e93"),
+        bg: v("--ha-card-background", v("--card-background-color", "#1c1c1e")),
         label: `Energy flow, ${this._when || ""}`,
       });
       const b = (this._hot !== null && S.bands[this._hot]) || null;
       // A flow's share of everything that left its source
-      const src = b && S.left.find((n) => n.id === b.from);
+      const src =
+        b &&
+        [...S.left, ...(S.mid || [])].find(
+          (n) => n.id === b.from || (n.side && n.side + ":" + n.id === b.from),
+        );
       const what = {
         solar: "the solar",
         grid: "what came from the grid",
         battery: "what the battery gave",
       };
+      const fromId = b ? String(b.from).split(":").pop() : null;
+      const srcTotal = src ? (src.side === "m" ? src.vout : src.value) : 1;
       this._noteEl.textContent = b
         ? `${b.label}: ${fmtKwh(b.value)} kWh · ${Math.round(
-            (b.value / ((src && src.value) || 1)) * 100,
-          )} % of ${what[b.from] || b.from}`
+            (b.value / (srcTotal || 1)) * 100,
+          )} % of ${what[fromId] || fromId}`
         : "Tap a flow for its share";
     }
   }
-  Object.assign(core, { energyFlows, sankey, drawSankey, energySankey });
+  Object.assign(core, {
+    energyFlows,
+    sankey,
+    sankey3,
+    drawSankey,
+    energySankey,
+    sunCharged,
+    heldAt,
+    carryOf,
+  });
 
   /* ══ at a glance: what the home ran on ════════════════════════════════════════ */
 
