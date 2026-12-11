@@ -1840,5 +1840,92 @@ nc.disconnectedCallback();
   fo.disconnectedCallback();
 }
 
+// ── presets: ready-made charts from the integration's settings ──────────────
+{
+  const S = {
+    entities: {
+      solar: "sensor.solar_total",
+      house: "sensor.house_total",
+      soc: "sensor.soc",
+      battery_charged: "sensor.charged_total",
+      battery_discharged: "sensor.discharged_total",
+      battery_capacity: "sensor.capacity",
+      solcast_today: "sensor.solcast_today",
+    },
+    strings: [
+      {
+        n: 1,
+        name: "PV1",
+        power: "sensor.pv1",
+        power_per_kwp: "sensor.pv1_kwp",
+      },
+      {
+        n: 2,
+        name: "PV2",
+        power: "sensor.pv2",
+        power_per_kwp: "sensor.pv2_kwp",
+      },
+    ],
+  };
+  const before = win.SolarDash;
+  win.SolarDash = undefined;
+  assert.equal(
+    G.presetConfig({ preset: "power" }),
+    null,
+    "a preset waits for the settings",
+  );
+  win.SolarDash = { config: () => S };
+  const power = G.presetConfig({ preset: "power", height: 300 });
+  const names = power.series.map((s) => s.name);
+  assert.deepEqual(names, ["Solar", "Forecast", "House", "Battery", "Plan"]);
+  assert.equal(power.height, 300, "an option written next to it wins");
+  assert.equal(power.series[0].scale, 12, "kWh per 5 minutes as kW");
+  G.normalise(power);
+  const strings = G.presetConfig({ preset: "strings", per_kwp: true });
+  assert.deepEqual(
+    strings.series.map((s) => s.entity),
+    ["sensor.pv1_kwp", "sensor.pv2_kwp"],
+  );
+  assert.ok(!("per_kwp" in strings), "the preset's own options are used up");
+  G.normalise(strings);
+  const battery = G.presetConfig({ preset: "battery" });
+  assert.equal(battery.series[1].scale, -1, "discharged below the line");
+  const note = new Function("hass", "series", battery.note);
+  assert.equal(
+    note(
+      { states: { "sensor.capacity": { state: "10", attributes: {} } } },
+      {
+        Charged: [
+          [0, 100],
+          [1, 100],
+        ],
+        Discharged: [
+          [0, -90],
+          [1, -90],
+        ],
+      },
+    ),
+    "Round trip 90 % (discharged ÷ charged) · 18 full cycles.",
+  );
+  G.normalise(battery);
+  win.SolarDash = { config: () => ({ entities: {}, strings: [] }) };
+  assert.throws(
+    () => G.presetConfig({ preset: "battery" }),
+    /charged and discharged/,
+  );
+  assert.throws(() => G.presetConfig({ preset: "strings" }), /power sensor/);
+  assert.throws(() => G.presetConfig({ preset: "nope" }), /preset is one of/);
+  // A card with a preset builds itself once the settings are there
+  win.SolarDash = undefined;
+  const pc = new G.Card();
+  pc.setConfig({ preset: "strings" });
+  assert.equal(pc._config, undefined, "nothing to draw before the settings");
+  win.SolarDash = { config: () => S };
+  await new Promise((r) => setTimeout(r, 350));
+  assert.equal(pc._config.series.length, 2, "built from the settings");
+  clearTimeout(pc._presetT);
+  win.SolarDash = before;
+}
+
 console.log("ok");
 process.exit(0);

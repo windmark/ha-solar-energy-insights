@@ -596,6 +596,34 @@ def compare(
     )
 
 
+# Extra battery sizes, kWh, for the value of each next kWh.
+CURVE_SIZES = (1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 15.0, 20.0)
+
+
+def battery_curve(
+    hours: Sequence[Hour],
+    battery: Battery,
+    sizes: Sequence[float],
+    price: float,
+    feed_in: float,
+) -> list[tuple[float, float]]:
+    """What each extra size of battery alone saves a year, all starting empty:
+    each next kWh is worth less once the nights are covered."""
+    start = replace(battery, soc_pct=battery.floor_pct)
+    now = replay(hours, start)
+    if not now.hours:
+        return []
+    per_year = 365 / now.days
+    base = now.cost(price, feed_in)
+    out = []
+    for kwh in sizes:
+        bigger = replace(start, capacity_kwh=start.capacity_kwh + kwh)
+        out.append(
+            (kwh, (base - replay(hours, bigger).cost(price, feed_in)) * per_year)
+        )
+    return out
+
+
 @dataclass(frozen=True, slots=True)
 class StringWorth:
     """What one string added over the hours with string readings: its solar,

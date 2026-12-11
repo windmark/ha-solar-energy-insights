@@ -720,6 +720,10 @@
         "fill_year": {
           "name": "Fill the year",
           "description": "Fill the days the recorder lacks from recorded days with a similar sun. Off: scale the recorded days to a year."
+        },
+        "battery_curve": {
+          "name": "Battery size curve",
+          "description": "Also replay a range of extra battery sizes, each on its own, and return what each saves a year."
         }
       }
     }

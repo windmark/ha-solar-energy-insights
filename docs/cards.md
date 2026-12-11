@@ -89,10 +89,13 @@ tap: jump # or none
 Your last nights replayed from the battery as it is now, for a typical night and
 a heavy one: a tick and the kWh left above the reserve, or the time the grid
 takes over. A row for each appliance shows what starting it tonight would leave.
+Above them, each recent night as a line from tonight's battery, the typical and
+heavy one drawn out, and red where one reached the reserve.
 
 **In the card editor**
 
 - **Columns**: typical night, heavy night, or both.
+- **Show the recent nights as a chart**
 - **Show the notes underneath**: the key, the appliances' figures and the
   nights that ran short.
 - **Appliances you might start**: leave empty to use the
@@ -107,6 +110,7 @@ takes over. A row for each appliance shows what starting it tonight would leave.
 ```yaml
 type: custom:solar-energy-insights-until-sunrise
 columns: [typical, heavy]
+chart: true
 footnotes: true
 appliances: # optional: empty uses the integration's appliances
   - name: Dishwasher
@@ -198,11 +202,13 @@ that look like appliances are suggested when you add one, and under
 
 Solcast's forecast is frozen at 18:00, 21:00, 06:00 and 12:00 and scored against
 what came: how far off it usually is at each, which way it leans, and how often
-the day stayed inside its range.
+the day stayed inside its range. Under them, what the integration learned about
+Solcast on your roof, hour by hour, and whether that correction is in use.
 
 **In the card editor**
 
 - **Checkpoints**: which of the four to show.
+- **Show what was learned about Solcast on your roof**
 - **Show the notes underneath**: what waiting buys, and today's frozen figures.
 
 <details>
@@ -211,6 +217,7 @@ the day stayed inside its range.
 ```yaml
 type: custom:solar-energy-insights-forecast-trust
 checkpoints: ["18:00", "21:00", "06:00", "12:00"]
+correction: true
 footnotes: true
 ```
 
@@ -261,6 +268,10 @@ the heat pump modelled.
 - **Heat the hot water in the sunniest hours**
 - **Gas price per kWh** and **Gas standing charge**: to compare with gas.
 - **Battery price per kWh**: for the payback.
+- **Show the saving for each battery size**: with extra battery, a curve of what
+  each size from 1 to 20 kWh would save on its own, and what the next step adds.
+  With a price, a dashed line shows what each size must save to pay for itself
+  in 15 years.
 
 <details>
 <summary>YAML</summary>
@@ -279,6 +290,7 @@ hot_water_at_noon: true
 gas_price: 0.11 # optional
 gas_standing_charge: 150 # optional
 battery_price_per_kwh: 400 # optional
+battery_curve: true
 ```
 
 </details>
@@ -447,6 +459,23 @@ chart below the fold waits until it comes near. Raw history is fetched once and
 then only what is new. What a chart showed is kept on the device, so a page
 opened again draws at once, with a small ring in the corner until the recorder
 answers.
+
+Three ready-made charts come from the integration's settings, with no series
+to write:
+
+| `preset`  | What it shows                                                                                                                             |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `power`   | The last and next 24 hours: solar, the house, the battery level and the plan for it, and Solcast's forecast if it is set up.              |
+| `strings` | Each string's power today; `per_kwp: true` divides by its size, so strings of different sizes compare.                                    |
+| `battery` | The last 12 months: charged above the line, discharged below, with the round trip and full cycles under it. Needs the battery's counters. |
+
+Any other option written next to a preset changes it, for example
+`span: 8h` or `height: 300`.
+
+```yaml
+type: custom:solar-energy-insights-chart
+preset: power
+```
 
 <details>
 <summary>YAML</summary>
