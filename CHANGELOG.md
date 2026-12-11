@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.49.0] - 2026-12-11
+
 ### Added
 
 - Cards draw at once when a page opens again: what they showed last is kept on the
