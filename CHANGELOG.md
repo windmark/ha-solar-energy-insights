@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.51.0] - 2026-12-11
+
 ### Changed
 
 - Setup asks for the inverter's device, and whether to use Solcast and achievements;
