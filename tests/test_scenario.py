@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Callable
 from datetime import date, timedelta
@@ -103,6 +104,34 @@ async def test_more_battery_buys_less_from_the_grid(home: HomeAssistant) -> None
     )
     assert result["saving_per_year"] > 0
     assert result["payback_years"] > 0
+
+
+async def test_each_next_kwh_of_battery_saves_less(home: HomeAssistant) -> None:
+    await setup_entry(home)
+
+    result = await scenario(
+        home, extra_battery_kwh=7, battery_curve=True, fill_year=False
+    )
+
+    curve = result["battery_curve"]
+    sizes = [p["kwh"] for p in curve]
+    savings = [p["saving_per_year"] for p in curve]
+    # The lab's own size is in it, and it saves what the lab says it does.
+    assert 7 in sizes
+    here = curve[sizes.index(7)]["saving_per_year"]
+    assert here == pytest.approx(result["battery_saving_per_year"], abs=0.5)
+    # More battery never saves less (beyond a euro where it levels off), and
+    # the steps get smaller.
+    assert all(b >= a - 1 for a, b in itertools.pairwise(savings))
+    assert savings[1] - savings[0] >= savings[-1] - savings[-2]
+
+
+async def test_the_curve_is_only_made_when_asked(home: HomeAssistant) -> None:
+    await setup_entry(home)
+
+    result = await scenario(home, extra_battery_kwh=5, fill_year=False)
+
+    assert "battery_curve" not in result
 
 
 async def test_nothing_changed_saves_nothing(home: HomeAssistant) -> None:

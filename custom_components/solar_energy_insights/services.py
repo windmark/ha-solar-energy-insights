@@ -22,7 +22,14 @@ from .const import DOMAIN
 from .coordinator import InsightsCoordinator
 from .core.battery import Rate
 from .core.plan import plan
-from .core.scenario import Gas, HeatPump, Scenario, compare
+from .core.scenario import (
+    CURVE_SIZES,
+    Gas,
+    HeatPump,
+    Scenario,
+    battery_curve,
+    compare,
+)
 from .scenario_lab import comparison_dict
 from .serialize import plan_dict
 
@@ -84,6 +91,8 @@ SCENARIO_SCHEMA = vol.Schema(
         vol.Optional("gas_standing_charge", default=0.0): vol.All(
             vol.Coerce(float), vol.Range(min=0, max=10_000)
         ),
+        # What each size of extra battery would save, for the lab's curve.
+        vol.Optional("battery_curve", default=False): cv.boolean,
         # Fill the days the recorder lacks, so the year has a winter.
         vol.Optional("fill_year", default=True): cv.boolean,
     }
@@ -184,9 +193,27 @@ async def _scenario(call: ServiceCall) -> ServiceResponse:
         if data.get("gas_price")
         else None
     )
-    return comparison_dict(
+    answer = comparison_dict(
         result, data["extra_battery_kwh"], data.get("battery_price"), gas, year
     )
+    if data["battery_curve"]:
+        extra = data["extra_battery_kwh"]
+        sizes = sorted(
+            {s for s in CURVE_SIZES if s <= max(20.0, extra)}
+            | ({extra} if extra else set())
+        )
+        curve = await call.hass.async_add_executor_job(
+            battery_curve,
+            year.hours if year is not None else hours,
+            battery,
+            sizes,
+            coordinator.price,
+            coordinator.feed_in,
+        )
+        answer["battery_curve"] = [
+            {"kwh": kwh, "saving_per_year": round(saving, 2)} for kwh, saving in curve
+        ]
+    return answer
 
 
 def async_setup_services(hass: HomeAssistant) -> None:

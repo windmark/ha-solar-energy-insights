@@ -137,3 +137,7 @@ scenario:
       default: true
       selector:
         boolean:
+    battery_curve:
+      default: false
+      selector:
+        boolean:
