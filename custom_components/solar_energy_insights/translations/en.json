@@ -3,8 +3,23 @@
     "step": {
       "user": {
         "title": "Solar Energy Insights",
-        "description": "Pick the battery, the house's energy counter and Solcast. With EF-PowerOcean-TcpModbus and Solcast installed they are filled in.",
+        "description": "Pick your inverter and what to use. A supported inverter fills in its sensors; you are asked only for what it doesn't have. Everything can be changed later in the settings.",
         "data": {
+          "inverter": "Inverter",
+          "use_solcast": "Use Solcast",
+          "achievements": "Achievements"
+        },
+        "data_description": {
+          "inverter": "Its device. Supported: EcoFlow PowerOcean through EF-PowerOcean-TcpModbus. Leave it empty for another inverter and pick its sensors next.",
+          "use_solcast": "The solar forecast, from the Solcast integration. Without it, the battery and history still work; what is forecast isn't shown.",
+          "achievements": "Score, levels, streaks, records, badges and quests, earned from your history."
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure",
+        "description": "Change the sensors used, or turn Solcast on or off.",
+        "data": {
+          "use_solcast": "Use Solcast",
           "battery_soc": "Battery state of charge",
           "battery_capacity": "Battery capacity",
           "battery_reserve": "Battery reserve",
@@ -15,6 +30,7 @@
           "charge_limit": "Charge limit (optional)"
         },
         "data_description": {
+          "use_solcast": "Off: the two Solcast sensors may be left empty, and nothing forecast is shown.",
           "battery_soc": "Percentage of charge.",
           "battery_capacity": "In Wh or kWh. While it reports none, the last value is used.",
           "battery_reserve": "The reserve in force, in %. For EF-PowerOcean-TcpModbus: Effective Battery Reserve.",
@@ -25,9 +41,9 @@
           "charge_limit": "The level charging stops at, if set below 100 %. For EF-PowerOcean-TcpModbus: Battery Charge Limit. The plan counts the highest it has been over the last day, so a limit an automation lowers for a few hours is not taken as the day's. While it has no value, the option is used."
         }
       },
-      "reconfigure": {
-        "title": "Reconfigure",
-        "description": "Change the entities used.",
+      "sensors": {
+        "title": "The sensors it needs",
+        "description": "These weren't found on the inverter. The rest can be added later in the settings.",
         "data": {
           "battery_soc": "Battery state of charge",
           "battery_capacity": "Battery capacity",
@@ -51,7 +67,8 @@
       }
     },
     "error": {
-      "not_solcast": "This sensor has no detailedForecast attribute; pick a Solcast forecast sensor."
+      "not_solcast": "This sensor has no detailedForecast attribute; pick a Solcast forecast sensor.",
+      "solcast_needed": "With Solcast on, pick its forecast sensor here."
     },
     "abort": {
       "single_instance_allowed": "Solar Energy Insights is already set up.",
@@ -62,27 +79,74 @@
     "step": {
       "init": {
         "title": "Settings",
-        "description": "Prices, how the night is tested, and the battery's limits. Prices only turn kWh into money; they never change the plan.",
+        "menu_options": {
+          "prices": "Prices",
+          "battery": "Battery",
+          "forecast": "Sun and forecast",
+          "strings": "Strings and roofs",
+          "features": "Features",
+          "counters": "Counters"
+        }
+      },
+      "prices": {
+        "title": "Prices",
+        "description": "What a kWh costs and earns. Prices only turn kWh into money; they never change the plan.",
         "data": {
-          "nights": "Nights replayed",
-          "min_reserve": "Lowest state of charge",
-          "max_power": "Battery power limit",
-          "round_trip": "Round-trip efficiency",
-          "import_positive": "Grid power is positive when importing",
           "price": "Electricity price",
           "feed_in": "Feed-in tariff",
           "price_entity": "Price entity (optional)",
-          "feed_in_entity": "Feed-in entity (optional)",
-          "outdoor_temperature": "Outdoor temperature (optional)",
-          "solar_energy": "Solar energy (optional)",
+          "feed_in_entity": "Feed-in entity (optional)"
+        },
+        "data_description": {
+          "price": "What a kWh bought costs, in cents.",
+          "feed_in": "What a kWh exported earns, in cents.",
+          "price_entity": "For a dynamic tariff: overrides the electricity price while it has a value. Its current value applies to every hour ahead; nothing is timed to cheap hours. Read as cents if its unit starts with ct, else as your currency per kWh.",
+          "feed_in_entity": "Overrides the feed-in tariff while it has a value. Read as cents if its unit starts with ct, else as your currency per kWh."
+        }
+      },
+      "battery": {
+        "title": "Battery",
+        "description": "The battery's limits, how the night is tested, and what it holds.",
+        "data": {
+          "min_reserve": "Lowest state of charge",
+          "max_power": "Battery power limit",
           "max_charge": "Charge limit",
-          "achievements": "Achievements",
-          "grid_import_energy": "Grid import energy (optional)",
-          "grid_export_energy": "Grid export energy (optional)",
-          "solar_power": "Solar power (optional)",
-          "feed_in_cap": "Feed-in cap (optional)",
+          "round_trip": "Round-trip efficiency",
+          "nights": "Nights replayed",
+          "battery_energy": "Battery stored energy (optional)"
+        },
+        "data_description": {
+          "min_reserve": "The lowest the inverter discharges to by itself, under any reserve.",
+          "max_power": "The most the battery charges or discharges at.",
+          "max_charge": "The level the battery charges to when no entity gives it: lower it if the app stops charging below 100 %. Full means reaching it.",
+          "round_trip": "Share of stored energy that comes back out.",
+          "nights": "How many recent nights the battery is tested against.",
+          "battery_energy": "What the battery holds now, in energy. The Energy flow card reads it at the start and end of a period for what the battery carried in and kept; without it, the card uses the state of charge and the capacity."
+        }
+      },
+      "forecast": {
+        "title": "Sun and forecast",
+        "description": "Solcast's sites and later days, when the sun is worth starting things on, and the feed-in cap.",
+        "data": {
+          "solcast_sites": "Solcast rooftop sites",
+          "solcast_polled": "Solcast last polled",
+          "solcast_days": "Solcast forecast, day 3 onwards",
+          "solar_from_kw": "Sun worth starting things on",
+          "feed_in_cap": "Feed-in cap (optional)"
+        },
+        "data_description": {
+          "solcast_sites": "Solcast's rooftop site sensors: the array's roofs, directions and size.",
+          "solcast_polled": "When Solcast last fetched its forecast, so a forecast is judged by when it was made.",
+          "solcast_days": "Solcast's forecasts for the day after tomorrow and later, in order: day 3 first.",
+          "solar_from_kw": "The solar power the Solar now card and the power chart give the time of, such as \"1 kW of sun from ~09:35\".",
+          "feed_in_cap": "The most the grid takes, as power: above it the inverter curtails solar. For EF-PowerOcean-TcpModbus: Maximum feed-in Power. Adds what would be clipped until sunset and an estimate of what was curtailed today; the estimate needs the grid power and the solar power."
+        }
+      },
+      "strings": {
+        "title": "Strings and roofs",
+        "description": "Each string's power, panels and roof, the array's size, and which strings are compared.",
+        "data": {
           "array_kwp": "Array size (optional)",
-          "lookback": "Show changes for",
           "string_roof_pv1": "Roof of string PV1 (optional)",
           "string_roof_pv2": "Roof of string PV2 (optional)",
           "string_roof_pv3": "Roof of string PV3 (optional)",
@@ -92,43 +156,12 @@
           "string_panel_w_pv2": "PV2: watts per panel (optional)",
           "string_panels_pv3": "PV3: number of panels (optional)",
           "string_panel_w_pv3": "PV3: watts per panel (optional)",
-          "solar_from_kw": "Sun worth starting things on",
-          "battery_charged_energy": "Battery charged energy",
-          "battery_discharged_energy": "Battery discharged energy",
-          "solcast_sites": "Solcast rooftop sites",
-          "solcast_polled": "Solcast last polled",
-          "solcast_days": "Solcast forecast, day 3 onwards",
           "string_power_pv1": "PV1 power",
           "string_power_pv2": "PV2 power",
-          "string_power_pv3": "PV3 power",
-          "solar_energy_today": "Solar energy today (optional)",
-          "house_energy_today": "House energy today (optional)",
-          "grid_import_energy_today": "Grid import today (optional)",
-          "grid_export_energy_today": "Grid export today (optional)",
-          "battery_charged_energy_today": "Battery charged today (optional)",
-          "battery_discharged_energy_today": "Battery discharged today (optional)",
-          "battery_energy": "Battery stored energy (optional)"
+          "string_power_pv3": "PV3 power"
         },
         "data_description": {
-          "nights": "How many recent nights the battery is tested against.",
-          "min_reserve": "The lowest the inverter discharges to by itself, under any reserve.",
-          "max_power": "The most the battery charges or discharges at.",
-          "round_trip": "Share of stored energy that comes back out.",
-          "import_positive": "Turn off if import shows as negative.",
-          "price": "What a kWh bought costs, in cents.",
-          "feed_in": "What a kWh exported earns, in cents.",
-          "price_entity": "For a dynamic tariff: overrides the electricity price while it has a value. Its current value applies to every hour ahead; nothing is timed to cheap hours. Read as cents if its unit starts with ct, else as your currency per kWh.",
-          "feed_in_entity": "Overrides the feed-in tariff while it has a value. Read as cents if its unit starts with ct, else as your currency per kWh.",
-          "outdoor_temperature": "A thermometer with statistics. With it, the scenario action can add a heat pump to your last year: the heat each hour would have needed at the temperature outside.",
-          "solar_energy": "A counter of what the panels made. With it, Solcast's morning forecasts are compared with what came, and a correction for this roof is used once it beats the raw forecast.",
-          "max_charge": "The level the battery charges to when no entity gives it: lower it if the app stops charging below 100 %. Full means reaching it.",
-          "achievements": "Score, levels, streaks, records, badges and quests, earned from your history. The first start replays the history the recorder holds.",
-          "grid_import_energy": "A counter of energy bought. With the export counter, unlocks self-sufficiency, grid-free days and the badges that use them.",
-          "grid_export_energy": "A counter of energy sold. Unlocks solar kept at home and export badges.",
-          "solar_power": "For the peak power record, and for estimating what the feed-in cap curtailed.",
-          "feed_in_cap": "The most the grid takes, as power: above it the inverter curtails solar. For EF-PowerOcean-TcpModbus: Maximum feed-in Power. Adds what would be clipped until sunset and an estimate of what was curtailed today; the estimate needs the grid power and the solar power.",
           "array_kwp": "The panels' DC size. Read from Solcast's rooftop sites ({solcast_kwp}), with where each one faces; set it here only if Solcast's sites do not give it. Set here, it always wins over Solcast's.",
-          "lookback": "How long a changed answer (tonight's outlook, the grid time, when the battery is full) shows what it was before and why: from 30 minutes to 2 hours.",
           "string_roof_pv1": "Which of your Solcast sites the panels on string PV1 are on. Strings on the same roof should make about the same per kWp, so the dashboard compares them with each other.",
           "string_roof_pv2": "Which of your Solcast sites the panels on string PV2 are on. Strings on the same roof should make about the same per kWp, so the dashboard compares them with each other.",
           "string_roof_pv3": "Which of your Solcast sites the panels on string PV3 are on. Strings on the same roof should make about the same per kWp, so the dashboard compares them with each other.",
@@ -138,22 +171,9 @@
           "string_panel_w_pv2": "The watts on the panels' label, for example 420. Together with the number of panels this gives string PV2's size, which the dashboard uses to compare strings fairly. Leave both empty if you don't know.",
           "string_panels_pv3": "How many panels are on string PV3: count them on the roof or in your installer's plan.",
           "string_panel_w_pv3": "The watts on the panels' label, for example 420. Together with the number of panels this gives string PV3's size, which the dashboard uses to compare strings fairly. Leave both empty if you don't know.",
-          "solar_from_kw": "The solar power the Solar now card and the power chart give the time of, such as \"1 kW of sun from ~09:35\".",
-          "battery_charged_energy": "A counter of energy into the battery, for its history.",
-          "battery_discharged_energy": "A counter of energy out of the battery, for its history.",
-          "solcast_sites": "Solcast's rooftop site sensors: the array's roofs, directions and size.",
-          "solcast_polled": "When Solcast last fetched its forecast, so a forecast is judged by when it was made.",
-          "solcast_days": "Solcast's forecasts for the day after tomorrow and later, in order: day 3 first.",
           "string_power_pv1": "String 1's power, for its share of the solar. Leave empty if there is no string 1.",
           "string_power_pv2": "String 2's power, for its share of the solar. Leave empty if there is no string 2.",
-          "string_power_pv3": "String 3's power, for its share of the solar. Leave empty if there is no string 3.",
-          "solar_energy_today": "A counter of what the panels made that starts again at midnight. The Today's energy card reads it live; without it, the card adds up the total counter's hourly statistics, which lag up to an hour.",
-          "house_energy_today": "A counter of what the house used that starts again at midnight. The Today's energy card reads it live; without it, the card adds up the total counter's hourly statistics, which lag up to an hour.",
-          "grid_import_energy_today": "A counter of energy bought that starts again at midnight. The Today's energy card reads it live; without it, the card adds up the total counter's hourly statistics, which lag up to an hour.",
-          "grid_export_energy_today": "A counter of energy sold that starts again at midnight. The Today's energy card reads it live; without it, the card adds up the total counter's hourly statistics, which lag up to an hour.",
-          "battery_charged_energy_today": "A counter of energy into the battery that starts again at midnight. The Today's energy card reads it live; without it, the card adds up the total counter's hourly statistics, which lag up to an hour.",
-          "battery_discharged_energy_today": "A counter of energy out of the battery that starts again at midnight. The Today's energy card reads it live; without it, the card adds up the total counter's hourly statistics, which lag up to an hour.",
-          "battery_energy": "What the battery holds now, in energy. The Energy flow card reads it at the start and end of a period for what the battery carried in and kept; without it, the card uses the state of charge and the capacity."
+          "string_power_pv3": "String 3's power, for its share of the solar. Leave empty if there is no string 3."
         },
         "sections": {
           "comparisons": {
@@ -172,6 +192,54 @@
               "matched_strings": "Strings that should make about the same per kWp, e.g. on the same roof. The Strings in step tile compares them with each other."
             }
           }
+        }
+      },
+      "features": {
+        "title": "Features",
+        "description": "What to turn on or off, and how long a changed answer shows why.",
+        "data": {
+          "achievements": "Achievements",
+          "lookback": "Show changes for",
+          "outdoor_temperature": "Outdoor temperature (optional)"
+        },
+        "data_description": {
+          "achievements": "Score, levels, streaks, records, badges and quests, earned from your history. The first start replays the history the recorder holds.",
+          "lookback": "How long a changed answer (tonight's outlook, the grid time, when the battery is full) shows what it was before and why: from 30 minutes to 2 hours.",
+          "outdoor_temperature": "A thermometer with statistics. With it, the scenario action can add a heat pump to your last year: the heat each hour would have needed at the temperature outside."
+        }
+      },
+      "counters": {
+        "title": "Counters",
+        "description": "The energy counters the cards and history read. A supported inverter fills these in.",
+        "data": {
+          "solar_energy": "Solar energy (optional)",
+          "solar_power": "Solar power (optional)",
+          "grid_import_energy": "Grid import energy (optional)",
+          "grid_export_energy": "Grid export energy (optional)",
+          "battery_charged_energy": "Battery charged energy",
+          "battery_discharged_energy": "Battery discharged energy",
+          "solar_energy_today": "Solar energy today (optional)",
+          "house_energy_today": "House energy today (optional)",
+          "grid_import_energy_today": "Grid import today (optional)",
+          "grid_export_energy_today": "Grid export today (optional)",
+          "battery_charged_energy_today": "Battery charged today (optional)",
+          "battery_discharged_energy_today": "Battery discharged today (optional)",
+          "import_positive": "Grid power is positive when importing"
+        },
+        "data_description": {
+          "solar_energy": "A counter of what the panels made. With it, Solcast's morning forecasts are compared with what came, and a correction for this roof is used once it beats the raw forecast.",
+          "solar_power": "For the peak power record, and for estimating what the feed-in cap curtailed.",
+          "grid_import_energy": "A counter of energy bought. With the export counter, unlocks self-sufficiency, grid-free days and the badges that use them.",
+          "grid_export_energy": "A counter of energy sold. Unlocks solar kept at home and export badges.",
+          "battery_charged_energy": "A counter of energy into the battery, for its history.",
+          "battery_discharged_energy": "A counter of energy out of the battery, for its history.",
+          "solar_energy_today": "A counter of what the panels made that starts again at midnight. The Today's energy card reads it live; without it, the card adds up the total counter's hourly statistics, which lag up to an hour.",
+          "house_energy_today": "A counter of what the house used that starts again at midnight. The Today's energy card reads it live; without it, the card adds up the total counter's hourly statistics, which lag up to an hour.",
+          "grid_import_energy_today": "A counter of energy bought that starts again at midnight. The Today's energy card reads it live; without it, the card adds up the total counter's hourly statistics, which lag up to an hour.",
+          "grid_export_energy_today": "A counter of energy sold that starts again at midnight. The Today's energy card reads it live; without it, the card adds up the total counter's hourly statistics, which lag up to an hour.",
+          "battery_charged_energy_today": "A counter of energy into the battery that starts again at midnight. The Today's energy card reads it live; without it, the card adds up the total counter's hourly statistics, which lag up to an hour.",
+          "battery_discharged_energy_today": "A counter of energy out of the battery that starts again at midnight. The Today's energy card reads it live; without it, the card adds up the total counter's hourly statistics, which lag up to an hour.",
+          "import_positive": "Turn off if import shows as negative."
         }
       }
     },

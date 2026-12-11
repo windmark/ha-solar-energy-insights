@@ -11,7 +11,7 @@ from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
 from custom_components.solar_energy_insights import const
 from custom_components.solar_energy_insights.core.array import plane_yield
-from tests.common import recent, set_states, setup_entry
+from tests.common import open_page, recent, set_states, setup_entry
 from tests.test_achievements import ON, history
 from tests.test_config_flow import suggested
 
@@ -52,7 +52,7 @@ async def test_the_options_show_solcasts_array_size_without_setting_it(
     solcast_site(home, "west", 7.6, 270, 25)
     entry = await setup_entry(home)
 
-    result = await home.config_entries.options.async_init(entry.entry_id)
+    result = await open_page(home, entry, "strings")
 
     assert suggested(result, const.CONF_ARRAY_KWP) is None
     placeholders = result["description_placeholders"]

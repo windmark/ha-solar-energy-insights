@@ -30,7 +30,7 @@ from custom_components.solar_energy_insights.dashboard import (
     string_roof_key,
 )
 from custom_components.solar_energy_insights.strings import repair_energy_sums
-from tests.common import DAY, local, set_states, setup_entry
+from tests.common import DAY, local, open_page, set_states, setup_entry
 from tests.test_config_flow import suggested
 from tests.test_dashboard import config_of, powerocean_strings
 from tests.test_devices import solcast_site
@@ -304,7 +304,7 @@ async def test_each_string_is_placed_on_a_solcast_roof(
         home, {string_roof_key(1): "South roof", string_roof_key(3): "North roof"}
     )
 
-    form = await home.config_entries.options.async_init(entry.entry_id)
+    form = await open_page(home, entry, "strings")
     cfg = await config_of(home, hass_ws_client)
 
     assert suggested(form, string_roof_key(1)) == "South roof"

@@ -155,12 +155,14 @@ def recent(count: int) -> list[date]:
 
 
 async def setup_entry(
-    hass: HomeAssistant, options: dict[str, Any] | None = None
+    hass: HomeAssistant,
+    options: dict[str, Any] | None = None,
+    data: dict[str, Any] | None = None,
 ) -> MockConfigEntry:
     entry = MockConfigEntry(
         domain=const.DOMAIN,
         title="Solar Energy Insights",
-        data=dict(ENTITIES),
+        data=dict(ENTITIES) if data is None else data,
         options=options or {},
     )
     entry.add_to_hass(hass)
@@ -233,3 +235,11 @@ async def record_energy(
         rows,
     )
     await async_wait_recording_done(hass)
+
+
+async def open_page(hass: HomeAssistant, entry: MockConfigEntry, page: str) -> Any:
+    """A settings page, opened from the settings' menu."""
+    menu = await hass.config_entries.options.async_init(entry.entry_id)
+    return await hass.config_entries.options.async_configure(
+        menu["flow_id"], {"next_step_id": page}
+    )

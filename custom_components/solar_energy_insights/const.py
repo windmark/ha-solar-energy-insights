@@ -54,6 +54,10 @@ CONF_SOLCAST_POLLED: Final = "solcast_polled"
 CONF_SOLCAST_DAYS: Final = "solcast_days"
 # Which options were filled from discovery once; a field cleared later stays clear.
 CONF_DISCOVERED: Final = "discovered"
+# The inverter device picked at setup, whose integration fills the settings.
+CONF_INVERTER: Final = "inverter"
+# Whether Solcast was chosen at setup: without it, nothing forecast is shown.
+CONF_USE_SOLCAST: Final = "use_solcast"
 # For a heat pump in the scenario lab: the hour's outdoor temperature.
 CONF_OUTDOOR_TEMPERATURE: Final = "outdoor_temperature"
 # The most the grid takes: export above it is curtailed.

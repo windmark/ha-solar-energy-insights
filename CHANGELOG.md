@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Changed
+
+- Setup asks for the inverter's device, and whether to use Solcast and achievements;
+  a supported inverter fills in its sensors, and only what is missing is asked next.
+  Inverters are supported through profiles, so others can be added.
+- Solcast is optional. Without it the forecast isn't shown; Reconfigure turns it on or
+  off.
+- The settings are a menu of pages instead of one long form: prices, battery, sun and
+  forecast, strings and roofs, features, and counters. A page saves only its own
+  settings.
+
 ## [0.50.0] - 2026-12-11
 
 ### Changed

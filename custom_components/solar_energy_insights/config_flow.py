@@ -1,4 +1,10 @@
-"""Set up from existing entities, prefilled for EF-PowerOcean-TcpModbus and Solcast."""
+"""Set up from an inverter device and Solcast, then settings on pages of their own.
+
+The setup asks three things: the inverter device, whether to use Solcast and
+whether to play achievements. A supported inverter's profile fills the rest;
+only what is still missing is asked on a second page. The settings are a menu
+of pages, each holding the settings that belong together.
+"""
 
 from __future__ import annotations
 
@@ -19,6 +25,8 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import section
 from homeassistant.helpers.selector import (
     BooleanSelector,
+    DeviceSelector,
+    DeviceSelectorConfig,
     EntitySelector,
     EntitySelectorConfig,
     IconSelector,
@@ -59,6 +67,7 @@ from .const import (
     CONF_HOUSE_ENERGY,
     CONF_HOUSE_TODAY,
     CONF_IMPORT_POSITIVE,
+    CONF_INVERTER,
     CONF_LOOKBACK,
     CONF_MAX_CHARGE,
     CONF_MAX_POWER,
@@ -67,7 +76,6 @@ from .const import (
     CONF_OUTDOOR_TEMPERATURE,
     CONF_PRICE,
     CONF_PRICE_ENTITY,
-    CONF_REJECTED_APPLIANCES,
     CONF_ROUND_TRIP,
     CONF_RUN_HOURS,
     CONF_RUN_KWH,
@@ -80,6 +88,7 @@ from .const import (
     CONF_SOLCAST_SITES,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
+    CONF_USE_SOLCAST,
     DEFAULT_FEED_IN_CT,
     DEFAULT_LOOKBACK_MIN,
     DEFAULT_MAX_CHARGE_PCT,
@@ -105,18 +114,15 @@ from .dashboard import (
     string_panels_key,
     string_roof_key,
 )
-from .discovery import STRINGS, powerocean, string_power_key, suggestions
+from .discovery import (
+    PROFILES,
+    SOLCAST,
+    STRINGS,
+    inverter_settings,
+    string_power_key,
+    suggestions,
+)
 
-# PowerOcean unique ids end in _<key>; preferred first.
-POWEROCEAN_KEYS: dict[str, tuple[str, ...]] = {
-    CONF_BATTERY_SOC: ("battery_soc",),
-    CONF_BATTERY_CAPACITY: ("battery_capacity",),
-    CONF_BATTERY_RESERVE: ("battery_reserve_effective", "min_soc_limit"),
-    # A number entity: the limit set while Modbus control is on.
-    CONF_CHARGE_LIMIT: ("charge_limit_soc",),
-    CONF_HOUSE_ENERGY: ("house_energy_total",),
-    CONF_GRID_POWER: ("grid_power",),
-}
 SOLCAST_IDS = {
     CONF_SOLCAST_TODAY: "sensor.solcast_pv_forecast_forecast_today",
     CONF_SOLCAST_TOMORROW: "sensor.solcast_pv_forecast_forecast_tomorrow",
@@ -143,20 +149,58 @@ def _number(low: float, high: float, step: float, unit: str) -> NumberSelector:
     )
 
 
-SCHEMA = vol.Schema(
-    {
-        vol.Required(CONF_BATTERY_SOC): _sensor(SensorDeviceClass.BATTERY),
-        vol.Required(CONF_BATTERY_CAPACITY): _sensor(),
-        vol.Optional(CONF_BATTERY_RESERVE): _sensor(),
-        vol.Optional(CONF_CHARGE_LIMIT): EntitySelector(
-            EntitySelectorConfig(domain=["number", "sensor", "input_number"])
-        ),
-        vol.Required(CONF_HOUSE_ENERGY): _sensor(SensorDeviceClass.ENERGY),
-        vol.Optional(CONF_GRID_POWER): _sensor(SensorDeviceClass.POWER),
-        vol.Required(CONF_SOLCAST_TODAY): _sensor(),
-        vol.Required(CONF_SOLCAST_TOMORROW): _sensor(),
-    }
-)
+# The entry's own settings. Solcast's two are required only when Solcast was
+# chosen; the rest of the required ones always.
+SENSOR_FIELDS: dict[str, Any] = {
+    CONF_BATTERY_SOC: _sensor(SensorDeviceClass.BATTERY),
+    CONF_BATTERY_CAPACITY: _sensor(),
+    CONF_BATTERY_RESERVE: _sensor(),
+    CONF_CHARGE_LIMIT: EntitySelector(
+        EntitySelectorConfig(domain=["number", "sensor", "input_number"])
+    ),
+    CONF_HOUSE_ENERGY: _sensor(SensorDeviceClass.ENERGY),
+    CONF_GRID_POWER: _sensor(SensorDeviceClass.POWER),
+    CONF_SOLCAST_TODAY: _sensor(),
+    CONF_SOLCAST_TOMORROW: _sensor(),
+}
+REQUIRED = (CONF_BATTERY_SOC, CONF_BATTERY_CAPACITY, CONF_HOUSE_ENERGY)
+SOLCAST_FIELDS = (CONF_SOLCAST_TODAY, CONF_SOLCAST_TOMORROW)
+
+
+def sensors_schema(solcast: bool, only: set[str] | None = None) -> vol.Schema:
+    """The entry's sensors: every one, or `only` these; Solcast's with Solcast."""
+    required = set(REQUIRED) | (set(SOLCAST_FIELDS) if solcast else set())
+    fields: dict[Any, Any] = {}
+    for key, selector in SENSOR_FIELDS.items():
+        if key in SOLCAST_FIELDS and not solcast:
+            continue
+        if only is not None and key not in only:
+            continue
+        marker = vol.Required if key in required else vol.Optional
+        fields[marker(key)] = selector
+    return vol.Schema(fields)
+
+
+def _solcast_installed(hass: HomeAssistant) -> bool:
+    return bool(hass.config_entries.async_entries(SOLCAST))
+
+
+def start_schema(hass: HomeAssistant) -> vol.Schema:
+    """The first page: the inverter, Solcast and achievements."""
+    return vol.Schema(
+        {
+            vol.Optional(CONF_INVERTER): DeviceSelector(
+                DeviceSelectorConfig(
+                    filter=[{"integration": p.platform} for p in PROFILES]
+                )
+            ),
+            vol.Required(
+                CONF_USE_SOLCAST, default=_solcast_installed(hass)
+            ): BooleanSelector(),
+            vol.Required(CONF_ACHIEVEMENTS, default=False): BooleanSelector(),
+        }
+    )
+
 
 OPTIONS_SCHEMA = vol.Schema(
     {
@@ -229,39 +273,78 @@ def _array_size(hass: HomeAssistant, sites: list[str]) -> str:
     return f"{kwp:.2f} kWp" if kwp else "no size given"
 
 
-def suggested_entities(hass: HomeAssistant) -> dict[str, Any]:
-    """Prefill from EF-PowerOcean-TcpModbus and Solcast where they are installed."""
-    out: dict[str, Any] = powerocean(hass, POWEROCEAN_KEYS)
-    out.update({field: e for field, e in SOLCAST_IDS.items() if hass.states.get(e)})
+def suggested_entities(
+    hass: HomeAssistant, device_id: str | None = None, solcast: bool = True
+) -> dict[str, Any]:
+    """The entry's sensors from the chosen inverter, and Solcast's if chosen."""
+    out: dict[str, Any] = dict(inverter_settings(hass, device_id)[0])
+    if solcast:
+        out.update({field: e for field, e in SOLCAST_IDS.items() if hass.states.get(e)})
     return out
 
 
 class InsightsConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
+    def __init__(self) -> None:
+        self._start: dict[str, Any] = {}
+        self._found: dict[str, Any] = {}
+
     def _solcast_errors(self, user_input: dict[str, Any]) -> dict[str, str]:
         """The forecast fields that aren't Solcast's, with its half hours."""
         errors: dict[str, str] = {}
-        for field in (CONF_SOLCAST_TODAY, CONF_SOLCAST_TOMORROW):
-            state = self.hass.states.get(user_input[field])
+        for name in SOLCAST_FIELDS:
+            if name not in user_input:
+                continue
+            state = self.hass.states.get(user_input[name])
             if state is None or not state.attributes.get("detailedForecast"):
-                errors[field] = "not_solcast"
+                errors[name] = "not_solcast"
         return errors
+
+    def _create(self, sensors: dict[str, Any]) -> ConfigFlowResult:
+        data = {
+            **sensors,
+            CONF_USE_SOLCAST: bool(self._start.get(CONF_USE_SOLCAST)),
+        }
+        if self._start.get(CONF_INVERTER):
+            data[CONF_INVERTER] = self._start[CONF_INVERTER]
+        return self.async_create_entry(
+            title="Solar Energy Insights",
+            data=data,
+            options={CONF_ACHIEVEMENTS: bool(self._start.get(CONF_ACHIEVEMENTS))},
+        )
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        """The inverter, Solcast and achievements; what they fill is not asked."""
+        if user_input is not None:
+            self._start = user_input
+            solcast = bool(user_input.get(CONF_USE_SOLCAST))
+            self._found = suggested_entities(
+                self.hass, user_input.get(CONF_INVERTER), solcast
+            )
+            required = set(REQUIRED) | (set(SOLCAST_FIELDS) if solcast else set())
+            if required <= set(self._found) and not self._solcast_errors(self._found):
+                return self._create(self._found)
+            return await self.async_step_sensors()
+        return self.async_show_form(step_id="user", data_schema=start_schema(self.hass))
+
+    async def async_step_sensors(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Only the sensors the inverter didn't fill, the required ones first."""
+        solcast = bool(self._start.get(CONF_USE_SOLCAST))
         errors: dict[str, str] = {}
         if user_input is not None:
             errors = self._solcast_errors(user_input)
             if not errors:
-                return self.async_create_entry(
-                    title="Solar Energy Insights", data=user_input
-                )
+                return self._create({**self._found, **user_input})
+        missing = {k for k in SENSOR_FIELDS if k not in self._found}
         return self.async_show_form(
-            step_id="user",
+            step_id="sensors",
             data_schema=self.add_suggested_values_to_schema(
-                SCHEMA, user_input or suggested_entities(self.hass)
+                sensors_schema(solcast, missing), user_input or {}
             ),
             errors=errors,
         )
@@ -269,16 +352,42 @@ class InsightsConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        """Every sensor of the entry, and whether Solcast is used."""
         entry = self._get_reconfigure_entry()
+        solcast = entry.data.get(CONF_USE_SOLCAST, True)
         errors: dict[str, str] = {}
         if user_input is not None:
-            errors = self._solcast_errors(user_input)
+            solcast = bool(user_input.get(CONF_USE_SOLCAST))
+            if not solcast:
+                user_input = {
+                    k: v for k, v in user_input.items() if k not in SOLCAST_FIELDS
+                }
+            elif not all(user_input.get(k) for k in SOLCAST_FIELDS):
+                errors = {
+                    k: "solcast_needed" for k in SOLCAST_FIELDS if not user_input.get(k)
+                }
             if not errors:
-                return self.async_update_reload_and_abort(entry, data=user_input)
+                errors = self._solcast_errors(user_input)
+            if not errors:
+                kept = {k: v for k, v in entry.data.items() if k == CONF_INVERTER}
+                return self.async_update_reload_and_abort(
+                    entry, data={**kept, **user_input}
+                )
+        # Every sensor; Solcast's two may be left empty when it is turned off
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_USE_SOLCAST, default=True): BooleanSelector(),
+                **{
+                    (vol.Required(k) if k in REQUIRED else vol.Optional(k)): v
+                    for k, v in SENSOR_FIELDS.items()
+                },
+            }
+        )
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(
-                SCHEMA, user_input or dict(entry.data)
+                schema,
+                user_input or {**entry.data, CONF_USE_SOLCAST: solcast},
             ),
             errors=errors,
         )
@@ -409,10 +518,121 @@ class ApplianceFlow(ConfigSubentryFlow):
         )
 
 
+# The settings, a page each: what belongs together, so no page is long. Every
+# key of OPTIONS_SCHEMA is on exactly one page; the strings page adds each
+# string's fields and the comparisons.
+PAGES: dict[str, tuple[str, ...]] = {
+    "prices": (CONF_PRICE, CONF_FEED_IN, CONF_PRICE_ENTITY, CONF_FEED_IN_ENTITY),
+    "battery": (
+        CONF_MIN_RESERVE,
+        CONF_MAX_POWER,
+        CONF_MAX_CHARGE,
+        CONF_ROUND_TRIP,
+        CONF_NIGHTS,
+        CONF_BATTERY_ENERGY,
+    ),
+    "forecast": (
+        CONF_SOLCAST_SITES,
+        CONF_SOLCAST_POLLED,
+        CONF_SOLCAST_DAYS,
+        CONF_SOLAR_FROM,
+        CONF_FEED_IN_CAP,
+    ),
+    "strings": (CONF_ARRAY_KWP,),
+    "features": (CONF_ACHIEVEMENTS, CONF_LOOKBACK, CONF_OUTDOOR_TEMPERATURE),
+    "counters": (
+        CONF_SOLAR_ENERGY,
+        CONF_SOLAR_POWER,
+        CONF_GRID_IMPORT_ENERGY,
+        CONF_GRID_EXPORT_ENERGY,
+        CONF_BATTERY_CHARGED_ENERGY,
+        CONF_BATTERY_DISCHARGED_ENERGY,
+        CONF_SOLAR_TODAY,
+        CONF_HOUSE_TODAY,
+        CONF_GRID_IMPORT_TODAY,
+        CONF_GRID_EXPORT_TODAY,
+        CONF_BATTERY_CHARGED_TODAY,
+        CONF_BATTERY_DISCHARGED_TODAY,
+        CONF_IMPORT_POSITIVE,
+    ),
+}
+
+
+def page_schema(page: str) -> vol.Schema:
+    """OPTIONS_SCHEMA's fields that are on this page, in its order."""
+    keys = set(PAGES[page])
+    return vol.Schema(
+        {k: v for k, v in OPTIONS_SCHEMA.schema.items() if str(k) in keys}
+    )
+
+
 class InsightsOptionsFlow(OptionsFlow):
+    """A menu of pages. A page saves only its own settings: one cleared there is
+    cleared, and the other pages' stay as they were."""
+
     async def async_step_init(
+        self,
+        user_input: dict[str, Any] | None = None,  # noqa: ARG002
+    ) -> ConfigFlowResult:
+        return self.async_show_menu(step_id="init", menu_options=list(PAGES))
+
+    def _shown(self) -> dict[str, Any]:
+        """The settings, with what discovery can fill and hasn't before: one the
+        user cleared isn't suggested again."""
+        entry = self.config_entry
+        done = set(entry.options.get(CONF_DISCOVERED) or [])
+        found = {
+            k: v for k, v in suggestions(self.hass, entry).items() if k not in done
+        }
+        return {**found, **entry.options}
+
+    def _save(self, keys: set[str], user_input: dict[str, Any]) -> ConfigFlowResult:
+        """This page's settings as given; every other setting as it was."""
+        kept = {k: v for k, v in self.config_entry.options.items() if k not in keys}
+        return self.async_create_entry(data={**kept, **user_input})
+
+    async def _page(
+        self, page: str, user_input: dict[str, Any] | None
+    ) -> ConfigFlowResult:
+        if user_input is not None:
+            return self._save(set(PAGES[page]), user_input)
+        return self.async_show_form(
+            step_id=page,
+            data_schema=self.add_suggested_values_to_schema(
+                page_schema(page), self._shown()
+            ),
+        )
+
+    async def async_step_prices(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        return await self._page("prices", user_input)
+
+    async def async_step_battery(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        return await self._page("battery", user_input)
+
+    async def async_step_forecast(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        return await self._page("forecast", user_input)
+
+    async def async_step_features(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        return await self._page("features", user_input)
+
+    async def async_step_counters(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        return await self._page("counters", user_input)
+
+    async def async_step_strings(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Each string's power, panels and roof, the array's size and which
+        strings are compared."""
         errors: dict[str, str] = {}
         if user_input is not None:
             chosen = user_input.get(COMPARISONS) or {}
@@ -420,22 +640,18 @@ class InsightsOptionsFlow(OptionsFlow):
             if single and single in (chosen.get(COMPARE_AGAINST) or []):
                 errors["base"] = "compared_with_itself"
             else:
-                # What discovery filled and the appliances refused aren't on
-                # the form: kept, so a cleared field stays cleared.
-                kept = {
-                    k: v
-                    for k, v in self.config_entry.options.items()
-                    if k in (CONF_DISCOVERED, CONF_REJECTED_APPLIANCES)
+                keys = {CONF_ARRAY_KWP, COMPARISONS} | {
+                    key(n)
+                    for n in STRINGS
+                    for key in (
+                        string_power_key,
+                        string_panels_key,
+                        string_panel_w_key,
+                        string_roof_key,
+                    )
                 }
-                return self.async_create_entry(data={**user_input, **kept})
-        entry = self.config_entry
-        # Only what discovery hasn't filled before: one the user cleared isn't
-        # suggested again.
-        done = set(entry.options.get(CONF_DISCOVERED) or [])
-        found = {
-            k: v for k, v in suggestions(self.hass, entry).items() if k not in done
-        }
-        shown = {**found, **entry.options}
+                return self._save(keys, user_input)
+        shown = self._shown()
         sites = shown.get(CONF_SOLCAST_SITES) or []
         strings = [n for n in STRINGS if shown.get(string_power_key(n))]
         roof_choices = [
@@ -490,12 +706,10 @@ class InsightsOptionsFlow(OptionsFlow):
                 ),
                 {"collapsed": False},
             )
-        schema = OPTIONS_SCHEMA.extend(fields)
+        schema = page_schema("strings").extend(fields)
         return self.async_show_form(
-            step_id="init",
+            step_id="strings",
             errors=errors,
-            data_schema=self.add_suggested_values_to_schema(
-                schema, {**found, **entry.options}
-            ),
+            data_schema=self.add_suggested_values_to_schema(schema, shown),
             description_placeholders={"solcast_kwp": _array_size(self.hass, sites)},
         )
