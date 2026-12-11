@@ -36,6 +36,14 @@ CONF_GRID_EXPORT_ENERGY: Final = "grid_export_energy"
 CONF_SOLAR_POWER: Final = "solar_power"
 CONF_BATTERY_CHARGED_ENERGY: Final = "battery_charged_energy"
 CONF_BATTERY_DISCHARGED_ENERGY: Final = "battery_discharged_energy"
+# Daily counters, which start again at midnight: the Today's energy card reads
+# them live, where the totals' hourly statistics lag up to an hour.
+CONF_SOLAR_TODAY: Final = "solar_energy_today"
+CONF_HOUSE_TODAY: Final = "house_energy_today"
+CONF_GRID_IMPORT_TODAY: Final = "grid_import_energy_today"
+CONF_GRID_EXPORT_TODAY: Final = "grid_export_energy_today"
+CONF_BATTERY_CHARGED_TODAY: Final = "battery_charged_energy_today"
+CONF_BATTERY_DISCHARGED_TODAY: Final = "battery_discharged_energy_today"
 # Solcast's rooftop site sensors, its "API last polled" sensor, and its
 # forecasts for the days after tomorrow, in order.
 CONF_SOLCAST_SITES: Final = "solcast_sites"

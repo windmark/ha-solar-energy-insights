@@ -817,6 +817,41 @@ check(
 );
 delete window.SolarDash.config().entities.battery_discharged;
 delete window.SolarDash.config().entities.battery_charged;
+// Daily counters are read live, so the hour in progress counts.
+window.SolarDash.config().today = {
+  solar: "sensor.t_solar",
+  house: "sensor.t_house",
+  import: "sensor.t_import",
+  export: "sensor.t_export",
+};
+Object.assign(hass.states, {
+  "sensor.t_solar": {
+    state: "5.5",
+    attributes: { unit_of_measurement: "kWh" },
+  },
+  "sensor.t_house": {
+    state: "6850",
+    attributes: { unit_of_measurement: "Wh" },
+  },
+  "sensor.t_import": {
+    state: "4.45",
+    attributes: { unit_of_measurement: "kWh" },
+  },
+  "sensor.t_export": { state: "unavailable", attributes: {} },
+});
+window.__sei.todayH = null;
+const energyLive = text(await html("energy", {}));
+check(
+  "energy: daily counters read live, in kWh whatever their unit",
+  energyLive.includes("Solar made 5.5 kWh") &&
+    energyLive.includes("House used 6.9 kWh") &&
+    energyLive.includes("Grid 4.5 65 %"),
+);
+check(
+  "energy: a counter without a number falls back to the hours",
+  energyLive.includes("Grid 0.0"),
+);
+delete window.SolarDash.config().today;
 // Two cards with other appliances each keep their own answers, asked once.
 const washer = {
   appliances: [

@@ -337,3 +337,22 @@ async def test_the_dashboard_gets_the_chosen_battery_and_solcast_sensors(
     assert entities["battery_discharged"] == "sensor.out_of_battery"
     assert entities["solcast_days"] == ["sensor.day_three", "sensor.day_four"]
     assert entities["solcast_today"] == ENTITIES[const.CONF_SOLCAST_TODAY]
+
+
+async def test_the_dashboard_gets_the_daily_counters(
+    home: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    set_states(home)
+    await setup_entry(
+        home,
+        {
+            "solar_energy_today": "sensor.solar_today",
+            "house_energy_today": "sensor.house_today",
+        },
+    )
+
+    today = (await config_of(home, hass_ws_client))["today"]
+
+    assert today["solar"] == "sensor.solar_today"
+    assert today["house"] == "sensor.house_today"
+    assert today["import"] is None

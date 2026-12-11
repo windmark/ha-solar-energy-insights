@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- The Today's energy card is up to date. It reads daily counters, which start again at
+  midnight, live: before, it added up hourly statistics and missed the hour in progress.
+  New optional settings take these counters; EF-PowerOcean-TcpModbus's are filled in.
+
 ## [0.47.0] - 2026-12-10
 
 ### Fixed
