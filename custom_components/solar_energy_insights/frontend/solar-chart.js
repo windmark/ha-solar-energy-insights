@@ -1814,6 +1814,194 @@
      moment ask for the same window, and a live chart sees the window its
      load chose. */
   const clock = () => Math.ceil(Date.now() / 15e3) * 15e3;
+  /* Ready-made charts from the integration's settings: `preset: power`,
+     `strings` or `battery`, with any other option written next to it winning.
+     Null while the settings are not read yet; an error when this home lacks
+     what the chart needs. */
+  const PRESET_COLOURS = {
+    solar: "#f5b83d",
+    house: "#4c7cf3",
+    battery: "#8be36a",
+    out: "#ff9f43",
+  };
+  const STRING_COLOURS = [
+    "#f5b83d",
+    "#5ac8fa",
+    "#bf5af2",
+    "#ff6b6b",
+    "#8be36a",
+    "#ffd60a",
+  ];
+  // Solcast's half-hour estimates for today and tomorrow, in kW.
+  const forecastData = (ids) =>
+    `const out = [];
+for (const id of ${JSON.stringify(ids)}) {
+  const f = hass.states[id]?.attributes?.detailedForecast || [];
+  f.forEach((e) => out.push([new Date(e.period_start).getTime() + 900e3, +e.pv_estimate]));
+}
+return out.sort((a, b) => a[0] - b[0]);`;
+  const PRESETS = {
+    power: (S) => {
+      const E = S.entities || {};
+      if (!E.soc && !E.solar && !E.house)
+        throw new Error(
+          "The power chart needs the battery level or a solar or house counter in the settings.",
+        );
+      const fc = [E.solcast_today, E.solcast_tomorrow].filter(Boolean);
+      return {
+        title: "Power",
+        span: "48h",
+        offset: "+24h",
+        height: 220,
+        axes: {
+          left: { unit: "kW", min: 0, max: "~1" },
+          right: { unit: "%", min: 0, max: 100, decimals: 0 },
+        },
+        series: [
+          E.solar_power
+            ? {
+                name: "Solar",
+                entity: E.solar_power,
+                source: "history",
+                type: "area",
+                color: PRESET_COLOURS.solar,
+              }
+            : E.solar && {
+                name: "Solar",
+                entity: E.solar,
+                stat: "change",
+                period: "5minute",
+                scale: 12,
+                unit: "kW",
+                type: "area",
+                color: PRESET_COLOURS.solar,
+              },
+          fc.length && {
+            name: "Forecast",
+            data: forecastData(fc),
+            dash: "5 4",
+            unit: "kW",
+            color: PRESET_COLOURS.solar,
+          },
+          E.house && {
+            name: "House",
+            entity: E.house,
+            stat: "change",
+            period: "5minute",
+            scale: 12,
+            unit: "kW",
+            color: PRESET_COLOURS.house,
+          },
+          E.soc && {
+            name: "Battery",
+            entity: E.soc,
+            source: "history",
+            axis: "right",
+            unit: "%",
+            decimals: 0,
+            color: PRESET_COLOURS.battery,
+          },
+          E.soc && {
+            name: "Plan",
+            axis: "right",
+            unit: "%",
+            decimals: 0,
+            dash: "2 3",
+            color: PRESET_COLOURS.battery,
+            data: `const p = await hass.callWS({ type: "solar_energy_insights/plan" });
+return (p && p.curve || []).map(([t, v]) => [new Date(t).getTime(), v]);`,
+          },
+        ].filter(Boolean),
+      };
+    },
+    strings: (S, cfg) => {
+      const list = (S.strings || []).filter((s) => s.power);
+      if (!list.length)
+        throw new Error(
+          "The strings chart needs each string's power sensor in the settings.",
+        );
+      const per = !!cfg.per_kwp;
+      return {
+        title: per ? "Solar per string · W per kWp" : "Solar per string",
+        span: "1d",
+        start: "day",
+        height: 200,
+        axes: { left: { unit: per ? "W/kWp" : "kW", min: 0 } },
+        series: list.map((s, i) => ({
+          name: s.name,
+          entity: per ? s.power_per_kwp : s.power,
+          source: "history",
+          color: STRING_COLOURS[i % STRING_COLOURS.length],
+          ...(per ? { unit: "W/kWp", decimals: 0 } : {}),
+        })),
+      };
+    },
+    battery: (S) => {
+      const E = S.entities || {};
+      if (!E.battery_charged || !E.battery_discharged)
+        throw new Error(
+          "Battery over time needs the battery's charged and discharged counters in the settings.",
+        );
+      return {
+        title: "Battery · charged ↑ discharged ↓ · kWh",
+        span: "1y",
+        start: "month",
+        offset: "-11mo",
+        period: "month",
+        height: 170,
+        axes: { left: { unit: "kWh" } },
+        series: [
+          {
+            name: "Charged",
+            entity: E.battery_charged,
+            type: "bar",
+            color: PRESET_COLOURS.battery,
+          },
+          {
+            name: "Discharged",
+            entity: E.battery_discharged,
+            type: "bar",
+            scale: -1,
+            color: PRESET_COLOURS.out,
+          },
+        ],
+        // Round trip and full cycles, over the months shown
+        note: `const sum = (a) => (a || []).reduce((s, p) => s + Math.abs(p[1] || 0), 0);
+const c = sum(series["Charged"]), d = sum(series["Discharged"]);
+if (!(c > 0)) return "";
+const cap = parseFloat(hass.states[${JSON.stringify(
+          E.battery_capacity || "",
+        )}]?.state);
+const unit = hass.states[${JSON.stringify(
+          E.battery_capacity || "",
+        )}]?.attributes?.unit_of_measurement;
+const kwh = unit === "Wh" ? cap / 1000 : cap;
+return "Round trip " + Math.round(d / c * 100) + " % (discharged ÷ charged)"
+  + (kwh > 0 ? " · " + Math.round(d / kwh) + " full cycles" : "") + ".";`,
+      };
+    },
+  };
+  const presetConfig = (config) => {
+    const make = PRESETS[config.preset];
+    if (!make)
+      throw new Error(
+        `preset is one of ${Object.keys(PRESETS).join(", ")}, not "${
+          config.preset
+        }".`,
+      );
+    const SD = root.SolarDash;
+    const S = SD && SD.config && SD.config();
+    if (!S) return null;
+    const base = make(S, config);
+    const own = { ...config };
+    delete own.preset;
+    delete own.per_kwp;
+    return {
+      ...base,
+      ...own,
+      axes: { ...(base.axes || {}), ...(own.axes || {}) },
+    };
+  };
   class SolarChartCard extends HTMLElement {
     constructor() {
       super();
@@ -1824,9 +2012,18 @@
       this._gen = 0;
     }
     static getStubConfig() {
-      return { span: "24h", series: [{ entity: "", type: "area" }] };
+      return { preset: "power" };
     }
     setConfig(config) {
+      if (config && config.preset) {
+        this._preset = config;
+        const full = presetConfig(config);
+        if (!full) {
+          this._awaitPreset();
+          return;
+        }
+        config = full;
+      } else this._preset = null;
       const c = normalise(config);
       const changed = JSON.stringify(config) !== JSON.stringify(this._raw);
       this._raw = config;
@@ -1840,6 +2037,29 @@
         );
         this._load();
       }
+    }
+    /* A preset waits for the integration's settings, asking for them once
+       there is a connection, then builds itself. */
+    _awaitPreset() {
+      if (this._presetT) return;
+      let tries = 0;
+      const tick = () => {
+        this._presetT = null;
+        const SD = root.SolarDash;
+        if (!this._preset) return;
+        if (SD && SD.config && SD.config()) {
+          try {
+            this.setConfig(this._preset);
+          } catch (e) {
+            this._error = e.message;
+            if (this._noteEl) this._noteEl.textContent = e.message;
+          }
+          return;
+        }
+        if (SD && SD.loadConfig && this._hass) SD.loadConfig(this._hass);
+        if (++tries < 200) this._presetT = setTimeout(tick, 300);
+      };
+      this._presetT = setTimeout(tick, 0);
     }
     set hass(h) {
       const first = !this._hass;
@@ -3472,6 +3692,7 @@
     data,
     statPoints,
     normalise,
+    presetConfig,
     Card: SolarChartCard,
     FlowCard: SolarFlowCard,
   };
