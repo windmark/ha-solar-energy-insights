@@ -6,7 +6,6 @@ from datetime import timedelta
 from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
-from homeassistant import config_entries
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import (
@@ -18,6 +17,7 @@ from pytest_homeassistant_custom_component.components.recorder.common import (
 )
 
 from custom_components.solar_energy_insights import const
+from custom_components.solar_energy_insights.config_flow import suggested_entities
 from tests.common import (
     DAY,
     ENTITIES,
@@ -29,7 +29,7 @@ from tests.common import (
     setup_entry,
 )
 from tests.test_answers import evening_load
-from tests.test_config_flow import suggested
+from tests.test_config_flow import powerocean_device
 
 PREFIX = "solar_energy_insights_"
 LIMIT = "number.powerocean_charge_limit_soc"
@@ -175,15 +175,17 @@ async def test_a_limit_kept_lower_for_a_day_is_the_limit(
 
 async def test_setup_finds_powerocean_charge_limit(home: HomeAssistant) -> None:
     set_states(home)
-    limit = er.async_get(home).async_get_or_create(
-        "number", "ef_powerocean_tcpmodbus", "abc_charge_limit_soc"
+    device = powerocean_device(home, [])
+    po = er.async_get(home)
+    limit = po.async_get_or_create(
+        "number",
+        "ef_powerocean_tcpmodbus",
+        "abc_charge_limit_soc",
+        config_entry=home.config_entries.async_entries("ef_powerocean_tcpmodbus")[0],
+        device_id=device,
     )
 
-    result = await home.config_entries.flow.async_init(
-        const.DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-
-    assert suggested(result, const.CONF_CHARGE_LIMIT) == limit.entity_id
+    assert suggested_entities(home, device)[const.CONF_CHARGE_LIMIT] == limit.entity_id
 
 
 def hungry(hour: int) -> float:

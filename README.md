@@ -78,7 +78,19 @@ Or add it from within HACS:
 [![Open your Home Assistant instance and start setting up Solar Energy Insights.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=solar_energy_insights)
 
 Or **Settings › Devices & services › Add integration › Solar Energy Insights**.
-PowerOcean and Solcast entities are suggested.
+
+1. Pick your inverter's device, and whether to use Solcast and achievements.
+   A supported inverter (EcoFlow PowerOcean through EF-PowerOcean-TcpModbus) fills
+   in its sensors, and Solcast's are found where it names them.
+2. Only what wasn't found is asked for next: with a PowerOcean, usually nothing.
+   For another inverter, pick its battery, capacity and house energy sensors.
+
+Without Solcast, the battery, history and string cards work; what is forecast
+isn't shown. Turn it on or off later with **Reconfigure**.
+
+The settings are a menu of pages: prices, battery, sun and forecast, strings and
+roofs, features, and the energy counters. A field left empty turns off what it is
+for.
 
 Requires Home Assistant 2026.9, the recorder, Solcast PV Forecast and
 [EF-PowerOcean-TcpModbus](https://github.com/MaxGrmm/EF-PowerOcean-TcpModbus).

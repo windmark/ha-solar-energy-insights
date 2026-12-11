@@ -23,7 +23,14 @@ from custom_components.solar_energy_insights.dashboard import (
     string_panels_key,
 )
 from custom_components.solar_energy_insights.discovery import POWEROCEAN
-from tests.common import ENTITIES, recent, record_house, set_states, setup_entry
+from tests.common import (
+    ENTITIES,
+    open_page,
+    recent,
+    record_house,
+    set_states,
+    setup_entry,
+)
 from tests.test_answers import evening_load
 from tests.test_config_flow import suggested
 
@@ -130,7 +137,7 @@ async def test_the_options_ask_for_each_strings_panels_and_keep_them(
         home, {string_panels_key(2): 8, string_panel_w_key(2): 460}
     )
 
-    form = await home.config_entries.options.async_init(entry.entry_id)
+    form = await open_page(home, entry, "strings")
 
     assert form["data_schema"] is not None
     fields = {str(k): v for k, v in form["data_schema"].schema.items()}
@@ -200,7 +207,7 @@ def test_each_string_size_has_a_plain_explanation(n: int) -> None:
             Path(__file__).parent.parent
             / "custom_components/solar_energy_insights/translations/en.json"
         ).read_text()
-    )["options"]["step"]["init"]
+    )["options"]["step"]["strings"]
     assert (
         strings["data"][string_panels_key(n)] == f"PV{n}: number of panels (optional)"
     )
@@ -252,7 +259,7 @@ async def test_the_options_take_the_comparisons_and_keep_them(
     set_states(home)
     entry = await setup_entry(home, {})
 
-    form = await home.config_entries.options.async_init(entry.entry_id)
+    form = await open_page(home, entry, "strings")
     schema = form["data_schema"]
     assert schema is not None
     assert "comparisons" in {str(k) for k in schema.schema}

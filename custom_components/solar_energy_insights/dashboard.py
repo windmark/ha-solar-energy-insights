@@ -41,6 +41,7 @@ from .const import (
     DOMAIN,
 )
 from .discovery import STRINGS, string_power_key
+from .history import DAY_KEY, PERIOD_KEY
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -287,7 +288,12 @@ async def dashboard_config(c: InsightsCoordinator) -> dict[str, Any]:
             "battery_discharged": setting.get(CONF_BATTERY_DISCHARGED_TODAY),
         },
         # The integration's own entities, by key, so a renamed one is found.
-        "own": own_entities(c.hass, entry.entry_id),
+        "own": (own := own_entities(c.hass, entry.entry_id)),
+        # The History page's period and day, which the History cards follow.
+        "history": {
+            "period": own.get(PERIOD_KEY, f"select.{DOMAIN}_{PERIOD_KEY}"),
+            "day": own.get(DAY_KEY, f"date.{DOMAIN}_{DAY_KEY}"),
+        },
         # Kept for dashboards written before every sensor was in the settings.
         "prefix": _prefix(
             [

@@ -79,8 +79,8 @@ check("30 November so far", Math.round(r["2026-11-30"].h) === 17);
 
 // Monday evening: this week so far against last week up to the same time,
 // not against the whole of last Monday.
-hass.states["input_select.solar_history_period"] = { state: "Week" };
-hass.states["input_datetime.solar_day"] = { state: "2026-11-30" };
+hass.states["select.solar_energy_insights_history_period"] = { state: "week" };
+hass.states["date.solar_energy_insights_history_day"] = { state: "2026-11-30" };
 let week = null;
 for (let k = 0; k < 50 && !(week && week.prev); k++) {
   week = SP.view(hass, hass.states, null);
@@ -122,7 +122,7 @@ check(
 // exists, in order.
 NOW = new RealDate(2026, 2, 29, 12, 0).getTime();
 fail = false;
-hass.states["input_datetime.solar_day"] = { state: "2026-03-29" };
+hass.states["date.solar_energy_insights_history_day"] = { state: "2026-03-29" };
 const day = await SP.profile(hass, "h");
 const times = day.map(([t]) => t);
 check(

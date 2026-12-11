@@ -541,9 +541,12 @@
   const pickDay = function (d) {
     const ha = document.querySelector("home-assistant"),
       h = ha && ha.hass;
+    const SP = window.SolarPeriod;
     if (h)
-      h.callService("input_datetime", "set_datetime", {
-        entity_id: "input_datetime.solar_day",
+      h.callService("date", "set_value", {
+        entity_id: SP
+          ? SP.DAY_ENTITY
+          : "date.solar_energy_insights_history_day",
         date: d,
       });
   };
@@ -4468,8 +4471,8 @@
 
 /* ── Solar history by week, month and year (window.SolarPeriod) ─────────────────────
    For a history page that switches between Day, Week, Month and Year. The page keeps
-   its state in two helpers the user creates: input_select.solar_history_period
-   (Day, Week, Month, Year) and input_datetime.solar_day (any date in the period).
+   its state in two entities the integration makes: a select for the period
+   (Day, Week, Month, Year) and a date for any day in it.
    Day totals come from the recorder's daily statistics, a month at a time, so a week,
    a month and a year share one cache; today's row comes from the five-minute
    statistics, since the daily ones lag by up to an hour. Nothing is fetched before the integration's
@@ -4480,8 +4483,18 @@
   const VER = 2;
   if (window.SolarPeriod && window.SolarPeriod.v >= VER) return;
 
-  const PERIOD_ENTITY = "input_select.solar_history_period";
-  const DAY_ENTITY = "input_datetime.solar_day";
+  // The integration's own select and date entities, from its dashboard config
+  // (so a renamed one is followed), else the ids they are created with.
+  const historyIds = () => {
+    const S = window.SolarDash;
+    const h = (S && S.config && S.config() && S.config().history) || {};
+    return {
+      period: h.period || "select.solar_energy_insights_history_period",
+      day: h.day || "date.solar_energy_insights_history_day",
+    };
+  };
+  const periodEntity = () => historyIds().period;
+  const dayEntity = () => historyIds().day;
   const PERIODS = ["Day", "Week", "Month", "Year"];
   const TTL = 5 * 60e3; // refresh data of the running month every 5 min
   // v € saved = va not bought + ve fed in; vb € spent on the grid (with setPrices)
@@ -4530,12 +4543,17 @@
   }
 
   function periodOf(states) {
-    const s = states && states[PERIOD_ENTITY] && states[PERIOD_ENTITY].state;
+    // The entity's options are lowercase keys; the cards use Day, Week, …
+    const id = periodEntity();
+    const raw = states && states[id] && states[id].state;
+    const s = raw
+      ? raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase()
+      : "";
     return PERIODS.includes(s) ? s : "Day";
   }
   function dateOf(states) {
     const t = todayIso(),
-      s = (states && states[DAY_ENTITY] && states[DAY_ENTITY].state) || "";
+      s = (states && states[dayEntity()] && states[dayEntity()].state) || "";
     return /^\d{4}-\d\d-\d\d$/.test(s) && s <= t ? s : t;
   }
 
@@ -5735,13 +5753,13 @@
     if (!hass) return;
     const [P, d] = String(arg).split("|");
     if (P && PERIODS.includes(P) && periodOf(hass.states) !== P)
-      hass.callService("input_select", "select_option", {
-        entity_id: PERIOD_ENTITY,
-        option: P,
+      hass.callService("select", "select_option", {
+        entity_id: periodEntity(),
+        option: P.toLowerCase(),
       });
     if (d)
-      hass.callService("input_datetime", "set_datetime", {
-        entity_id: DAY_ENTITY,
+      hass.callService("date", "set_value", {
+        entity_id: dayEntity(),
         date: minS(d, todayIso()),
       });
   }
@@ -5749,8 +5767,12 @@
   window.SolarPeriod = {
     v: VER,
     PERIODS,
-    PERIOD_ENTITY,
-    DAY_ENTITY,
+    get PERIOD_ENTITY() {
+      return periodEntity();
+    },
+    get DAY_ENTITY() {
+      return dayEntity();
+    },
     get typical() {
       return TYPICAL;
     },
@@ -5768,6 +5790,8 @@
     isoWeek,
     mKey,
     ready,
+    periodOf,
+    dateOf,
     range,
     step,
     sel,

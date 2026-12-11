@@ -19,6 +19,7 @@ from tests.common import (
     DAY,
     ENTITIES,
     local,
+    open_page,
     recent,
     record_house,
     set_states,
@@ -172,6 +173,6 @@ async def test_options_suggest_the_powerocean_feed_in_cap(home: HomeAssistant) -
     )
     entry = await setup_entry(home)
 
-    result = await home.config_entries.options.async_init(entry.entry_id)
+    result = await open_page(home, entry, "forecast")
 
     assert suggested(result, const.CONF_FEED_IN_CAP) == cap.entity_id
