@@ -9,6 +9,8 @@
    - data: one place that asks the recorder. Requests made in the same moment by
      any number of charts go out as one; answers are kept until the period they
      cover can still change, and closed periods are kept for good.
+   - kept: what a card showed last, kept on the device, so a page opened again
+     draws at once and then tops up; a failed read keeps what is shown.
    - the card: reads its settings, asks for the data, draws at its own width
      (redrawn when that changes), only while on screen, and answers taps and
      hovers with a readout of every series at that moment.
@@ -19,7 +21,7 @@
    screen. */
 (function (root) {
   "use strict";
-  const VER = 4;
+  const VER = 5;
   if (root.SolarGraph && root.SolarGraph.v >= VER) return;
 
   const MIN = 60e3,
@@ -885,7 +887,52 @@
     return r;
   };
 
+  /* A series that holds each value until the next, as the mean over each `step`
+     (time-weighted, as the recorder's own means are), placed at the middle of
+     the part of its bucket that has passed: [[t, mean], …] from a to b. A bucket
+     with no number in it is a gap. */
+  const buckets = (pts, step, a, b) => {
+    const out = [];
+    if (!pts || !pts.length || !(step > 0) || !(b > a)) return out;
+    let i = 0;
+    const s0 = Math.floor(Math.max(a, pts[0][0]) / step) * step;
+    for (let s = s0; s < b; s += step) {
+      const lo = Math.max(s, a),
+        hi = Math.min(s + step, b);
+      while (i + 1 < pts.length && pts[i + 1][0] <= lo) i++;
+      let sum = 0,
+        dur = 0;
+      for (let j = i; j < pts.length && pts[j][0] < hi; j++) {
+        const from = Math.max(pts[j][0], lo),
+          to = j + 1 < pts.length ? Math.min(pts[j + 1][0], hi) : hi;
+        const v = pts[j][1];
+        if (to > from && v !== null && v !== undefined && Number.isFinite(v)) {
+          sum += v * (to - from);
+          dur += to - from;
+        }
+      }
+      if (hi > lo) out.push([(lo + hi) / 2, dur > 0 ? sum / dur : null]);
+    }
+    return out;
+  };
+
+  /* A small turning ring for "loading", as SVG that animates itself, so it works
+     in any card or popup without a stylesheet. */
+  const spinner = (o) => {
+    const k = o || {},
+      px = k.size || 16;
+    return `<svg width="${px}" height="${px}" viewBox="0 0 20 20" role="status" aria-label="Loading" style="display:block;${esc(
+      k.style || "",
+    )}"><circle cx="10" cy="10" r="8" fill="none" stroke="${esc(
+      k.track || "rgba(142,142,147,.35)",
+    )}" stroke-width="2.4"/><path d="M10 2a8 8 0 0 1 8 8" fill="none" stroke="${esc(
+      k.color || "currentColor",
+    )}" stroke-width="2.4" stroke-linecap="round"><animateTransform attributeName="transform" type="rotate" from="0 10 10" to="360 10 10" dur="0.8s" repeatCount="indefinite"/></path></svg>`;
+  };
+
   const core = {
+    buckets,
+    spinner,
     sumSteps,
     indexAt,
     parseSpan,
@@ -930,6 +977,18 @@
         },
       );
     });
+
+  /* A short, stable name for a long string, such as a card's settings. */
+  const hashOf = (str) => {
+    let h1 = 0x811c9dc5,
+      h2 = 0x01000193;
+    for (let i = 0; i < str.length; i++) {
+      const c = str.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 16777619) >>> 0;
+      h2 = Math.imul(h2 ^ c, 2246822519) >>> 0;
+    }
+    return h1.toString(36) + h2.toString(36);
+  };
 
   /* ══ data ═════════════════════════════════════════════════════════════════════ */
 
@@ -1244,6 +1303,213 @@
     return { get, convert };
   })();
 
+  /* ══ kept ═════════════════════════════════════════════════════════════════════ */
+
+  /* Answers kept in the browser's storage, by key, so a page opened again has
+     what it showed last. Small on purpose: an answer over 256 kB isn't kept,
+     and once all together pass 1.5 MB the oldest go first. A `scope` (such as
+     the day) is kept with each; an answer from another scope reads as none. */
+  const store = (() => {
+    const P = "sg1:",
+      MAX_ONE = 256e3,
+      MAX_ALL = 1.5e6;
+    const ls = () => {
+      try {
+        return root.localStorage || null;
+      } catch (e) {
+        return null;
+      }
+    };
+    const get = (key, scope) => {
+      const st = ls();
+      if (!st) return null;
+      try {
+        const e = JSON.parse(st.getItem(P + key) || "null");
+        if (!e || typeof e !== "object" || e.v === undefined) return null;
+        if (scope !== undefined && (e.scope ?? null) !== (scope ?? null))
+          return null;
+        return e;
+      } catch (x) {
+        return null;
+      }
+    };
+    const trim = (st, budget) => {
+      const all = [];
+      for (let i = 0; i < st.length; i++) {
+        const k = st.key(i);
+        if (!k || !k.startsWith(P)) continue;
+        const txt = st.getItem(k) || "";
+        let t = 0;
+        try {
+          t = JSON.parse(txt).t || 0;
+        } catch (x) {
+          t = 0;
+        }
+        all.push({ k, n: txt.length, t });
+      }
+      let total = all.reduce((a, x) => a + x.n, 0);
+      all.sort((x, y) => x.t - y.t);
+      for (const x of all) {
+        if (total <= budget) break;
+        st.removeItem(x.k);
+        total -= x.n;
+      }
+    };
+    const set = (key, v, scope) => {
+      const st = ls();
+      if (!st) return false;
+      let txt;
+      try {
+        txt = JSON.stringify({ t: Date.now(), scope: scope ?? null, v });
+      } catch (x) {
+        return false;
+      }
+      if (!txt || txt.length > MAX_ONE) return false;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          st.setItem(P + key, txt);
+          trim(st, MAX_ALL);
+          return true;
+        } catch (x) {
+          // Full: make room once, then give up quietly
+          try {
+            st.removeItem(P + key);
+            trim(st, MAX_ALL / 2);
+          } catch (y) {
+            return false;
+          }
+        }
+      }
+      return false;
+    };
+    const drop = (key) => {
+      const st = ls();
+      try {
+        if (st) st.removeItem(P + key);
+      } catch (x) {
+        /* nothing to drop */
+      }
+    };
+    return { get, set, drop };
+  })();
+
+  /* What a card shows, the way every card should get it: the last answer at
+     once (this page's, else the one kept on the device), a new one asked for
+     when it is due, and on a failure the last answer stays while it asks again
+     soon. One request per key however many cards ask.
+
+       const r = SolarGraph.data.keep(key, { every, scope, el }, fetch);
+       // r.v: the answer or undefined; r.fresh: asked for on this page;
+       // r.loading: a request is out; r.error: why the last one failed.
+
+     `fetch(last)` returns the new answer (or a promise of it); `last` is the
+     answer shown, for a fetch that only tops up. `el` is redrawn (its
+     requestUpdate, or itself if a function) when an answer comes and when the
+     next one is due. `scope`, such as the day, keeps answers apart: one from
+     another scope is not shown. `every` is how old an answer may get (default
+     5 min), `retry` how soon a failed one is asked again (20 s). `persist:
+     false` keeps it on this page only. */
+  const keep = (() => {
+    const mem = new Map();
+    const wake = (e) => {
+      const w = [...e.waiters];
+      e.waiters.clear();
+      w.forEach((f) => {
+        try {
+          if (typeof f === "function") f();
+          else if (f && f.requestUpdate) f.requestUpdate("_config");
+        } catch (x) {
+          /* a card gone from the page */
+        }
+      });
+    };
+    const later = (e, at) => {
+      if (e.timer && e.timerAt <= at) return;
+      clearTimeout(e.timer);
+      e.timerAt = at;
+      e.timer = setTimeout(
+        () => {
+          e.timer = null;
+          wake(e);
+        },
+        Math.max(1000, at - Date.now()),
+      );
+    };
+    return (key, opts, fetch) => {
+      const o = opts || {};
+      const scope = o.scope === undefined ? null : o.scope;
+      const every = o.every === undefined ? 5 * MIN : o.every;
+      const retry = o.retry === undefined ? 20e3 : o.retry;
+      const persist = o.persist !== false;
+      let e = mem.get(key);
+      if (e && e.scope !== scope) {
+        clearTimeout(e.timer);
+        mem.delete(key);
+        e = null;
+      }
+      if (!e) {
+        e = {
+          v: undefined,
+          t: 0,
+          scope,
+          fresh: false,
+          p: null,
+          err: null,
+          failed: 0,
+          waiters: new Set(),
+          timer: null,
+          timerAt: 0,
+        };
+        const kept = persist ? store.get(key, scope) : null;
+        if (kept) {
+          e.v = kept.v;
+          e.t = kept.t;
+        }
+        mem.set(key, e);
+      }
+      const now = Date.now();
+      const due = !e.fresh || now - e.t >= every;
+      const may = !e.failed || now - e.failed >= retry;
+      if (due && may && !e.p && fetch) {
+        e.p = Promise.resolve()
+          .then(() => fetch(e.v, e))
+          .then(
+            (v) => {
+              if (mem.get(key) !== e) return;
+              e.v = v;
+              e.t = Date.now();
+              e.fresh = true;
+              e.err = null;
+              e.failed = 0;
+              if (persist && v !== undefined) store.set(key, v, scope);
+            },
+            (err) => {
+              if (mem.get(key) !== e) return;
+              e.err =
+                (err && (err.message || err.code)) || String(err || "failed");
+              e.failed = Date.now();
+            },
+          )
+          .finally(() => {
+            e.p = null;
+            wake(e);
+          });
+      }
+      if (o.el) {
+        e.waiters.add(o.el);
+        // Redrawn when the next answer is due, or a failed one may be asked again
+        if (!e.p) later(e, e.failed ? e.failed + retry : e.t + every);
+      }
+      return {
+        v: e.v,
+        t: e.t,
+        fresh: e.fresh,
+        loading: !!e.p,
+        error: e.err,
+      };
+    };
+  })();
+
   /* One series' points [[t, v], …] from the recorder: the mean (lines, areas) or
      the change per bucket (bars), placed at the bucket's middle. */
   const statPoints = async (hass, se, a, b, period) => {
@@ -1414,12 +1680,39 @@
               i + 1
             }: source is statistics or history, not "${source}".`,
           );
+        // Raw history is drawn as 5-minute means unless `aggregate: raw` (or
+        // another span) is asked for: the detail of the inverter's own app.
+        const rawAsked = s.aggregate === "raw" || s.aggregate === false;
+        const agg =
+          source !== "history" || s.data || rawAsked
+            ? null
+            : s.aggregate === undefined
+              ? 5 * MIN
+              : parseSpan(String(s.aggregate))
+                ? addSpan(0, parseSpan(String(s.aggregate)))
+                : null;
+        if (
+          s.aggregate !== undefined &&
+          source === "history" &&
+          !s.data &&
+          !rawAsked &&
+          !agg
+        )
+          throw new Error(
+            `Series ${i + 1}: aggregate is raw or a span such as 5min, not "${
+              s.aggregate
+            }".`,
+          );
         return {
           ...s,
           source,
-          // A sensor holds its value until it changes: raw history is drawn in steps.
+          aggregate: agg,
+          // A sensor holds its value until it changes: raw history is drawn in
+          // steps; its means as a line.
           step:
-            s.step === undefined ? source === "history" && !s.data : !!s.step,
+            s.step === undefined
+              ? source === "history" && !s.data && !agg
+              : !!s.step,
           entities: s.entity
             ? Array.isArray(s.entity)
               ? s.entity
@@ -1502,6 +1795,7 @@
     .title{font-size:15px;font-weight:600}
     .value{margin-left:auto;font-size:15px;font-weight:600;white-space:nowrap}
     .plot{position:relative;touch-action:pan-y;-webkit-tap-highlight-color:transparent;user-select:none}
+    .spin{position:absolute;top:2px;right:2px;pointer-events:none;color:var(--secondary-text-color,#8e8e93);z-index:1}
     .msg{display:flex;align-items:center;justify-content:center;font-size:13px;color:var(--secondary-text-color,#8e8e93);text-align:center;padding:0 12px}
     .tip{position:absolute;top:0;pointer-events:none;background:var(--sei-chart-tip,rgba(44,44,46,.96));color:var(--primary-text-color,#fff);border-radius:10px;padding:7px 9px;font-size:12px;line-height:1.45;white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,.35);z-index:2}
     .tip b{font-weight:600}
@@ -1563,14 +1857,23 @@
         const got = this._pts[i];
         if (!got || !got.live || se.source !== "history") return;
         const p = liveValue(h, se);
-        const last = got.pts[got.pts.length - 1];
+        const list = got.raw || got.pts;
+        const last = list[list.length - 1];
         if (
           p &&
           p[0] &&
           (!last || p[0] > last[0]) &&
           !(p[1] === null && last && last[1] === null)
         ) {
-          got.pts.push(p);
+          list.push(p);
+          // Means: the bucket under way again, from its states so far
+          if (got.raw && this._window)
+            got.pts = buckets(
+              got.raw,
+              se.aggregate,
+              this._window[0],
+              Math.min(this._window[1], Date.now()),
+            );
           moved = true;
         }
       });
@@ -1745,6 +2048,24 @@
       const now = clock();
       const [a, b] = windowOf(c, now);
       this._window = [a, b];
+      // Nothing drawn yet: what this chart showed last on this device, while
+      // the recorder answers; only if it overlaps the window now shown.
+      const devKey = "chart:" + hashOf(JSON.stringify(this._raw || {}));
+      if (!this._pts) {
+        const k = store.get(devKey);
+        if (
+          k &&
+          k.v &&
+          Array.isArray(k.v.pts) &&
+          k.v.pts.length === c.series.length &&
+          k.v.b >= a
+        ) {
+          this._pts = k.v.pts;
+          this._kept = true;
+        }
+      }
+      this._loading = true;
+      this._paint();
       let next = Infinity;
       // Functions and history are asked again on this clock (history only for
       // what's new); statistics when theirs change.
@@ -1810,7 +2131,14 @@
               // Older than the recorder keeps states for: its statistics instead.
               if (raw.some((p) => p[1] !== null) || a > now - 2 * DAY) {
                 next = Math.min(next, now + every);
-                return { pts: raw, period: null, live: b >= now };
+                const live = b >= now;
+                if (!se.aggregate) return { pts: raw, period: null, live };
+                return {
+                  pts: buckets(raw, se.aggregate, a, Math.min(b, Date.now())),
+                  raw,
+                  period: null,
+                  live,
+                };
               }
             }
             const period = this._period(se, a, b);
@@ -1820,7 +2148,14 @@
         );
         if (gen !== this._gen) return;
         this._pts = pts;
+        this._kept = false;
         this._error = null;
+        // Kept on the device without the raw states: the means are enough to draw
+        store.set(devKey, {
+          a,
+          b,
+          pts: pts.map((x) => ({ pts: x.pts, period: x.period })),
+        });
         // A line of text under the chart, from its series' points by name
         this._note = "";
         if (c.noteFn) {
@@ -1843,6 +2178,7 @@
           (e && (e.message || e.code)) || "The recorder didn't answer.";
         next = Date.now() + 30e3;
       }
+      if (gen === this._gen) this._loading = false;
       // Functions are asked again on a clock; statistics when theirs change.
       if (c.rowsFn || c.series.some((s) => s.fn))
         next = Math.min(next, Date.now() + every);
@@ -1932,12 +2268,17 @@
       this._paintHead();
       const W = this._width || this._plotEl.clientWidth || 0;
       if (!W) return;
+      // Loading what isn't on screen yet: a ring in the corner, not over the lines
+      const spin =
+        this._loading && (this._kept || !this._pts)
+          ? `<div class="spin">${spinner({ size: 14 })}</div>`
+          : "";
       if (!this._pts) {
         // Nothing drawn: no readouts or taps on what was there before
         this._L = this._M = null;
         this._plotEl.innerHTML = `<div class="msg" style="height:${H}px">${esc(
           this._error || "Loading…",
-        )}</div>`;
+        )}</div>${spin}`;
         if (this._noteEl) this._noteEl.textContent = "";
         return;
       }
@@ -1950,7 +2291,7 @@
         this._L = this._M = null;
         this._plotEl.innerHTML = `<div class="msg" style="height:${H}px">${esc(
           c.empty || "Nothing recorded for this time yet.",
-        )}</div>`;
+        )}</div>${spin}`;
       } else {
         const L = layout(model, W, H);
         // A readout showing (a tap on a live chart) is shown again over the
@@ -1961,7 +2302,8 @@
         this._M = model;
         this._plotEl.innerHTML =
           draw(model, L) +
-          `<div class="cross" hidden></div><div class="tip" hidden></div>`;
+          `<div class="cross" hidden></div><div class="tip" hidden></div>` +
+          spin;
         if (showing) {
           const last = this._lastRead;
           this._read(showing);
@@ -2750,6 +3092,8 @@
   Object.assign(core, { coverage, coverageSvg, calendarSvg, heatSvg });
 
   data.history = history.get;
+  data.keep = keep;
+  data.store = store;
   root.SolarGraph = {
     v: VER,
     core,

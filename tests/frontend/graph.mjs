@@ -776,7 +776,7 @@ assert.ok(
   "a state that isn't a number is a gap",
 );
 
-// a raw series: drawn in steps, added up, taking new states as they come
+// a raw series, asked for as such: drawn in steps, added up, taking new states as they come
 const live = new G.Card();
 live.connectedCallback();
 live.setConfig({
@@ -785,6 +785,7 @@ live.setConfig({
     {
       entity: ["sensor.p1", "sensor.p2"],
       source: "history",
+      aggregate: "raw",
       name: "Both",
       type: "area",
     },
@@ -1352,7 +1353,7 @@ nc.disconnectedCallback();
   lv.connectedCallback();
   lv.setConfig({
     span: "2h",
-    series: [{ entity: "sensor.p1", source: "history" }],
+    series: [{ entity: "sensor.p1", source: "history", aggregate: "raw" }],
   });
   lv.hass = hh;
   await tick();
@@ -1488,6 +1489,155 @@ nc.disconnectedCallback();
   await f3._update();
   assert.ok(f3._F && !f3._msg, "the diagram stays after a failed refresh");
   f3.disconnectedCallback();
+}
+
+// ── 5-minute means, kept on the device, a ring while loading ──────────────────
+{
+  // A held value, as the time-weighted mean per bucket
+  const M = 60e3;
+  const b5 = C.buckets(
+    [
+      [0, 1],
+      [2.5 * M, 3],
+      [7 * M, null],
+      [8 * M, 2],
+    ],
+    5 * M,
+    0,
+    12 * M,
+  );
+  assert.deepEqual(
+    b5.map((p) => p[1]),
+    [2, 2.5, 2],
+    "half at 1 and half at 3 is 2; a gap doesn't count",
+  );
+  assert.deepEqual(
+    b5.map((p) => p[0]),
+    [2.5 * M, 7.5 * M, 11 * M],
+    "at each bucket's middle; the one under way at the middle of what passed",
+  );
+  assert.deepEqual(C.buckets([[0, null]], 5 * M, 0, 5 * M), [[2.5 * M, null]]);
+  assert.ok(
+    C.spinner().includes("animateTransform"),
+    "the ring turns by itself",
+  );
+
+  // Raw history is drawn as 5-minute means by default
+  const agg = new G.Card();
+  agg.connectedCallback();
+  agg.setConfig({
+    span: "2h",
+    series: [{ entity: "sensor.p1", source: "history", type: "line" }],
+  });
+  agg.hass = hh;
+  await tick();
+  await tick();
+  assert.ok(
+    agg._pts[0].raw,
+    "the states are kept to top up the bucket under way",
+  );
+  assert.ok(
+    agg._pts[0].pts.every((p, i, a) => !i || p[0] - a[i - 1][0] <= 5 * M),
+    "one point per 5 minutes",
+  );
+  assert.ok(
+    !/H[\d.]+V/.test(agg._plotEl.innerHTML),
+    "means are a line, not steps",
+  );
+  assert.throws(
+    () =>
+      agg.setConfig({
+        span: "2h",
+        series: [
+          { entity: "sensor.p1", source: "history", aggregate: "often" },
+        ],
+      }),
+    /aggregate is raw or a span/,
+  );
+
+  // keep: the last answer at once, then the new one; a failure keeps it
+  const mem = {};
+  globalThis.localStorage = {
+    get length() {
+      return Object.keys(mem).length;
+    },
+    key: (i) => Object.keys(mem)[i],
+    getItem: (k) => (k in mem ? mem[k] : null),
+    setItem: (k, v) => (mem[k] = String(v)),
+    removeItem: (k) => delete mem[k],
+  };
+  win.localStorage = globalThis.localStorage;
+  const K = G.data.keep;
+  let woke = 0;
+  let r = K("t1", { scope: "d1", el: () => woke++ }, async () => [1, 2]);
+  assert.equal(r.v, undefined, "nothing at first");
+  assert.ok(r.loading);
+  await tick();
+  r = K("t1", { scope: "d1" }, async () => [9]);
+  assert.deepEqual(
+    r.v,
+    [1, 2],
+    "the answer, and not asked again before it's due",
+  );
+  assert.ok(r.fresh && !r.loading);
+  assert.equal(woke, 1, "the card is redrawn when the answer comes");
+  assert.ok(G.data.store.get("t1", "d1"), "kept on the device");
+  assert.equal(G.data.store.get("t1", "d2"), null, "another day reads as none");
+  r = K("t1", { scope: "d1", every: 0 }, async () => {
+    throw new Error("offline");
+  });
+  await tick();
+  r = K("t1", { scope: "d1", every: 0, retry: 1e9 }, async () => [7]);
+  assert.deepEqual(r.v, [1, 2], "a failed read keeps what is shown");
+  assert.equal(r.error, "offline");
+  assert.ok(!r.loading, "and isn't asked again before the retry");
+
+  // A chart draws what it showed last at once, with a ring until the answer
+  const cfg = {
+    span: "2h",
+    series: [{ entity: "sensor.p1", source: "history", type: "line" }],
+  };
+  const first = new G.Card();
+  first.connectedCallback();
+  first.setConfig(cfg);
+  first.hass = hh;
+  await tick();
+  await tick();
+  assert.ok(
+    Object.keys(mem).some((k) => k.startsWith("sg1:chart:")),
+    "kept",
+  );
+  let answer;
+  const slowH = {
+    ...hh,
+    callWS: (q) =>
+      q.type === "history/history_during_period"
+        ? new Promise((res) => (answer = () => res({})))
+        : hh.callWS(q),
+  };
+  const second = new G.Card();
+  second.connectedCallback();
+  second.setConfig({ ...cfg, title: "again" });
+  second._raw = first._raw;
+  second._pts = null;
+  second._width = 360;
+  second.hass = slowH;
+  // Before anything is answered (even from this page's own memory)
+  assert.ok(
+    second._pts && second._kept,
+    "drawn from the device before the answer",
+  );
+  second._paintNow();
+  assert.ok(second._plotEl.innerHTML.startsWith("<svg"), "as a chart");
+  assert.ok(second._plotEl.innerHTML.includes('class="spin"'), "with a ring");
+  if (answer) answer();
+  await tick();
+  await tick();
+  assert.ok(!second._kept, "then this page's answer");
+  assert.ok(
+    !second._plotEl.innerHTML.includes('class="spin"'),
+    "no ring once answered",
+  );
 }
 
 console.log("ok");
