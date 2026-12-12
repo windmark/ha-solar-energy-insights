@@ -116,6 +116,8 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         self.heavy_share = HEAVY_SHARE
         # What the recorder can't give back: morning forecasts and our own answers.
         self.memory = MemoryStore(hass, entry.entry_id)
+        # Set while a setting entity saves its option, so it doesn't reload.
+        self.quiet_options = False
         self.correction = Correction.none()
         # On top of it, for the weather Solcast misses.
         self.sky = Sky.none()

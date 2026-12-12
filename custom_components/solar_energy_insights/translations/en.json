@@ -636,6 +636,20 @@
       "history_day": {
         "name": "History day"
       }
+    },
+    "number": {
+      "electricity_price": {
+        "name": "Electricity price"
+      },
+      "feed_in_tariff": {
+        "name": "Feed-in tariff"
+      },
+      "battery_offer_kwh": {
+        "name": "Battery offer size"
+      },
+      "battery_offer_price": {
+        "name": "Battery offer price"
+      }
     }
   },
   "services": {

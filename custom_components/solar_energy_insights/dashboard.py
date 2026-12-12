@@ -296,11 +296,18 @@ async def dashboard_config(c: InsightsCoordinator) -> dict[str, Any]:
         # The integration's own entities, by key, so a renamed one is found.
         "own": (own := own_entities(c.hass, entry.entry_id)),
         # Prices in ct/kWh: an entity's state when one is set, else the number.
+        # The settings' entity when one is chosen, else the integration's own,
+        # whose history the History page prices each day with.
         "prices": {
-            "buy": setting.get(CONF_PRICE_ENTITY),
-            "sell": setting.get(CONF_FEED_IN_ENTITY),
+            "buy": setting.get(CONF_PRICE_ENTITY) or own.get("electricity_price"),
+            "sell": setting.get(CONF_FEED_IN_ENTITY) or own.get("feed_in_tariff"),
             "buy_ct": setting.get(CONF_PRICE, DEFAULT_PRICE_CT),
             "sell_ct": setting.get(CONF_FEED_IN, DEFAULT_FEED_IN_CT),
+        },
+        # A battery offer to judge, changed from a dashboard.
+        "offer": {
+            "kwh": own.get("battery_offer_kwh"),
+            "price": own.get("battery_offer_price"),
         },
         # The History page's period and day, which the History cards follow.
         "history": {
