@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.53.0] - 2026-12-12
+
 ### Added
 
 - Four cards that began as dashboard tiles, in full: Power (the last and next hours,
