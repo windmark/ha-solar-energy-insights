@@ -6659,7 +6659,7 @@
     ],
     labels: {
       offers:
-        "Offers: a list of kwh and price (each a number or an entity), modules: 2 for two of it",
+        "Offers: a list of kwh and price (each a number or an entity), modules: 2 for two of it (empty: the integration's battery offer)",
       highlight: "The size to judge, kWh or an entity (empty: the first offer)",
       min_soc: "The extra battery's lowest level",
       max_kw: "Its most power in or out",
@@ -6721,7 +6721,16 @@
       };
       const price = ct(P.buy, P.buy_ct ?? 30),
         feedIn = ct(P.sell, P.sell_ct ?? 8);
-      const offersIn = Array.isArray(cfg.offers) ? cfg.offers : [];
+      // Without offers in the card, the integration's battery offer, once and twice
+      const own = S.offer || {};
+      const offersIn = Array.isArray(cfg.offers)
+        ? cfg.offers
+        : own.kwh
+          ? [
+              { kwh: own.kwh, price: own.price },
+              { kwh: own.kwh, price: own.price, modules: 2 },
+            ]
+          : [];
       const offers = offersIn
         .map((o) => {
           const m = Math.max(1, Math.round(+o.modules || 1));
@@ -6730,13 +6739,15 @@
           return Number.isFinite(kwh) && kwh > 0
             ? {
                 x: Math.round(kwh * m * 10) / 10,
-                cost: Number.isFinite(eur) ? eur * m : null,
+                cost: Number.isFinite(eur) && eur > 0 ? eur * m : null,
                 one: m === 1,
                 unit: [kwh, eur],
                 tap:
                   typeof o.price === "string" && o.price.includes(".")
                     ? o.price
-                    : null,
+                    : typeof o.kwh === "string" && o.kwh.includes(".")
+                      ? o.kwh
+                      : null,
               }
             : null;
         })
@@ -6757,7 +6768,7 @@
             { x: 10, cost: null },
           ];
       // Every combination of up to two single offers, for the curve
-      const singles = offers.filter((o) => o.one && Number.isFinite(o.unit[1]));
+      const singles = offers.filter((o) => o.one && o.unit[1] > 0);
       const COMBOS = [];
       singles.forEach((a, i) =>
         singles
@@ -8598,10 +8609,25 @@
      the oldest known value counts; with no record at all, the current state, else
      the default. The recorder keeps a helper's history only for its purge window, so
      prices from earlier need statistics (a sensor with a state_class). */
-  let PRICES = null;
+  let SET_PRICES = null;
   const setPrices = (p) => {
-    PRICES = p && (p.buy || p.sell) ? { ...p } : null;
+    SET_PRICES = p && (p.buy || p.sell) ? { ...p } : null;
     C.pr = {};
+  };
+  // Without setPrices, the prices in the integration's settings: its own price
+  // entities unless others are chosen there.
+  const prices = () => {
+    if (SET_PRICES) return SET_PRICES;
+    const SDk = typeof window !== "undefined" && window.SolarDash;
+    const p = SDk && SDk.config && (SDk.config() || {}).prices;
+    return p && (p.buy || p.sell)
+      ? {
+          buy: p.buy,
+          sell: p.sell,
+          buyDefault: p.buy_ct,
+          sellDefault: p.sell_ct,
+        }
+      : null;
   };
   function priceTrack(hass, id) {
     C.pr = C.pr || {};
@@ -8685,9 +8711,22 @@
   }
   /** A day row with its € figures at that day's prices (unchanged without setPrices). */
   function valueOf(hass, d, r) {
+    const PRICES = prices();
     if (!PRICES || !r) return r;
-    const buy = (priceOn(hass, PRICES.buy, d, PRICES.buyDefault) || 0) / 100,
-      sell = (priceOn(hass, PRICES.sell, d, PRICES.sellDefault) || 0) / 100;
+    // Entities in ct/kWh, or in a currency per kWh
+    const per = (id) => {
+      const u = String(
+        (id && hass && hass.states[id]?.attributes?.unit_of_measurement) ||
+          "ct",
+      ).toLowerCase();
+      return /^(ct|c\/|cent)/.test(u) ? 100 : 1;
+    };
+    const at = (id, ct) => {
+      const v = priceOn(hass, id, d, null);
+      return v === null || v === undefined ? (ct || 0) / 100 : v / per(id);
+    };
+    const buy = at(PRICES.buy, PRICES.buyDefault),
+      sell = at(PRICES.sell, PRICES.sellDefault);
     const own = Math.max((r.h || 0) - (r.i || 0), 0);
     const va = own * buy,
       ve = (r.e || 0) * sell;
@@ -8707,7 +8746,7 @@
     });
     if (kind === "rows" && t >= start && t < end)
       out[t] = patchToday(out[t], states);
-    if (kind === "rows" && PRICES)
+    if (kind === "rows" && prices())
       Object.keys(out).forEach((d) => {
         out[d] = valueOf(hass, d, out[d]);
       });
@@ -8736,6 +8775,7 @@
     }
     const out = assemble(kind, start, end, hass);
     // Prices still loading: the € figures use the current price until they arrive
+    const PRICES = prices();
     if (
       el &&
       kind === "rows" &&
