@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.55.0] - 2026-12-12
+
 ### Changed
 
 - While a price or feed-in sensor is chosen in the settings, the integration's own
