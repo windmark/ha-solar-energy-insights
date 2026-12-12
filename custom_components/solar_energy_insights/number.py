@@ -6,7 +6,9 @@ from typing import TYPE_CHECKING
 
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.const import EntityCategory
+from homeassistant.helpers import entity_registry as er
 
+from .const import DOMAIN
 from .history import device_info
 from .settings import SETTINGS, Setting
 
@@ -22,7 +24,19 @@ async def async_setup_entry(
     entry: InsightsConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    async_add_entities(SettingNumber(hass, entry, s) for s in SETTINGS)
+    # A price read from a sensor chosen in the settings has no entity of its
+    # own, so no unused number is shown; one left from before goes.
+    registry = er.async_get(hass)
+    shown = []
+    for s in SETTINGS:
+        if s.instead and entry.options.get(s.instead):
+            if old := registry.async_get_entity_id(
+                "number", DOMAIN, f"{entry.entry_id}_{s.key}"
+            ):
+                registry.async_remove(old)
+        else:
+            shown.append(SettingNumber(hass, entry, s))
+    async_add_entities(shown)
 
 
 class SettingNumber(NumberEntity):

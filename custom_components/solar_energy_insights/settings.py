@@ -11,7 +11,9 @@ from dataclasses import dataclass
 
 from .const import (
     CONF_FEED_IN,
+    CONF_FEED_IN_ENTITY,
     CONF_PRICE,
+    CONF_PRICE_ENTITY,
     DEFAULT_FEED_IN_CT,
     DEFAULT_PRICE_CT,
 )
@@ -30,11 +32,31 @@ class Setting:
     low: float
     high: float
     step: float
+    # A sensor chosen in the settings that takes its place: then not shown.
+    instead: str | None = None
 
 
 SETTINGS = (
-    Setting("electricity_price", CONF_PRICE, DEFAULT_PRICE_CT, "ct/kWh", 0, 200, 0.01),
-    Setting("feed_in_tariff", CONF_FEED_IN, DEFAULT_FEED_IN_CT, "ct/kWh", 0, 100, 0.01),
+    Setting(
+        "electricity_price",
+        CONF_PRICE,
+        DEFAULT_PRICE_CT,
+        "ct/kWh",
+        0,
+        200,
+        0.01,
+        CONF_PRICE_ENTITY,
+    ),
+    Setting(
+        "feed_in_tariff",
+        CONF_FEED_IN,
+        DEFAULT_FEED_IN_CT,
+        "ct/kWh",
+        0,
+        100,
+        0.01,
+        CONF_FEED_IN_ENTITY,
+    ),
     Setting(
         "battery_offer_kwh", CONF_OFFER_KWH, DEFAULT_OFFER_KWH, "kWh", 0.5, 100, 0.5
     ),

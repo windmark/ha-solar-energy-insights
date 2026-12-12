@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- While a price or feed-in sensor is chosen in the settings, the integration's own
+  Electricity price or Feed-in tariff entity isn't there, so no unused number is shown.
+
 ## [0.54.0] - 2026-12-12
 
 ### Added

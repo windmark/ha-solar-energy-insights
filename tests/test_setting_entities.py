@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import pytest
 from homeassistant.core import HomeAssistant, State
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
 from custom_components.solar_energy_insights.const import (
     CONF_FEED_IN,
+    CONF_FEED_IN_ENTITY,
     CONF_PRICE,
     CONF_PRICE_ENTITY,
 )
@@ -110,3 +112,26 @@ async def test_a_chosen_price_entity_comes_first(
     assert config["prices"]["buy"] == "sensor.tariff"
     assert config["prices"]["sell"] == FEED_IN
     assert entry.runtime_data.price == 0.41
+    assert home.states.get(PRICE) is None, "no unused price entity"
+    assert home.states.get(FEED_IN) is not None
+
+
+async def test_choosing_a_sensor_later_removes_the_entity(home: HomeAssistant) -> None:
+    set_states(home)
+    home.states.async_set("sensor.feed_in", "7.59", {"unit_of_measurement": "ct/kWh"})
+    entry = await setup_entry(home)
+    assert home.states.get(FEED_IN) is not None
+
+    home.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_FEED_IN_ENTITY: "sensor.feed_in"}
+    )
+    await home.async_block_till_done(wait_background_tasks=True)
+
+    assert home.states.get(FEED_IN) is None
+    assert (
+        er.async_get(home).async_get_entity_id(
+            "number", "solar_energy_insights", f"{entry.entry_id}_feed_in_tariff"
+        )
+        is None
+    )
+    assert entry.runtime_data.feed_in == pytest.approx(0.0759)
