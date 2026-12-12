@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- The zoomable popups of Power and Solar today showed today's power a thousand times too
+  small for sensors in W.
+
 ## [0.55.0] - 2026-12-12
 
 ### Changed

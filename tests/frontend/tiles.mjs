@@ -274,6 +274,20 @@ const stats = (q) => {
   }
   return out;
 };
+// Every state since midnight, in the sensors' own unit (W): one each 5 minutes.
+const historyRows = (q) => {
+  const a = new RealDate(q.start_time).getTime(),
+    b = new RealDate(q.end_time).getTime();
+  const out = {};
+  for (const id of q.entity_ids) {
+    const v = parseFloat(states[id]?.state);
+    if (!Number.isFinite(v)) continue;
+    out[id] = [];
+    for (let t = a; t <= b; t += 300e3)
+      out[id].push({ s: String(v), lu: t / 1000 });
+  }
+  return out;
+};
 const hass = {
   states,
   config: { currency: "EUR" },
@@ -296,7 +310,7 @@ const hass = {
         : q.type === "recorder/statistics_during_period"
           ? stats(q)
           : q.type === "history/history_during_period"
-            ? {}
+            ? historyRows(q)
             : {},
 };
 const settle = () => new Promise((r) => setTimeout(r, 5));
@@ -481,6 +495,24 @@ check(
     "solar today: the zoomable per-string chart",
     popups.some((p) => p.id === "sei-solar-pop" && !p.removed),
   );
+  // Today's states come from the history in W, shown in kW: tap ten minutes ago
+  const pop = popups.find((p) => p.id === "sei-solar-pop" && !p.removed);
+  for (let k = 0; k < 10; k++) await settle();
+  const chart = pop.querySelector(".zp-chart");
+  const v0 = NOW - 3 * 3600e3,
+    v1 = NOW + (3 * 3600e3 * 3) / 17;
+  const x = 40 + ((NOW - 600e3 - v0) / (v1 - v0)) * (600 - 48);
+  chart.listeners.pointerdown.forEach((f) => f({ pointerId: 1, clientX: x }));
+  chart.listeners.pointerup.forEach((f) => f({ pointerId: 1, clientX: x }));
+  const line = pop.querySelector(".zp-info").innerHTML;
+  check(
+    "solar today: the popup's strings today in kW",
+    line.includes("5.20 kW") &&
+      line.includes("PV1 3.10") &&
+      line.includes("PV2 2.10"),
+    line,
+  );
+  pop.remove();
 }
 
 // ── Battery over time ─────────────────────────────────────────────────────
