@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.56.0] - 2026-12-12
+
 ### Fixed
 
 - The zoomable popups of Power and Solar today showed today's power a thousand times too
