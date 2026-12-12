@@ -4310,10 +4310,6 @@
     const u = s.attributes?.unit_of_measurement || "";
     return /^W(h)?$/.test(u) ? v / 1000 : /^MW(h)?$/.test(u) ? v * 1000 : v;
   };
-  const factorOf = (states, id) => {
-    const u = states[id]?.attributes?.unit_of_measurement || "";
-    return /^W(h)?$/.test(u) ? 1 / 1000 : /^MW(h)?$/.test(u) ? 1000 : 1;
-  };
   const segmented = (items, current, attr, C) =>
     `<div style="display:flex;gap:2px;background:var(--secondary-background-color, #111);border:1px solid ${
       C.track
@@ -4774,15 +4770,14 @@
         units: { power: "kW" },
       }),
       rawFrom < now && SG?.data?.history
-        ? SG.data.history(hass, list, rawFrom, now)
+        ? SG.data.history(hass, list, rawFrom, now, { power: "kW" })
         : {},
     ]);
     const out = {};
+    // Both come in kW already: the recorder's means by `units`, the history
+    // converted by SolarGraph.
     Object.entries(ids).forEach(([k, id]) => {
       if (!id) return;
-      const f = id.startsWith("sensor.") ? factorOf(hass.states, id) : 1;
-      const pct =
-        (hass.states[id]?.attributes?.unit_of_measurement || "") === "%";
       out[k] = [
         ...(r?.[id] || [])
           .filter((x) => x.mean !== null && x.mean !== undefined)
@@ -4790,7 +4785,7 @@
           .filter((p) => p[0] < rawFrom),
         ...(raw?.[id] || [])
           .filter((p) => p[1] !== null && Number.isFinite(+p[1]))
-          .map(([t, v]) => [t, pct ? +v : +v * f]),
+          .map(([t, v]) => [t, +v]),
       ];
     });
     return out;
