@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.54.0] - 2026-12-12
+
 ### Added
 
 - The prices and a battery offer are entities of the integration (Electricity price,
