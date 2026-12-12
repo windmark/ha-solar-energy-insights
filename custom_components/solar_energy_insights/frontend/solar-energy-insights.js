@@ -2814,18 +2814,21 @@
       const t0 = times[0],
         t1 = times[times.length - 1];
       if (!(t1 > t0)) return "";
-      const Wd = 340,
-        H = 120,
-        T = 6,
-        B = 16;
-      const x = (t) => ((t - t0) / (t1 - t0)) * Wd;
+      const rows = cv.levels,
+        each = n.each;
+      const Wd = widthOf(el),
+        H = 150,
+        L = 2,
+        R = 2,
+        T = 8,
+        B = 22;
+      const x = (t) => L + ((t - t0) / (t1 - t0)) * (Wd - L - R);
       const y = (p) => T + ((100 - p) / 100) * (H - T - B);
       const f1 = (v) => v.toFixed(1);
       const path = (row) =>
         row
           .map((p, k) => `${k ? "L" : "M"}${f1(x(times[k]))} ${f1(y(p))}`)
           .join(" ");
-      const each = n.each;
       // The typical and heavy night stand out as far as the card shows them.
       const typicalK = COLS.includes("typical")
         ? each.findIndex((o) => o.days_ago === n.typical?.days_ago)
@@ -2833,13 +2836,37 @@
       const heavyK = COLS.includes("heavy")
         ? each.findIndex((o) => o.days_ago === n.heavy?.days_ago)
         : -1;
+      // The reserve: where the nights that ran short stopped
+      const failed = rows.filter((_, k) => each[k] && !each[k].lasts);
+      const floor = failed.length
+        ? Math.min(...failed.map((r) => Math.min(...r)))
+        : null;
+      const sunset = new Date(plan.sunset).getTime();
       const g = [0, 50, 100].map(
         (p) =>
-          `<line x1="0" y1="${f1(y(p))}" x2="${Wd}" y2="${f1(y(p))}" stroke="${
-            C.track
-          }"/>`,
+          `<line x1="${L}" y1="${f1(y(p))}" x2="${Wd - R}" y2="${f1(
+            y(p),
+          )}" stroke="${C.track}"/>`,
       );
-      cv.levels.forEach((r, k) => {
+      if (sunset > t0 && sunset < t1)
+        g.push(
+          `<line x1="${f1(x(sunset))}" y1="${T}" x2="${f1(x(sunset))}" y2="${
+            H - B
+          }" stroke="${C.faint}" stroke-dasharray="2 3"/>`,
+          `<text x="${f1(x(sunset) + 4)}" y="${T + 11}" fill="${
+            C.muted
+          }" font-size="11">sunset</text>`,
+        );
+      if (floor !== null)
+        g.push(
+          `<line x1="${L}" y1="${f1(y(floor))}" x2="${Wd - R}" y2="${f1(
+            y(floor),
+          )}" stroke="${C.bad}" stroke-opacity=".7" stroke-dasharray="4 3"/>`,
+          `<text x="${L + 2}" y="${f1(y(floor) - 4)}" fill="${
+            C.bad
+          }" font-size="11">reserve</text>`,
+        );
+      rows.forEach((r, k) => {
         if (k !== typicalK && k !== heavyK)
           g.push(
             `<path d="${path(r)}" fill="none" stroke="${
@@ -2849,36 +2876,76 @@
       });
       if (heavyK >= 0)
         g.push(
-          `<path d="${path(cv.levels[heavyK])}" fill="none" stroke="${
+          `<path d="${path(rows[heavyK])}" fill="none" stroke="${
             C.heavy
           }" stroke-width="2.5"/>`,
         );
       if (typicalK >= 0)
         g.push(
-          `<path d="${path(cv.levels[typicalK])}" fill="none" stroke="${
+          `<path d="${path(rows[typicalK])}" fill="none" stroke="${
             C.typical
           }" stroke-width="2.5"/>`,
         );
       g.push(
-        `<text x="0" y="${H - 3}" fill="${C.muted}" font-size="10">${hm(
+        `<text x="${L}" y="${H - 5}" fill="${C.muted}" font-size="11">now ${hm(
           t0,
         )}</text>`,
-        `<text x="${Wd}" y="${H - 3}" fill="${
+        `<text x="${Wd - R}" y="${H - 5}" fill="${
           C.muted
-        }" font-size="10" text-anchor="end">sunrise ${hm(t1)}</text>`,
+        }" font-size="11" text-anchor="end">sunrise ${hm(t1)}</text>`,
       );
+      const kwhTxt = (v) => (num(v) === null ? "–" : (+v).toFixed(1) + " kWh");
+      const heavyTxt = n.heavy?.lasts
+        ? `keeps ${kwhTxt(n.heavy.spare_kwh)}`
+        : `reserve ${hm(n.heavy?.reserve_at)}`;
+      // What the battery needs for the night, at sunset or now
+      const NEED = SDX.own(
+        "charge_needed",
+        "sensor.solar_energy_insights_charge_needed_for_the_night",
+      );
+      const needed = num(val(NEED)),
+        typNeed = num(attr(NEED, "typical_night"));
+      const fullLasts = attr(NEED, "full_battery_lasts");
+      const short = num(attr(NEED, "grid_even_when_full_kwh"));
+      const needs = [
+        typNeed !== null
+          ? `a typical night needs ${Math.round(typNeed)} %`
+          : "",
+        needed !== null
+          ? fullLasts === false
+            ? "a heavy one needs more than a full battery"
+            : `a heavy one ${Math.round(needed)} %`
+          : "",
+        fullLasts === false && short
+          ? `${kwhTxt(short)} from the grid even when full`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
       const key = (col, txt) =>
         `<span style="display:inline-flex;align-items:center;gap:5px"><span style="display:inline-block;width:14px;border-top:3px solid ${col};border-radius:2px"></span>${txt}</span>`;
       return `<svg viewBox="0 0 ${Wd} ${H}" style="display:block;width:100%;height:auto;margin-top:10px" role="img" aria-label="Recent nights replayed from the battery as it is now">${g.join(
         "",
-      )}</svg><div style="display:flex;flex-wrap:wrap;gap:4px 14px;font-size:11px;color:${
+      )}</svg><div style="display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:${
         C.muted
-      };margin-top:4px">${
-        typicalK >= 0 ? key(C.typical, "Typical night") : ""
-      }${heavyK >= 0 ? key(C.heavy, "Heavy night") : ""}${key(
-        C.bad,
-        "Reached the reserve",
-      )}</div>`;
+      };margin-top:6px">${
+        typicalK >= 0
+          ? key(
+              C.typical,
+              `Typical night · keeps ${kwhTxt(n.typical.spare_kwh)}`,
+            )
+          : ""
+      }${heavyK >= 0 ? key(C.heavy, `Heavy night · ${heavyTxt}`) : ""}${
+        floor !== null ? key(C.bad, "Reached the reserve") : ""
+      }</div>${
+        needs
+          ? `<div style="font-size:12px;color:${
+              C.muted
+            };margin-top:4px;white-space:normal">${
+              needs.charAt(0).toUpperCase() + needs.slice(1)
+            }</div>`
+          : ""
+      }`;
     };
     return `${mark}${
       embedded
@@ -3353,6 +3420,11 @@
         if (!active && learned < 14)
           return (
             title +
+            `<div style="height:10px;border-radius:5px;background:${
+              C.track
+            };margin:8px 0 4px"><div style="height:10px;border-radius:5px;width:${Math.round(
+              (learned / 14) * 100,
+            )}%;background:${C.typical}"></div></div>` +
             sub(
               "Learning: each morning’s forecast is held against what the panels made. The correction is shown, and used if it helps, after 14 mornings.",
             )
@@ -4147,6 +4219,594 @@
     },
     FORMS.scenarioLab,
   );
+
+  // ── Cards that began as dashboard tiles: what they share ──────────────────
+  const TILE = {
+    sol: "#f5b83d",
+    load: "#4c7cf3",
+    bat: "#8be36a",
+    fc: "#5ac8fa",
+  };
+  const STRING_COLOURS = [
+    "#f5b83d",
+    "#f0742e",
+    "#8b5cf6",
+    "#5ac8fa",
+    "#ff6b6b",
+    "#ffd60a",
+  ];
+  const stringColour = (i) => STRING_COLOURS[i % STRING_COLOURS.length];
+  // Drawn at the card's real width, so the text stays the same size on a phone
+  // and on a desktop.
+  const widthOf = (el) => {
+    if (!el.__ro && typeof ResizeObserver === "function") {
+      el.__ro = new ResizeObserver(() => {
+        const w = el.offsetWidth;
+        if (w && Math.abs(w - (el.__w || 0)) > 16) {
+          el.__w = w;
+          el.requestUpdate();
+        }
+      });
+      el.__ro.observe(el);
+    }
+    return Math.max(
+      280,
+      Math.min(1200, (el.__w || el.offsetWidth || 420) - 32),
+    );
+  };
+  // Taps on the card's marked parts. Pointer events, as in the app a click
+  // may never follow a touch.
+  const onTap = (el, pick) => {
+    if (el.__tap || !el.addEventListener) return;
+    el.__tap = true;
+    let down = null,
+      last = 0;
+    el.addEventListener(
+      "pointerdown",
+      (ev) => {
+        down = { x: ev.clientX, y: ev.clientY };
+      },
+      true,
+    );
+    el.addEventListener(
+      "pointerup",
+      (ev) => {
+        const d = down;
+        down = null;
+        if (
+          d &&
+          Math.hypot(ev.clientX - d.x, ev.clientY - d.y) <= 10 &&
+          pick(ev)
+        )
+          last = Date.now();
+      },
+      true,
+    );
+    el.addEventListener(
+      "click",
+      (ev) => {
+        if (Date.now() - last > 600) pick(ev);
+      },
+      true,
+    );
+  };
+  const tappedOn = (ev, attr) =>
+    (ev.composedPath ? ev.composedPath() : []).find(
+      (x) => x && x.getAttribute && x.getAttribute(attr),
+    );
+  // An answer kept on the device (SolarGraph.data.keep), or a redraw soon
+  // while the chart module loads.
+  const keepFor = (el, key, o, fetch) => {
+    const K = window.SolarGraph?.data?.keep;
+    if (K) return K(key, { ...o, el }, fetch);
+    setTimeout(() => el.requestUpdate(), 400);
+    return {};
+  };
+  // A power or energy reading in kW or kWh, whatever unit the sensor uses.
+  const scaled = (states, id) => {
+    const s = states[id];
+    const v = parseFloat(s?.state);
+    if (!Number.isFinite(v)) return null;
+    const u = s.attributes?.unit_of_measurement || "";
+    return /^W(h)?$/.test(u) ? v / 1000 : /^MW(h)?$/.test(u) ? v * 1000 : v;
+  };
+  const factorOf = (states, id) => {
+    const u = states[id]?.attributes?.unit_of_measurement || "";
+    return /^W(h)?$/.test(u) ? 1 / 1000 : /^MW(h)?$/.test(u) ? 1000 : 1;
+  };
+  const segmented = (items, current, attr, C) =>
+    `<div style="display:flex;gap:2px;background:var(--secondary-background-color, #111);border:1px solid ${
+      C.track
+    };border-radius:9px;padding:2px;flex-shrink:0;-webkit-tap-highlight-color:transparent">${items
+      .map(
+        ([v, l]) =>
+          `<span data-${attr}="${v}" style="font-size:12px;padding:4px 10px;border-radius:7px;cursor:pointer;background:${
+            String(current) === String(v)
+              ? "var(--sei-seg, rgba(127,127,127,.35))"
+              : "transparent"
+          };color:${
+            String(current) === String(v) ? C.text : C.muted
+          }">${l}</span>`,
+      )
+      .join("")}</div>`;
+  const legendKey = (col, txt, kind) =>
+    `<span style="display:inline-flex;align-items:center;gap:5px"><span style="display:inline-block;${
+      kind === "line"
+        ? `width:14px;border-top:3px solid ${col};border-radius:2px`
+        : kind === "dash"
+          ? `width:14px;border-top:2px dashed ${col}`
+          : kind === "dot"
+            ? `width:14px;border-top:3px dotted ${col}`
+            : `width:9px;height:9px;border-radius:2px;background:${col}`
+    }"></span>${txt}</span>`;
+  const remembered = (key, fallback, allowed) => {
+    let v = fallback;
+    try {
+      v = localStorage.getItem(key) ?? fallback;
+    } catch (x) {
+      /* no storage here */
+    }
+    return allowed.map(String).includes(String(v)) ? v : fallback;
+  };
+  const remember = (key, v) => {
+    try {
+      localStorage.setItem(key, String(v));
+    } catch (x) {
+      /* no storage here */
+    }
+  };
+
+  /* A full-size chart over the page: pinch or wheel to zoom, drag to pan, tap
+     to place the marker, double-tap to reset.
+       o.id, o.ranges [[key, label]], o.range, o.legend (html), o.right (a 0–100 %
+       axis on the right), o.label (for screen readers),
+       o.load(range) → { view: [t0, t1], ext: [a, b], now, yTop, layers, marks, empty }
+       o.info(t, answer, range) → the marker's line.
+     A layer: { pts: [[t, v]] or for a band [[t, lo, hi]], kind: area|line|band,
+     col, w, dash, op, right }. A mark: { t, v, right, col, label }. */
+  const zoomPop = (o) => {
+    if (typeof document === "undefined" || document.getElementById(o.id))
+      return;
+    const p2 = (x) => String(x).padStart(2, "0"),
+      f1 = (v) => v.toFixed(1);
+    const PL = 40,
+      PR = o.right ? 36 : 8;
+    const muted = "var(--secondary-text-color, #8e8e93)",
+      text = "var(--primary-text-color, #fff)",
+      track = "var(--divider-color, #2c2c2e)";
+    let range = o.range,
+      D = null,
+      v0 = 0,
+      v1 = 1,
+      ext = [0, 1],
+      hx = null,
+      loading = true,
+      seq = 0;
+    const ov = document.createElement("div");
+    ov.id = o.id;
+    ov.style.cssText =
+      "position:fixed;top:0;left:0;right:0;bottom:0;z-index:9999;background:rgba(0,0,0,.65);display:flex;align-items:center;justify-content:center;box-sizing:border-box;-webkit-tap-highlight-color:transparent;" +
+      "padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))";
+    ov.innerHTML = `<style>@keyframes zp-spin{to{transform:rotate(360deg)}}
+      #${o.id} .zp-spin{position:absolute;top:6px;right:6px;width:18px;height:18px;box-sizing:border-box;border-radius:50%;
+        border:2px solid ${track};border-top-color:${text};animation:zp-spin .8s linear infinite;pointer-events:none}
+      @media (prefers-reduced-motion:reduce){#${o.id} .zp-spin{animation-duration:2.4s}}</style>
+      <div style="background:var(--card-background-color, #1c1c1e);border-radius:16px;width:min(1000px,100%);padding:14px 16px;box-sizing:border-box;color:${text};display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+          <div class="zp-ranges" style="display:flex;gap:2px;background:var(--secondary-background-color, #111);border:1px solid ${track};border-radius:9px;padding:2px"></div>
+          <div style="display:flex;align-items:center;gap:12px">
+            <span class="zp-reset" style="font-size:12px;color:${muted};cursor:pointer">Reset zoom</span>
+            <span class="zp-close" style="font-size:24px;line-height:1;color:${muted};cursor:pointer;padding:0 4px">×</span></div></div>
+        <div class="zp-info" style="font-size:12px;color:${muted};min-height:16px"></div>
+        <div style="position:relative"><div class="zp-chart" style="touch-action:none;user-select:none;-webkit-user-select:none;cursor:crosshair"></div>
+          <div class="zp-spin" role="status" aria-label="Loading"></div></div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:${muted}">${o.legend}</div>
+        <div style="font-size:11px;color:${muted}">Pinch to zoom · drag to pan · tap to place the marker · double-tap to reset</div></div>`;
+    document.body.appendChild(ov);
+    const $ = (c) => ov.querySelector("." + c),
+      c = $("zp-chart"),
+      info = $("zp-info");
+    const lab = (t) => {
+      const d = new Date(t),
+        hm = `${p2(d.getHours())}:${p2(d.getMinutes())}`;
+      return v1 - v0 > 30 * 3600e3
+        ? `${d.toLocaleDateString("en-GB", { weekday: "short" })} ${hm}`
+        : hm;
+    };
+    const lab2 = (t) => {
+      const d = new Date(t);
+      return `${d.toLocaleDateString("en-GB", { weekday: "short" })} ${p2(
+        d.getHours(),
+      )}:${p2(d.getMinutes())}`;
+    };
+    const draw = () => {
+      $("zp-ranges").innerHTML = o.ranges
+        .map(
+          ([k, l]) =>
+            `<span data-r="${k}" style="font-size:12px;padding:4px 10px;border-radius:7px;cursor:pointer;background:${
+              range === k
+                ? "var(--sei-seg, rgba(127,127,127,.35))"
+                : "transparent"
+            };color:${range === k ? text : muted}">${l}</span>`,
+        )
+        .join("");
+      const W = Math.max(280, c.clientWidth || 600),
+        H = Math.round(Math.min(420, Math.max(220, innerHeight * 0.5)));
+      const B = H - 22,
+        T = 8,
+        pw = W - PL - PR,
+        span = v1 - v0;
+      const X = (t) => PL + ((t - v0) / span) * pw;
+      const yTop = (D && D.yTop) || 0.5;
+      const step =
+        [0.25, 0.5, 1, 2, 5, 10, 20].find((s) => yTop / s <= 5) || 20;
+      const kMax = Math.ceil(yTop / step - 1e-9) * step;
+      const Y = (v) => B - (Math.max(0, Math.min(kMax, v)) / kMax) * (B - T);
+      const Yp = (v) => B - (Math.max(0, Math.min(100, v)) / 100) * (B - T);
+      const g = [
+        `<defs><clipPath id="${
+          o.id
+        }-clip"><rect x="${PL}" y="0" width="${pw}" height="${
+          B + 1
+        }"/></clipPath></defs>`,
+      ];
+      for (let v = 0; v <= kMax + 1e-9; v += step)
+        g.push(
+          `<line x1="${PL}" y1="${f1(Y(v))}" x2="${W - PR}" y2="${f1(
+            Y(v),
+          )}" stroke="${track}"${v ? ' stroke-dasharray="2 4"' : ""}/>`,
+          `<text x="${PL - 5}" y="${f1(
+            Y(v) + 4,
+          )}" text-anchor="end" font-size="11" fill="${muted}">${+v.toFixed(
+            2,
+          )}${v === kMax ? " kW" : ""}</text>`,
+        );
+      if (o.right)
+        [0, 50, 100].forEach((p) =>
+          g.push(
+            `<text x="${W - PR + 5}" y="${f1(
+              Yp(p) + 4,
+            )}" font-size="11" fill="${
+              o.right
+            }" fill-opacity=".8">${p} %</text>`,
+          ),
+        );
+      const tz = -new Date(v0).getTimezoneOffset() * 60000;
+      const ts =
+        [5, 10, 15, 30, 60, 120, 180, 360, 720, 1440]
+          .map((m) => m * 60e3)
+          .find((s) => span / s <= 7) || 864e5;
+      for (let t = Math.ceil((v0 + tz) / ts) * ts - tz; t <= v1; t += ts)
+        g.push(
+          `<line x1="${f1(X(t))}" y1="${T}" x2="${f1(
+            X(t),
+          )}" y2="${B}" stroke="${track}" stroke-opacity=".6"/>`,
+          `<text x="${f1(X(t))}" y="${
+            H - 5
+          }" text-anchor="middle" font-size="11" fill="${muted}">${lab(
+            t,
+          )}</text>`,
+        );
+      const gl = [];
+      const nowT = D ? D.now : Date.now();
+      if (nowT > v0)
+        gl.push(
+          `<rect x="${PL}" y="${T}" width="${f1(
+            Math.min(X(nowT), W - PR) - PL,
+          )}" height="${B - T}" fill="${text}" fill-opacity=".03"/>`,
+        );
+      const thin = (a) => {
+        const f = a.filter((q) => q[0] >= v0 - 3600e3 && q[0] <= v1 + 3600e3);
+        return window.SolarGraph
+          ? window.SolarGraph.core.thin(
+              f,
+              v0,
+              v1,
+              Math.max(c.clientWidth || 600, 300),
+            )
+          : f;
+      };
+      const path = (a, yf, i = 1) =>
+        a
+          .map((q, k) => `${k ? "L" : "M"}${f1(X(q[0]))} ${f1(yf(q[i]))}`)
+          .join(" ");
+      ((D && D.layers) || []).forEach((L) => {
+        const yf = L.right ? Yp : Y;
+        if (L.kind === "band") {
+          const a = L.pts.filter(
+            (q) => q[0] >= v0 - 3600e3 && q[0] <= v1 + 3600e3,
+          );
+          if (a.length > 1)
+            gl.push(
+              `<path d="${path(a, yf, 2)} ${path(
+                [...a].reverse(),
+                yf,
+                1,
+              ).replace(/^M/, "L")} Z" fill="${L.col}" fill-opacity="${
+                L.op ?? 0.16
+              }"/>`,
+            );
+          return;
+        }
+        const a = thin(L.pts);
+        if (a.length < 2) return;
+        if (L.kind === "area")
+          gl.push(
+            `<path d="${path(a, yf)} L${f1(X(a[a.length - 1][0]))} ${B} L${f1(
+              X(a[0][0]),
+            )} ${B} Z" fill="${L.col}" fill-opacity="${L.op ?? 0.9}"/>`,
+          );
+        else
+          gl.push(
+            `<path d="${path(a, yf)}" fill="none" stroke="${
+              L.col
+            }" stroke-width="${
+              L.w || 2
+            }" stroke-linejoin="round" stroke-linecap="round"${
+              L.dash ? ` stroke-dasharray="${L.dash}"` : ""
+            }${L.op ? ` stroke-opacity="${L.op}"` : ""}/>`,
+          );
+      });
+      ((D && D.marks) || []).forEach((m) => {
+        if (!(m.t >= v0 && m.t <= v1)) return;
+        const y = (m.right ? Yp : Y)(m.v);
+        gl.push(
+          `<circle cx="${f1(X(m.t))}" cy="${f1(y)}" r="4" fill="${m.col}"/>`,
+          `<text x="${f1(X(m.t))}" y="${f1(
+            y - 8,
+          )}" text-anchor="middle" font-size="12" font-weight="600" fill="${
+            m.col
+          }">${m.label}</text>`,
+        );
+      });
+      g.push(`<g clip-path="url(#${o.id}-clip)">${gl.join("")}</g>`);
+      if (nowT > v0 && nowT < v1)
+        g.push(
+          `<line x1="${f1(X(nowT))}" y1="${T}" x2="${f1(
+            X(nowT),
+          )}" y2="${B}" stroke="${text}" stroke-opacity=".7"/>`,
+          `<text x="${f1(X(nowT) + 4)}" y="${
+            T + 9
+          }" font-size="10" fill="${text}">now</text>`,
+        );
+      const hov = hx != null && hx >= v0 && hx <= v1;
+      if (hov)
+        g.push(
+          `<line x1="${f1(X(hx))}" y1="${T}" x2="${f1(
+            X(hx),
+          )}" y2="${B}" stroke="${text}" stroke-opacity=".6" stroke-dasharray="3 3"/>`,
+        );
+      c.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="display:block;width:100%;height:auto" role="img" aria-label="${
+        o.label
+      }">${g.join("")}</svg>`;
+      $("zp-spin").style.display = loading ? "block" : "none";
+      if (loading) info.textContent = "Loading…";
+      else if (!D || D.empty) info.textContent = "No data for this range.";
+      else if (hov)
+        info.innerHTML = [lab2(hx), ...o.info(hx, D, range)].join(" · ");
+      else info.textContent = `${lab2(v0)} – ${lab2(v1)}`;
+    };
+    const load = async () => {
+      const my = ++seq;
+      loading = true;
+      hx = null;
+      const first = await Promise.resolve(o.load(range, true)).catch(
+        () => null,
+      );
+      if (my !== seq) return;
+      if (first) {
+        D = first;
+        [v0, v1] = first.view;
+        ext = first.ext;
+      }
+      draw();
+      const full = await Promise.resolve(o.load(range, false)).catch(
+        () => null,
+      );
+      if (my !== seq) return;
+      if (full) {
+        D = full;
+        if (!first) {
+          [v0, v1] = full.view;
+          ext = full.ext;
+        }
+      }
+      loading = false;
+      draw();
+    };
+    const clampV = () => {
+      const all = ext[1] - ext[0],
+        sp = Math.min(Math.max(v1 - v0, 10 * 60e3), all);
+      v0 = Math.min(Math.max(v0, ext[0]), ext[1] - sp);
+      v1 = v0 + sp;
+    };
+    const tAt = (cx) =>
+      v0 +
+      ((cx - c.getBoundingClientRect().left - PL) /
+        Math.max(c.clientWidth - PL - PR, 1)) *
+        (v1 - v0);
+    const zoomAt = (cx, k) => {
+      const a = tAt(cx);
+      v0 = a - (a - v0) * k;
+      v1 = a + (v1 - a) * k;
+      clampV();
+      draw();
+    };
+    const pan = (dx) => {
+      const d = (dx / Math.max(c.clientWidth - PL - PR, 1)) * (v1 - v0);
+      v0 -= d;
+      v1 -= d;
+      clampV();
+      draw();
+    };
+    const reset = () => {
+      v0 = ext[0];
+      v1 = ext[1];
+      draw();
+    };
+    c.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY))
+          pan(-(e.deltaX || e.deltaY));
+        else zoomAt(e.clientX, Math.exp(e.deltaY * 0.0015));
+      },
+      { passive: false },
+    );
+    const ptr = new Map();
+    let pd = 0,
+      moved = 0,
+      lastTap = 0;
+    const dist = () => {
+      if (ptr.size !== 2) return 0;
+      const [a, b] = [...ptr.values()];
+      return Math.abs(a.x - b.x);
+    };
+    c.addEventListener("pointerdown", (e) => {
+      try {
+        c.setPointerCapture(e.pointerId);
+      } catch (x) {
+        /* not capturable */
+      }
+      ptr.set(e.pointerId, { x: e.clientX });
+      pd = dist();
+      if (ptr.size === 1) moved = 0;
+    });
+    c.addEventListener("pointermove", (e) => {
+      const p = ptr.get(e.pointerId);
+      if (!p) {
+        if (e.pointerType === "mouse") {
+          hx = tAt(e.clientX);
+          draw();
+        }
+        return;
+      }
+      if (ptr.size === 1) {
+        const dx = e.clientX - p.x;
+        p.x = e.clientX;
+        moved += Math.abs(dx);
+        pan(dx);
+      } else {
+        p.x = e.clientX;
+        const d = dist(),
+          mid = [...ptr.values()].reduce((a, q) => a + q.x, 0) / 2;
+        moved += 9;
+        if (pd > 0 && d > 0) zoomAt(mid, pd / d);
+        pd = d;
+      }
+    });
+    const up = (e) => {
+      if (!ptr.delete(e.pointerId)) return;
+      pd = 0;
+      // A tap places the marker; a second quick one resets the zoom
+      if (!ptr.size && moved < 6) {
+        if (Date.now() - lastTap < 320) {
+          lastTap = 0;
+          reset();
+        } else {
+          lastTap = Date.now();
+          hx = tAt(e.clientX);
+          draw();
+        }
+      }
+    };
+    c.addEventListener("pointerup", up);
+    c.addEventListener("pointercancel", up);
+    c.addEventListener("pointerleave", (e) => {
+      if (e.pointerType === "mouse") {
+        hx = null;
+        draw();
+      }
+    });
+    c.addEventListener("dblclick", reset);
+    const opened = Date.now();
+    const onKey = (e) => {
+      if (e.key === "Escape") close();
+    };
+    const ro =
+      typeof ResizeObserver === "function"
+        ? new ResizeObserver(() => draw())
+        : null;
+    const close = () => {
+      document.removeEventListener("keydown", onKey);
+      if (ro) ro.disconnect();
+      seq++;
+      ov.remove();
+    };
+    document.addEventListener("keydown", onKey);
+    ov.addEventListener("click", (e) => {
+      if (e.target === ov && Date.now() - opened > 400) close();
+    });
+    $("zp-close").addEventListener("click", close);
+    $("zp-reset").addEventListener("click", reset);
+    $("zp-ranges").addEventListener("click", (e) => {
+      const k = e.target.getAttribute && e.target.getAttribute("data-r");
+      if (k && k !== range) {
+        range = k;
+        load();
+      }
+    });
+    if (ro) ro.observe(c);
+    load();
+    return {
+      close,
+      get answer() {
+        return D;
+      },
+    };
+  };
+
+  // Power means from the recorder in kW, with every state since midnight from
+  // the history: the popups' data, one series per key.
+  const powerSeries = async (hass, ids, first, now, period, rawFrom) => {
+    const list = Object.values(ids).filter(Boolean);
+    const half = period === "hour" ? 1800e3 : 150e3;
+    const SG = window.SolarGraph;
+    const [r, raw] = await Promise.all([
+      hass.callWS({
+        type: "recorder/statistics_during_period",
+        start_time: new Date(first).toISOString(),
+        end_time: new Date(Math.min(now, rawFrom)).toISOString(),
+        statistic_ids: list,
+        period,
+        types: ["mean"],
+        units: { power: "kW" },
+      }),
+      rawFrom < now && SG?.data?.history
+        ? SG.data.history(hass, list, rawFrom, now)
+        : {},
+    ]);
+    const out = {};
+    Object.entries(ids).forEach(([k, id]) => {
+      if (!id) return;
+      const f = id.startsWith("sensor.") ? factorOf(hass.states, id) : 1;
+      const pct =
+        (hass.states[id]?.attributes?.unit_of_measurement || "") === "%";
+      out[k] = [
+        ...(r?.[id] || [])
+          .filter((x) => x.mean !== null && x.mean !== undefined)
+          .map((x) => [new Date(x.start).getTime() + half, x.mean])
+          .filter((p) => p[0] < rawFrom),
+        ...(raw?.[id] || [])
+          .filter((p) => p[1] !== null && Number.isFinite(+p[1]))
+          .map(([t, v]) => [t, pct ? +v : +v * f]),
+      ];
+    });
+    return out;
+  };
+  // Adds step series up, each holding its last value: house = solar + grid −
+  // battery charging, when no house power sensor is given.
+  const addSteps = (lists) => {
+    const SG = window.SolarGraph;
+    const a = lists.filter((l) => l && l.length);
+    if (!a.length) return [];
+    if (SG) return SG.core.sumSteps(a);
+    const m = new Map();
+    a.forEach((l) => l.forEach(([t, v]) => m.set(t, (m.get(t) || 0) + v)));
+    return [...m.entries()].sort((x, y) => x[0] - y[0]);
+  };
+  const negate = (a) => (a || []).map(([t, v]) => [t, -v]);
 
   FORMS.glance = {
     schema: [
