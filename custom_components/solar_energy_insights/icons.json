@@ -117,6 +117,20 @@
       "free_power": {
         "default": "mdi:white-balance-sunny"
       }
+    },
+    "number": {
+      "electricity_price": {
+        "default": "mdi:transmission-tower-import"
+      },
+      "feed_in_tariff": {
+        "default": "mdi:transmission-tower-export"
+      },
+      "battery_offer_kwh": {
+        "default": "mdi:battery-plus-variant"
+      },
+      "battery_offer_price": {
+        "default": "mdi:cash"
+      }
     }
   },
   "services": {

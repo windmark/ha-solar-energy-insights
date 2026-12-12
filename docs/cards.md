@@ -379,15 +379,18 @@ each offer must save to pay back in 15 years, the chosen size month by month,
 the last 30 days it would have helped, and a data check against the History
 page's days.
 
-It works with no settings, for 5 and 10 kWh. Add your offers for the payback.
+With no settings it judges the integration's battery offer (the Battery offer
+size and price entities, changed from a dashboard), once and twice; set your own
+offers to compare several.
 The months not lived yet come from a typical year if given (PVGIS, say), else
 the months lived are scaled to a year. Prices come from the integration's
 settings.
 
 **In the card editor**
 
-- **Offers**: each with `kwh` and `price`, as numbers or entities such as
-  helpers you can change; `modules: 2` for two of one. Tapping an offer whose
+- **Offers**: each with `kwh` and `price`, as numbers or entities such as the
+  integration's offer entities; `modules: 2` for two of one. Empty: the
+  integration's offer. Tapping an offer whose
   price is an entity opens it.
 - **The size to judge**: kWh or an entity; the first offer if empty.
 - **The extra battery's lowest level** and **its most power**: 5 % and 5 kW by
@@ -403,12 +406,12 @@ type: custom:solar-energy-insights-battery-upgrade
 offers: # optional
   - kwh: 5
     price: 1700
-  - kwh: input_number.battery_upgrade_kwh
-    price: input_number.battery_upgrade_price
-  - kwh: input_number.battery_upgrade_kwh
-    price: input_number.battery_upgrade_price
+  - kwh: number.solar_energy_insights_battery_offer_size
+    price: number.solar_energy_insights_battery_offer_price
+  - kwh: number.solar_energy_insights_battery_offer_size
+    price: number.solar_energy_insights_battery_offer_price
     modules: 2
-highlight: input_number.battery_upgrade_kwh # optional
+highlight: number.solar_energy_insights_battery_offer_size # optional
 min_soc: 5
 max_kw: 5
 typical_kwh: [446, 653, 1074, 1461, 1667, 1810, 1828, 1570, 1172, 800, 470, 407] # optional

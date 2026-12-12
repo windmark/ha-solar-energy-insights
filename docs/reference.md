@@ -44,6 +44,9 @@ changed answer is shown.
 | Forecast checkpoints                                                                                           | Days scored; attributes: frozen forecasts and scores                                                                       |
 | PV*n* energy today, power per kWp, yield today                                                                 | Per string                                                                                                                 |
 | Night prediction error, Full-at error, Solcast correction gain, Days of history, Grid share during load spikes | Diagnostics                                                                                                                |
+| History period, History day                                                                                    | What the History cards show, changed from the cards                                                                        |
+| Electricity price, Feed-in tariff                                                                              | The prices in the settings, in ct/kWh, to change from a dashboard; their history prices each day on the History page       |
+| Battery offer size, Battery offer price                                                                        | A battery offer for the Would a bigger battery pay? card to judge; a price of 0 shows no payback                           |
 
 ## Appliances
 

@@ -614,5 +614,69 @@ check(
   );
 }
 
+// ── The integration's own offer and prices, with nothing set on the card ──
+{
+  const S = window.SolarDash.config();
+  S.offer = {
+    kwh: "number.solar_energy_insights_battery_offer_size",
+    price: "number.solar_energy_insights_battery_offer_price",
+  };
+  states[S.offer.kwh] = st(8, { unit_of_measurement: "kWh" });
+  states[S.offer.price] = st(1500, { unit_of_measurement: "EUR" });
+  const c = await card("battery-upgrade", {}, 40);
+  const t = text(html(c));
+  check(
+    "upgrade: the integration's offer, once and twice",
+    t.includes("+8 kWh · €1,500") && t.includes("+16 kWh · €3,000"),
+    t,
+  );
+  check("upgrade: and judged", /\+8 kWh (pays|wouldn)/.test(t), t);
+  c.tap("data-more", S.offer.price);
+  check(
+    "upgrade: tapping it opens the offer's price",
+    (c.dispatched || []).some(
+      (e) => e.type === "hass-more-info" && e.detail.entityId === S.offer.price,
+    ),
+  );
+  states[S.offer.price] = st(0, { unit_of_measurement: "EUR" });
+  const free = await card("battery-upgrade", {}, 20);
+  check(
+    "upgrade: an offer without a price has no payback",
+    !text(html(free)).includes("payback"),
+    text(html(free)),
+  );
+
+  // The History page's € figures at the integration's prices, with no setPrices
+  S.prices = {
+    buy: "number.solar_energy_insights_electricity_price",
+    sell: "number.solar_energy_insights_feed_in_tariff",
+    buy_ct: 30,
+    sell_ct: 8,
+  };
+  states[S.prices.buy] = st(40, { unit_of_measurement: "ct/kWh" });
+  states[S.prices.sell] = st(10, { unit_of_measurement: "ct/kWh" });
+  const row = window.SolarPeriod.valueOf(hass, "2026-07-10", {
+    h: 10,
+    i: 4,
+    e: 20,
+  });
+  check(
+    "history: valued at the integration's prices",
+    Math.abs(row.va - 2.4) < 1e-9 && Math.abs(row.ve - 2) < 1e-9,
+    JSON.stringify(row),
+  );
+  states[S.prices.buy] = st(0.5, { unit_of_measurement: "EUR/kWh" });
+  const eur = window.SolarPeriod.valueOf(hass, "2026-07-10", {
+    h: 10,
+    i: 4,
+    e: 0,
+  });
+  check(
+    "history: a price in a currency per kWh",
+    Math.abs(eur.va - 3) < 1e-9,
+    JSON.stringify(eur),
+  );
+}
+
 console.log("ok");
 process.exit(0);

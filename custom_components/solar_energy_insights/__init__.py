@@ -25,9 +25,16 @@ from .discovery import STRINGS, string_power_key, suggestions
 from .memory import MemoryStore
 from .repairs import check_appliances, check_reserve
 from .services import async_setup_services
+from .settings import SETTINGS
 from .websocket import async_setup_websocket
 
-PLATFORMS = (Platform.SENSOR, Platform.BINARY_SENSOR, Platform.SELECT, Platform.DATE)
+PLATFORMS = (
+    Platform.SENSOR,
+    Platform.BINARY_SENSOR,
+    Platform.SELECT,
+    Platform.DATE,
+    Platform.NUMBER,
+)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
@@ -63,6 +70,7 @@ def _drop_old_options(hass: HomeAssistant, entry: InsightsConfigEntry) -> None:
     known = (
         {str(key) for key in OPTIONS_SCHEMA.schema}
         | {COMPARISONS, CONF_DISCOVERED, CONF_REJECTED_APPLIANCES}
+        | {s.option for s in SETTINGS}
         | {string_power_key(n) for n in STRINGS}
         | {
             key(n)
@@ -103,6 +111,12 @@ def _fill_discovered(hass: HomeAssistant, entry: InsightsConfigEntry) -> None:
 
 
 async def _async_reload(hass: HomeAssistant, entry: InsightsConfigEntry) -> None:
+    coordinator = getattr(entry, "runtime_data", None)
+    # A setting changed from its entity: saved, then read on the next refresh.
+    if coordinator is not None and coordinator.quiet_options:
+        coordinator.quiet_options = False
+        await coordinator.async_request_refresh()
+        return
     await hass.config_entries.async_reload(entry.entry_id)
 
 

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added
+
+- The prices and a battery offer are entities of the integration (Electricity price,
+  Feed-in tariff, Battery offer size and price), to change from a dashboard without
+  helpers. The History page prices each day from their history, and Would a bigger
+  battery pay? judges the offer when the card has none of its own.
+
+### Fixed
+
+- A price entity in a currency per kWh is no longer read as cents on the History page.
+
 ## [0.53.0] - 2026-12-12
 
 ### Added
