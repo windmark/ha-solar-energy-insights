@@ -5,24 +5,28 @@ open a dashboard, choose **Edit dashboard › Add card**, and search for
 **Solar**. Each card previews with your own data in the picker and has its
 settings in the visual editor; every setting is optional.
 
-| Card                                                   | Answers                                                   |
-| ------------------------------------------------------ | --------------------------------------------------------- |
-| [Solar at a glance](#solar-at-a-glance)                | Now, tonight and the next day, in one row                 |
-| [Solar now](#solar-now)                                | How does today look, from the battery to tonight?         |
-| [Until sunrise](#until-sunrise)                        | Will the battery last the night, and with the dishwasher? |
-| [Best time to run](#best-time-to-run)                  | When should I start my appliances today?                  |
-| [Appliances](#appliances)                              | The two above in one card, today and tonight              |
-| [Can I trust the forecast?](#can-i-trust-the-forecast) | How far off is Solcast, usually?                          |
-| [Scenario lab](#scenario-lab)                          | Would a bigger battery or a heat pump pay?                |
-| [Solar moments](#solar-moments)                        | What did I just achieve?                                  |
-| [Solar level](#solar-level)                            | My level, today's score and quest                         |
-| [Solar streaks](#solar-streaks)                        | How long have I kept it up?                               |
-| [Solar records](#solar-records)                        | My best days                                              |
-| [Solar badges](#solar-badges)                          | Which badges are within reach?                            |
-| [Today's energy](#todays-energy)                       | Where the house's power came from, and the solar's        |
-| [Solar pages](#solar-pages)                            | Buttons between a dashboard's pages                       |
-| [Solar chart](#solar-chart)                            | Any statistic over time, as lines, areas or bars          |
-| [Energy flow](#energy-flow)                            | Where the energy came from and went to, as a Sankey       |
+| Card                                                       | Answers                                                   |
+| ---------------------------------------------------------- | --------------------------------------------------------- |
+| [Solar at a glance](#solar-at-a-glance)                    | Now, tonight and the next day, in one row                 |
+| [Solar now](#solar-now)                                    | How does today look, from the battery to tonight?         |
+| [Power](#power)                                            | The last and next hours: battery, solar, forecast, house  |
+| [Solar today](#solar-today)                                | Today's solar so far, per string, per hour, and the week  |
+| [Until sunrise](#until-sunrise)                            | Will the battery last the night, and with the dishwasher? |
+| [Best time to run](#best-time-to-run)                      | When should I start my appliances today?                  |
+| [Appliances](#appliances)                                  | The two above in one card, today and tonight              |
+| [Can I trust the forecast?](#can-i-trust-the-forecast)     | How far off is Solcast, usually?                          |
+| [Scenario lab](#scenario-lab)                              | Would a bigger battery or a heat pump pay?                |
+| [Would a bigger battery pay?](#would-a-bigger-battery-pay) | Each size and offer, replayed over your real hours        |
+| [Battery over time](#battery-over-time)                    | Cycles and round trip, month by month                     |
+| [Solar moments](#solar-moments)                            | What did I just achieve?                                  |
+| [Solar level](#solar-level)                                | My level, today's score and quest                         |
+| [Solar streaks](#solar-streaks)                            | How long have I kept it up?                               |
+| [Solar records](#solar-records)                            | My best days                                              |
+| [Solar badges](#solar-badges)                              | Which badges are within reach?                            |
+| [Today's energy](#todays-energy)                           | Where the house's power came from, and the solar's        |
+| [Solar pages](#solar-pages)                                | Buttons between a dashboard's pages                       |
+| [Solar chart](#solar-chart)                                | Any statistic over time, as lines, areas or bars          |
+| [Energy flow](#energy-flow)                                | Where the energy came from and went to, as a Sankey       |
 
 The pictures are drawn from a recorded morning by `scripts/screenshots.py`.
 
@@ -82,6 +86,74 @@ tap: jump # or none
 
 </details>
 
+## Power
+
+The last and next 24 hours, or 4 with **8 h**: the battery's level and the plan
+for it, solar and Solcast's forecast with its likely range, and the house. It
+marks when the battery will be full and when the sun reaches the level set under
+**Battery** in the settings. Tap the chart for a full-size one to pinch, zoom
+and pan, over 8 hours, today, 48 hours or 7 days. The choice of 8 h or 48 h is
+kept on the device.
+
+Without a house power sensor the house is worked out from solar, grid and the
+battery's power; with neither, it is left out. The footer shows the battery's
+size, full cycles and round trip, and its temperature and modules if given.
+
+**In the card editor**
+
+- **The house's power**: empty to work it out.
+- **The battery's power** and **positive while discharging**: for the house,
+  and the popup's charging and discharging.
+- **The battery's temperature** and **each module's level**: for the footer.
+
+<details>
+<summary>YAML</summary>
+
+```yaml
+type: custom:solar-energy-insights-power
+house_power: sensor.inverter_house_power # optional
+battery_power: sensor.inverter_battery_power # optional
+invert_battery: false
+battery_temperature: sensor.inverter_battery_temperature # optional
+battery_modules: # optional
+  - sensor.inverter_battery_1_soc
+  - sensor.inverter_battery_2_soc
+```
+
+</details>
+
+## Solar today
+
+Today's solar so far, against yesterday at this time and against the forecast,
+with the likely range, what is still to come and what the 06:00 forecast said.
+Three views, kept on the device: **Strings** (each string's power today, the
+total and the forecast, with each string's energy, share and yield per kWp),
+**Hourly** (each string's energy per hour against the forecast's) and **Week**
+(the next seven days from Solcast). Tap the chart for a zoomable one per string.
+
+The hours shown follow the sun unless set. Solcast's forecast field follows
+Solcast's own **Use forecast field** setting unless set.
+
+**In the card editor**
+
+- **First view**: until one is picked on the card.
+- **Hours shown**: from-to, such as `7-17`, or **a sensor** with `start` and
+  `end` attributes.
+- **Solcast's forecast field**: estimate, low or high.
+
+<details>
+<summary>YAML</summary>
+
+```yaml
+type: custom:solar-energy-insights-solar-today
+view: strings
+hours: 7-17 # optional: from the sun
+window_entity: sensor.solar_chart_window # optional
+forecast_field: auto
+```
+
+</details>
+
 ## Until sunrise
 
 <img src="images/until-sunrise.png" width="380" alt="Until sunrise card">
@@ -90,7 +162,8 @@ Your last nights replayed from the battery as it is now, for a typical night and
 a heavy one: a tick and the kWh left above the reserve, or the time the grid
 takes over. A row for each appliance shows what starting it tonight would leave.
 Above them, each recent night as a line from tonight's battery, the typical and
-heavy one drawn out, and red where one reached the reserve.
+heavy one drawn out with what they keep, red where one reached the reserve, and
+sunset marked; under it, what a typical and a heavy night need.
 
 **In the card editor**
 
@@ -294,6 +367,66 @@ battery_curve: true
 ```
 
 </details>
+
+## Would a bigger battery pay?
+
+A virtual extra battery on top of yours, replayed over your real hourly import
+and export since the start: it charges only from what you exported and gives
+only into what you bought, so your own battery stays as it was. For each offer:
+a year's saving, the payback, the last 30 days and the saving so far. Under them
+the most any battery could save, a curve of a year's saving by size with what
+each offer must save to pay back in 15 years, the chosen size month by month,
+the last 30 days it would have helped, and a data check against the History
+page's days.
+
+It works with no settings, for 5 and 10 kWh. Add your offers for the payback.
+The months not lived yet come from a typical year if given (PVGIS, say), else
+the months lived are scaled to a year. Prices come from the integration's
+settings.
+
+**In the card editor**
+
+- **Offers**: each with `kwh` and `price`, as numbers or entities such as
+  helpers you can change; `modules: 2` for two of one. Tapping an offer whose
+  price is an entity opens it.
+- **The size to judge**: kWh or an entity; the first offer if empty.
+- **The extra battery's lowest level** and **its most power**: 5 % and 5 kW by
+  default.
+- **A typical year's solar**: 12 monthly kWh.
+- **Use the hours from**: a date, else all recorded.
+
+<details>
+<summary>YAML</summary>
+
+```yaml
+type: custom:solar-energy-insights-battery-upgrade
+offers: # optional
+  - kwh: 5
+    price: 1700
+  - kwh: input_number.battery_upgrade_kwh
+    price: input_number.battery_upgrade_price
+  - kwh: input_number.battery_upgrade_kwh
+    price: input_number.battery_upgrade_price
+    modules: 2
+highlight: input_number.battery_upgrade_kwh # optional
+min_soc: 5
+max_kw: 5
+typical_kwh: [446, 653, 1074, 1461, 1667, 1810, 1828, 1570, 1172, 800, 470, 407] # optional
+since: "2026-05-08" # optional
+```
+
+</details>
+
+## Battery over time
+
+Full cycles over the last 12 whole months and per month, the round trip
+(discharged ÷ charged) per month, and the last three months' round trip against
+the same months a year earlier, where ageing would show. Needs the battery's
+charged and discharged counters, and its capacity for the cycles.
+
+```yaml
+type: custom:solar-energy-insights-battery-over-time
+```
 
 ## Solar moments
 

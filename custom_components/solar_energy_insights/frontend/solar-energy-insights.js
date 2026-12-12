@@ -2814,18 +2814,21 @@
       const t0 = times[0],
         t1 = times[times.length - 1];
       if (!(t1 > t0)) return "";
-      const Wd = 340,
-        H = 120,
-        T = 6,
-        B = 16;
-      const x = (t) => ((t - t0) / (t1 - t0)) * Wd;
+      const rows = cv.levels,
+        each = n.each;
+      const Wd = widthOf(el),
+        H = 150,
+        L = 2,
+        R = 2,
+        T = 8,
+        B = 22;
+      const x = (t) => L + ((t - t0) / (t1 - t0)) * (Wd - L - R);
       const y = (p) => T + ((100 - p) / 100) * (H - T - B);
       const f1 = (v) => v.toFixed(1);
       const path = (row) =>
         row
           .map((p, k) => `${k ? "L" : "M"}${f1(x(times[k]))} ${f1(y(p))}`)
           .join(" ");
-      const each = n.each;
       // The typical and heavy night stand out as far as the card shows them.
       const typicalK = COLS.includes("typical")
         ? each.findIndex((o) => o.days_ago === n.typical?.days_ago)
@@ -2833,13 +2836,37 @@
       const heavyK = COLS.includes("heavy")
         ? each.findIndex((o) => o.days_ago === n.heavy?.days_ago)
         : -1;
+      // The reserve: where the nights that ran short stopped
+      const failed = rows.filter((_, k) => each[k] && !each[k].lasts);
+      const floor = failed.length
+        ? Math.min(...failed.map((r) => Math.min(...r)))
+        : null;
+      const sunset = new Date(plan.sunset).getTime();
       const g = [0, 50, 100].map(
         (p) =>
-          `<line x1="0" y1="${f1(y(p))}" x2="${Wd}" y2="${f1(y(p))}" stroke="${
-            C.track
-          }"/>`,
+          `<line x1="${L}" y1="${f1(y(p))}" x2="${Wd - R}" y2="${f1(
+            y(p),
+          )}" stroke="${C.track}"/>`,
       );
-      cv.levels.forEach((r, k) => {
+      if (sunset > t0 && sunset < t1)
+        g.push(
+          `<line x1="${f1(x(sunset))}" y1="${T}" x2="${f1(x(sunset))}" y2="${
+            H - B
+          }" stroke="${C.faint}" stroke-dasharray="2 3"/>`,
+          `<text x="${f1(x(sunset) + 4)}" y="${T + 11}" fill="${
+            C.muted
+          }" font-size="11">sunset</text>`,
+        );
+      if (floor !== null)
+        g.push(
+          `<line x1="${L}" y1="${f1(y(floor))}" x2="${Wd - R}" y2="${f1(
+            y(floor),
+          )}" stroke="${C.bad}" stroke-opacity=".7" stroke-dasharray="4 3"/>`,
+          `<text x="${L + 2}" y="${f1(y(floor) - 4)}" fill="${
+            C.bad
+          }" font-size="11">reserve</text>`,
+        );
+      rows.forEach((r, k) => {
         if (k !== typicalK && k !== heavyK)
           g.push(
             `<path d="${path(r)}" fill="none" stroke="${
@@ -2849,36 +2876,76 @@
       });
       if (heavyK >= 0)
         g.push(
-          `<path d="${path(cv.levels[heavyK])}" fill="none" stroke="${
+          `<path d="${path(rows[heavyK])}" fill="none" stroke="${
             C.heavy
           }" stroke-width="2.5"/>`,
         );
       if (typicalK >= 0)
         g.push(
-          `<path d="${path(cv.levels[typicalK])}" fill="none" stroke="${
+          `<path d="${path(rows[typicalK])}" fill="none" stroke="${
             C.typical
           }" stroke-width="2.5"/>`,
         );
       g.push(
-        `<text x="0" y="${H - 3}" fill="${C.muted}" font-size="10">${hm(
+        `<text x="${L}" y="${H - 5}" fill="${C.muted}" font-size="11">now ${hm(
           t0,
         )}</text>`,
-        `<text x="${Wd}" y="${H - 3}" fill="${
+        `<text x="${Wd - R}" y="${H - 5}" fill="${
           C.muted
-        }" font-size="10" text-anchor="end">sunrise ${hm(t1)}</text>`,
+        }" font-size="11" text-anchor="end">sunrise ${hm(t1)}</text>`,
       );
+      const kwhTxt = (v) => (num(v) === null ? "–" : (+v).toFixed(1) + " kWh");
+      const heavyTxt = n.heavy?.lasts
+        ? `keeps ${kwhTxt(n.heavy.spare_kwh)}`
+        : `reserve ${hm(n.heavy?.reserve_at)}`;
+      // What the battery needs for the night, at sunset or now
+      const NEED = SDX.own(
+        "charge_needed",
+        "sensor.solar_energy_insights_charge_needed_for_the_night",
+      );
+      const needed = num(val(NEED)),
+        typNeed = num(attr(NEED, "typical_night"));
+      const fullLasts = attr(NEED, "full_battery_lasts");
+      const short = num(attr(NEED, "grid_even_when_full_kwh"));
+      const needs = [
+        typNeed !== null
+          ? `a typical night needs ${Math.round(typNeed)} %`
+          : "",
+        needed !== null
+          ? fullLasts === false
+            ? "a heavy one needs more than a full battery"
+            : `a heavy one ${Math.round(needed)} %`
+          : "",
+        fullLasts === false && short
+          ? `${kwhTxt(short)} from the grid even when full`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
       const key = (col, txt) =>
         `<span style="display:inline-flex;align-items:center;gap:5px"><span style="display:inline-block;width:14px;border-top:3px solid ${col};border-radius:2px"></span>${txt}</span>`;
       return `<svg viewBox="0 0 ${Wd} ${H}" style="display:block;width:100%;height:auto;margin-top:10px" role="img" aria-label="Recent nights replayed from the battery as it is now">${g.join(
         "",
-      )}</svg><div style="display:flex;flex-wrap:wrap;gap:4px 14px;font-size:11px;color:${
+      )}</svg><div style="display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:${
         C.muted
-      };margin-top:4px">${
-        typicalK >= 0 ? key(C.typical, "Typical night") : ""
-      }${heavyK >= 0 ? key(C.heavy, "Heavy night") : ""}${key(
-        C.bad,
-        "Reached the reserve",
-      )}</div>`;
+      };margin-top:6px">${
+        typicalK >= 0
+          ? key(
+              C.typical,
+              `Typical night · keeps ${kwhTxt(n.typical.spare_kwh)}`,
+            )
+          : ""
+      }${heavyK >= 0 ? key(C.heavy, `Heavy night · ${heavyTxt}`) : ""}${
+        floor !== null ? key(C.bad, "Reached the reserve") : ""
+      }</div>${
+        needs
+          ? `<div style="font-size:12px;color:${
+              C.muted
+            };margin-top:4px;white-space:normal">${
+              needs.charAt(0).toUpperCase() + needs.slice(1)
+            }</div>`
+          : ""
+      }`;
     };
     return `${mark}${
       embedded
@@ -3353,6 +3420,11 @@
         if (!active && learned < 14)
           return (
             title +
+            `<div style="height:10px;border-radius:5px;background:${
+              C.track
+            };margin:8px 0 4px"><div style="height:10px;border-radius:5px;width:${Math.round(
+              (learned / 14) * 100,
+            )}%;background:${C.typical}"></div></div>` +
             sub(
               "Learning: each morning’s forecast is held against what the panels made. The correction is shown, and used if it helps, after 14 mornings.",
             )
@@ -4146,6 +4218,3175 @@
       );
     },
     FORMS.scenarioLab,
+  );
+
+  // ── Cards that began as dashboard tiles: what they share ──────────────────
+  const TILE = {
+    sol: "#f5b83d",
+    load: "#4c7cf3",
+    bat: "#8be36a",
+    fc: "#5ac8fa",
+  };
+  const STRING_COLOURS = [
+    "#f5b83d",
+    "#f0742e",
+    "#8b5cf6",
+    "#5ac8fa",
+    "#ff6b6b",
+    "#ffd60a",
+  ];
+  const stringColour = (i) => STRING_COLOURS[i % STRING_COLOURS.length];
+  // Drawn at the card's real width, so the text stays the same size on a phone
+  // and on a desktop.
+  const widthOf = (el) => {
+    if (!el.__ro && typeof ResizeObserver === "function") {
+      el.__ro = new ResizeObserver(() => {
+        const w = el.offsetWidth;
+        if (w && Math.abs(w - (el.__w || 0)) > 16) {
+          el.__w = w;
+          el.requestUpdate();
+        }
+      });
+      el.__ro.observe(el);
+    }
+    return Math.max(
+      280,
+      Math.min(1200, (el.__w || el.offsetWidth || 420) - 32),
+    );
+  };
+  // Taps on the card's marked parts. Pointer events, as in the app a click
+  // may never follow a touch.
+  const onTap = (el, pick) => {
+    if (el.__tap || !el.addEventListener) return;
+    el.__tap = true;
+    let down = null,
+      last = 0;
+    el.addEventListener(
+      "pointerdown",
+      (ev) => {
+        down = { x: ev.clientX, y: ev.clientY };
+      },
+      true,
+    );
+    el.addEventListener(
+      "pointerup",
+      (ev) => {
+        const d = down;
+        down = null;
+        if (
+          d &&
+          Math.hypot(ev.clientX - d.x, ev.clientY - d.y) <= 10 &&
+          pick(ev)
+        )
+          last = Date.now();
+      },
+      true,
+    );
+    el.addEventListener(
+      "click",
+      (ev) => {
+        if (Date.now() - last > 600) pick(ev);
+      },
+      true,
+    );
+  };
+  const tappedOn = (ev, attr) =>
+    (ev.composedPath ? ev.composedPath() : []).find(
+      (x) => x && x.getAttribute && x.getAttribute(attr),
+    );
+  // An answer kept on the device (SolarGraph.data.keep), or a redraw soon
+  // while the chart module loads.
+  const keepFor = (el, key, o, fetch) => {
+    const K = window.SolarGraph?.data?.keep;
+    if (K) return K(key, { ...o, el }, fetch);
+    setTimeout(() => el.requestUpdate(), 400);
+    return {};
+  };
+  // A power or energy reading in kW or kWh, whatever unit the sensor uses.
+  const scaled = (states, id) => {
+    const s = states[id];
+    const v = parseFloat(s?.state);
+    if (!Number.isFinite(v)) return null;
+    const u = s.attributes?.unit_of_measurement || "";
+    return /^W(h)?$/.test(u) ? v / 1000 : /^MW(h)?$/.test(u) ? v * 1000 : v;
+  };
+  const factorOf = (states, id) => {
+    const u = states[id]?.attributes?.unit_of_measurement || "";
+    return /^W(h)?$/.test(u) ? 1 / 1000 : /^MW(h)?$/.test(u) ? 1000 : 1;
+  };
+  const segmented = (items, current, attr, C) =>
+    `<div style="display:flex;gap:2px;background:var(--secondary-background-color, #111);border:1px solid ${
+      C.track
+    };border-radius:9px;padding:2px;flex-shrink:0;-webkit-tap-highlight-color:transparent">${items
+      .map(
+        ([v, l]) =>
+          `<span data-${attr}="${v}" style="font-size:12px;padding:4px 10px;border-radius:7px;cursor:pointer;background:${
+            String(current) === String(v)
+              ? "var(--sei-seg, rgba(127,127,127,.35))"
+              : "transparent"
+          };color:${
+            String(current) === String(v) ? C.text : C.muted
+          }">${l}</span>`,
+      )
+      .join("")}</div>`;
+  const legendKey = (col, txt, kind) =>
+    `<span style="display:inline-flex;align-items:center;gap:5px"><span style="display:inline-block;${
+      kind === "line"
+        ? `width:14px;border-top:3px solid ${col};border-radius:2px`
+        : kind === "dash"
+          ? `width:14px;border-top:2px dashed ${col}`
+          : kind === "dot"
+            ? `width:14px;border-top:3px dotted ${col}`
+            : `width:9px;height:9px;border-radius:2px;background:${col}`
+    }"></span>${txt}</span>`;
+  const remembered = (key, fallback, allowed) => {
+    let v = fallback;
+    try {
+      v = localStorage.getItem(key) ?? fallback;
+    } catch (x) {
+      /* no storage here */
+    }
+    return allowed.map(String).includes(String(v)) ? v : fallback;
+  };
+  const remember = (key, v) => {
+    try {
+      localStorage.setItem(key, String(v));
+    } catch (x) {
+      /* no storage here */
+    }
+  };
+
+  /* A full-size chart over the page: pinch or wheel to zoom, drag to pan, tap
+     to place the marker, double-tap to reset.
+       o.id, o.ranges [[key, label]], o.range, o.legend (html), o.right (a 0–100 %
+       axis on the right), o.label (for screen readers),
+       o.load(range) → { view: [t0, t1], ext: [a, b], now, yTop, layers, marks, empty }
+       o.info(t, answer, range) → the marker's line.
+     A layer: { pts: [[t, v]] or for a band [[t, lo, hi]], kind: area|line|band,
+     col, w, dash, op, right }. A mark: { t, v, right, col, label }. */
+  const zoomPop = (o) => {
+    if (typeof document === "undefined" || document.getElementById(o.id))
+      return;
+    const p2 = (x) => String(x).padStart(2, "0"),
+      f1 = (v) => v.toFixed(1);
+    const PL = 40,
+      PR = o.right ? 36 : 8;
+    const muted = "var(--secondary-text-color, #8e8e93)",
+      text = "var(--primary-text-color, #fff)",
+      track = "var(--divider-color, #2c2c2e)";
+    let range = o.range,
+      D = null,
+      v0 = 0,
+      v1 = 1,
+      ext = [0, 1],
+      hx = null,
+      loading = true,
+      seq = 0;
+    const ov = document.createElement("div");
+    ov.id = o.id;
+    ov.style.cssText =
+      "position:fixed;top:0;left:0;right:0;bottom:0;z-index:9999;background:rgba(0,0,0,.65);display:flex;align-items:center;justify-content:center;box-sizing:border-box;-webkit-tap-highlight-color:transparent;" +
+      "padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))";
+    ov.innerHTML = `<style>@keyframes zp-spin{to{transform:rotate(360deg)}}
+      #${o.id} .zp-spin{position:absolute;top:6px;right:6px;width:18px;height:18px;box-sizing:border-box;border-radius:50%;
+        border:2px solid ${track};border-top-color:${text};animation:zp-spin .8s linear infinite;pointer-events:none}
+      @media (prefers-reduced-motion:reduce){#${o.id} .zp-spin{animation-duration:2.4s}}</style>
+      <div style="background:var(--card-background-color, #1c1c1e);border-radius:16px;width:min(1000px,100%);padding:14px 16px;box-sizing:border-box;color:${text};display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+          <div class="zp-ranges" style="display:flex;gap:2px;background:var(--secondary-background-color, #111);border:1px solid ${track};border-radius:9px;padding:2px"></div>
+          <div style="display:flex;align-items:center;gap:12px">
+            <span class="zp-reset" style="font-size:12px;color:${muted};cursor:pointer">Reset zoom</span>
+            <span class="zp-close" style="font-size:24px;line-height:1;color:${muted};cursor:pointer;padding:0 4px">×</span></div></div>
+        <div class="zp-info" style="font-size:12px;color:${muted};min-height:16px"></div>
+        <div style="position:relative"><div class="zp-chart" style="touch-action:none;user-select:none;-webkit-user-select:none;cursor:crosshair"></div>
+          <div class="zp-spin" role="status" aria-label="Loading"></div></div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:${muted}">${o.legend}</div>
+        <div style="font-size:11px;color:${muted}">Pinch to zoom · drag to pan · tap to place the marker · double-tap to reset</div></div>`;
+    document.body.appendChild(ov);
+    const $ = (c) => ov.querySelector("." + c),
+      c = $("zp-chart"),
+      info = $("zp-info");
+    const lab = (t) => {
+      const d = new Date(t),
+        hm = `${p2(d.getHours())}:${p2(d.getMinutes())}`;
+      return v1 - v0 > 30 * 3600e3
+        ? `${d.toLocaleDateString("en-GB", { weekday: "short" })} ${hm}`
+        : hm;
+    };
+    const lab2 = (t) => {
+      const d = new Date(t);
+      return `${d.toLocaleDateString("en-GB", { weekday: "short" })} ${p2(
+        d.getHours(),
+      )}:${p2(d.getMinutes())}`;
+    };
+    const draw = () => {
+      $("zp-ranges").innerHTML = o.ranges
+        .map(
+          ([k, l]) =>
+            `<span data-r="${k}" style="font-size:12px;padding:4px 10px;border-radius:7px;cursor:pointer;background:${
+              range === k
+                ? "var(--sei-seg, rgba(127,127,127,.35))"
+                : "transparent"
+            };color:${range === k ? text : muted}">${l}</span>`,
+        )
+        .join("");
+      const W = Math.max(280, c.clientWidth || 600),
+        H = Math.round(Math.min(420, Math.max(220, innerHeight * 0.5)));
+      const B = H - 22,
+        T = 8,
+        pw = W - PL - PR,
+        span = v1 - v0;
+      const X = (t) => PL + ((t - v0) / span) * pw;
+      const yTop = (D && D.yTop) || 0.5;
+      const step =
+        [0.25, 0.5, 1, 2, 5, 10, 20].find((s) => yTop / s <= 5) || 20;
+      const kMax = Math.ceil(yTop / step - 1e-9) * step;
+      const Y = (v) => B - (Math.max(0, Math.min(kMax, v)) / kMax) * (B - T);
+      const Yp = (v) => B - (Math.max(0, Math.min(100, v)) / 100) * (B - T);
+      const g = [
+        `<defs><clipPath id="${
+          o.id
+        }-clip"><rect x="${PL}" y="0" width="${pw}" height="${
+          B + 1
+        }"/></clipPath></defs>`,
+      ];
+      for (let v = 0; v <= kMax + 1e-9; v += step)
+        g.push(
+          `<line x1="${PL}" y1="${f1(Y(v))}" x2="${W - PR}" y2="${f1(
+            Y(v),
+          )}" stroke="${track}"${v ? ' stroke-dasharray="2 4"' : ""}/>`,
+          `<text x="${PL - 5}" y="${f1(
+            Y(v) + 4,
+          )}" text-anchor="end" font-size="11" fill="${muted}">${+v.toFixed(
+            2,
+          )}${v === kMax ? " kW" : ""}</text>`,
+        );
+      if (o.right)
+        [0, 50, 100].forEach((p) =>
+          g.push(
+            `<text x="${W - PR + 5}" y="${f1(
+              Yp(p) + 4,
+            )}" font-size="11" fill="${
+              o.right
+            }" fill-opacity=".8">${p} %</text>`,
+          ),
+        );
+      const tz = -new Date(v0).getTimezoneOffset() * 60000;
+      const ts =
+        [5, 10, 15, 30, 60, 120, 180, 360, 720, 1440]
+          .map((m) => m * 60e3)
+          .find((s) => span / s <= 7) || 864e5;
+      for (let t = Math.ceil((v0 + tz) / ts) * ts - tz; t <= v1; t += ts)
+        g.push(
+          `<line x1="${f1(X(t))}" y1="${T}" x2="${f1(
+            X(t),
+          )}" y2="${B}" stroke="${track}" stroke-opacity=".6"/>`,
+          `<text x="${f1(X(t))}" y="${
+            H - 5
+          }" text-anchor="middle" font-size="11" fill="${muted}">${lab(
+            t,
+          )}</text>`,
+        );
+      const gl = [];
+      const nowT = D ? D.now : Date.now();
+      if (nowT > v0)
+        gl.push(
+          `<rect x="${PL}" y="${T}" width="${f1(
+            Math.min(X(nowT), W - PR) - PL,
+          )}" height="${B - T}" fill="${text}" fill-opacity=".03"/>`,
+        );
+      const thin = (a) => {
+        const f = a.filter((q) => q[0] >= v0 - 3600e3 && q[0] <= v1 + 3600e3);
+        return window.SolarGraph
+          ? window.SolarGraph.core.thin(
+              f,
+              v0,
+              v1,
+              Math.max(c.clientWidth || 600, 300),
+            )
+          : f;
+      };
+      const path = (a, yf, i = 1) =>
+        a
+          .map((q, k) => `${k ? "L" : "M"}${f1(X(q[0]))} ${f1(yf(q[i]))}`)
+          .join(" ");
+      ((D && D.layers) || []).forEach((L) => {
+        const yf = L.right ? Yp : Y;
+        if (L.kind === "band") {
+          const a = L.pts.filter(
+            (q) => q[0] >= v0 - 3600e3 && q[0] <= v1 + 3600e3,
+          );
+          if (a.length > 1)
+            gl.push(
+              `<path d="${path(a, yf, 2)} ${path(
+                [...a].reverse(),
+                yf,
+                1,
+              ).replace(/^M/, "L")} Z" fill="${L.col}" fill-opacity="${
+                L.op ?? 0.16
+              }"/>`,
+            );
+          return;
+        }
+        const a = thin(L.pts);
+        if (a.length < 2) return;
+        if (L.kind === "area")
+          gl.push(
+            `<path d="${path(a, yf)} L${f1(X(a[a.length - 1][0]))} ${B} L${f1(
+              X(a[0][0]),
+            )} ${B} Z" fill="${L.col}" fill-opacity="${L.op ?? 0.9}"/>`,
+          );
+        else
+          gl.push(
+            `<path d="${path(a, yf)}" fill="none" stroke="${
+              L.col
+            }" stroke-width="${
+              L.w || 2
+            }" stroke-linejoin="round" stroke-linecap="round"${
+              L.dash ? ` stroke-dasharray="${L.dash}"` : ""
+            }${L.op ? ` stroke-opacity="${L.op}"` : ""}/>`,
+          );
+      });
+      ((D && D.marks) || []).forEach((m) => {
+        if (!(m.t >= v0 && m.t <= v1)) return;
+        const y = (m.right ? Yp : Y)(m.v);
+        gl.push(
+          `<circle cx="${f1(X(m.t))}" cy="${f1(y)}" r="4" fill="${m.col}"/>`,
+          `<text x="${f1(X(m.t))}" y="${f1(
+            y - 8,
+          )}" text-anchor="middle" font-size="12" font-weight="600" fill="${
+            m.col
+          }">${m.label}</text>`,
+        );
+      });
+      g.push(`<g clip-path="url(#${o.id}-clip)">${gl.join("")}</g>`);
+      if (nowT > v0 && nowT < v1)
+        g.push(
+          `<line x1="${f1(X(nowT))}" y1="${T}" x2="${f1(
+            X(nowT),
+          )}" y2="${B}" stroke="${text}" stroke-opacity=".7"/>`,
+          `<text x="${f1(X(nowT) + 4)}" y="${
+            T + 9
+          }" font-size="10" fill="${text}">now</text>`,
+        );
+      const hov = hx != null && hx >= v0 && hx <= v1;
+      if (hov)
+        g.push(
+          `<line x1="${f1(X(hx))}" y1="${T}" x2="${f1(
+            X(hx),
+          )}" y2="${B}" stroke="${text}" stroke-opacity=".6" stroke-dasharray="3 3"/>`,
+        );
+      c.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="display:block;width:100%;height:auto" role="img" aria-label="${
+        o.label
+      }">${g.join("")}</svg>`;
+      $("zp-spin").style.display = loading ? "block" : "none";
+      if (loading) info.textContent = "Loading…";
+      else if (!D || D.empty) info.textContent = "No data for this range.";
+      else if (hov)
+        info.innerHTML = [lab2(hx), ...o.info(hx, D, range)].join(" · ");
+      else info.textContent = `${lab2(v0)} – ${lab2(v1)}`;
+    };
+    const load = async () => {
+      const my = ++seq;
+      loading = true;
+      hx = null;
+      const first = await Promise.resolve(o.load(range, true)).catch(
+        () => null,
+      );
+      if (my !== seq) return;
+      if (first) {
+        D = first;
+        [v0, v1] = first.view;
+        ext = first.ext;
+      }
+      draw();
+      const full = await Promise.resolve(o.load(range, false)).catch(
+        () => null,
+      );
+      if (my !== seq) return;
+      if (full) {
+        D = full;
+        if (!first) {
+          [v0, v1] = full.view;
+          ext = full.ext;
+        }
+      }
+      loading = false;
+      draw();
+    };
+    const clampV = () => {
+      const all = ext[1] - ext[0],
+        sp = Math.min(Math.max(v1 - v0, 10 * 60e3), all);
+      v0 = Math.min(Math.max(v0, ext[0]), ext[1] - sp);
+      v1 = v0 + sp;
+    };
+    const tAt = (cx) =>
+      v0 +
+      ((cx - c.getBoundingClientRect().left - PL) /
+        Math.max(c.clientWidth - PL - PR, 1)) *
+        (v1 - v0);
+    const zoomAt = (cx, k) => {
+      const a = tAt(cx);
+      v0 = a - (a - v0) * k;
+      v1 = a + (v1 - a) * k;
+      clampV();
+      draw();
+    };
+    const pan = (dx) => {
+      const d = (dx / Math.max(c.clientWidth - PL - PR, 1)) * (v1 - v0);
+      v0 -= d;
+      v1 -= d;
+      clampV();
+      draw();
+    };
+    const reset = () => {
+      v0 = ext[0];
+      v1 = ext[1];
+      draw();
+    };
+    c.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY))
+          pan(-(e.deltaX || e.deltaY));
+        else zoomAt(e.clientX, Math.exp(e.deltaY * 0.0015));
+      },
+      { passive: false },
+    );
+    const ptr = new Map();
+    let pd = 0,
+      moved = 0,
+      lastTap = 0;
+    const dist = () => {
+      if (ptr.size !== 2) return 0;
+      const [a, b] = [...ptr.values()];
+      return Math.abs(a.x - b.x);
+    };
+    c.addEventListener("pointerdown", (e) => {
+      try {
+        c.setPointerCapture(e.pointerId);
+      } catch (x) {
+        /* not capturable */
+      }
+      ptr.set(e.pointerId, { x: e.clientX });
+      pd = dist();
+      if (ptr.size === 1) moved = 0;
+    });
+    c.addEventListener("pointermove", (e) => {
+      const p = ptr.get(e.pointerId);
+      if (!p) {
+        if (e.pointerType === "mouse") {
+          hx = tAt(e.clientX);
+          draw();
+        }
+        return;
+      }
+      if (ptr.size === 1) {
+        const dx = e.clientX - p.x;
+        p.x = e.clientX;
+        moved += Math.abs(dx);
+        pan(dx);
+      } else {
+        p.x = e.clientX;
+        const d = dist(),
+          mid = [...ptr.values()].reduce((a, q) => a + q.x, 0) / 2;
+        moved += 9;
+        if (pd > 0 && d > 0) zoomAt(mid, pd / d);
+        pd = d;
+      }
+    });
+    const up = (e) => {
+      if (!ptr.delete(e.pointerId)) return;
+      pd = 0;
+      // A tap places the marker; a second quick one resets the zoom
+      if (!ptr.size && moved < 6) {
+        if (Date.now() - lastTap < 320) {
+          lastTap = 0;
+          reset();
+        } else {
+          lastTap = Date.now();
+          hx = tAt(e.clientX);
+          draw();
+        }
+      }
+    };
+    c.addEventListener("pointerup", up);
+    c.addEventListener("pointercancel", up);
+    c.addEventListener("pointerleave", (e) => {
+      if (e.pointerType === "mouse") {
+        hx = null;
+        draw();
+      }
+    });
+    c.addEventListener("dblclick", reset);
+    const opened = Date.now();
+    const onKey = (e) => {
+      if (e.key === "Escape") close();
+    };
+    const ro =
+      typeof ResizeObserver === "function"
+        ? new ResizeObserver(() => draw())
+        : null;
+    const close = () => {
+      document.removeEventListener("keydown", onKey);
+      if (ro) ro.disconnect();
+      seq++;
+      ov.remove();
+    };
+    document.addEventListener("keydown", onKey);
+    ov.addEventListener("click", (e) => {
+      if (e.target === ov && Date.now() - opened > 400) close();
+    });
+    $("zp-close").addEventListener("click", close);
+    $("zp-reset").addEventListener("click", reset);
+    $("zp-ranges").addEventListener("click", (e) => {
+      const k = e.target.getAttribute && e.target.getAttribute("data-r");
+      if (k && k !== range) {
+        range = k;
+        load();
+      }
+    });
+    if (ro) ro.observe(c);
+    load();
+    return {
+      close,
+      get answer() {
+        return D;
+      },
+    };
+  };
+
+  // Power means from the recorder in kW, with every state since midnight from
+  // the history: the popups' data, one series per key.
+  const powerSeries = async (hass, ids, first, now, period, rawFrom) => {
+    const list = Object.values(ids).filter(Boolean);
+    const half = period === "hour" ? 1800e3 : 150e3;
+    const SG = window.SolarGraph;
+    const [r, raw] = await Promise.all([
+      hass.callWS({
+        type: "recorder/statistics_during_period",
+        start_time: new Date(first).toISOString(),
+        end_time: new Date(Math.min(now, rawFrom)).toISOString(),
+        statistic_ids: list,
+        period,
+        types: ["mean"],
+        units: { power: "kW" },
+      }),
+      rawFrom < now && SG?.data?.history
+        ? SG.data.history(hass, list, rawFrom, now)
+        : {},
+    ]);
+    const out = {};
+    Object.entries(ids).forEach(([k, id]) => {
+      if (!id) return;
+      const f = id.startsWith("sensor.") ? factorOf(hass.states, id) : 1;
+      const pct =
+        (hass.states[id]?.attributes?.unit_of_measurement || "") === "%";
+      out[k] = [
+        ...(r?.[id] || [])
+          .filter((x) => x.mean !== null && x.mean !== undefined)
+          .map((x) => [new Date(x.start).getTime() + half, x.mean])
+          .filter((p) => p[0] < rawFrom),
+        ...(raw?.[id] || [])
+          .filter((p) => p[1] !== null && Number.isFinite(+p[1]))
+          .map(([t, v]) => [t, pct ? +v : +v * f]),
+      ];
+    });
+    return out;
+  };
+  // Adds step series up, each holding its last value: house = solar + grid −
+  // battery charging, when no house power sensor is given.
+  const addSteps = (lists) => {
+    const SG = window.SolarGraph;
+    const a = lists.filter((l) => l && l.length);
+    if (!a.length) return [];
+    if (SG) return SG.core.sumSteps(a);
+    const m = new Map();
+    a.forEach((l) => l.forEach(([t, v]) => m.set(t, (m.get(t) || 0) + v)));
+    return [...m.entries()].sort((x, y) => x[0] - y[0]);
+  };
+  const negate = (a) => (a || []).map(([t, v]) => [t, -v]);
+
+  // ── Power: the last and next hours of battery, solar, forecast and house ──
+  FORMS.power = {
+    schema: [
+      { name: "house_power", selector: { entity: { domain: "sensor" } } },
+      { name: "battery_power", selector: { entity: { domain: "sensor" } } },
+      { name: "invert_battery", selector: { boolean: {} } },
+      {
+        name: "battery_temperature",
+        selector: { entity: { domain: "sensor" } },
+      },
+      {
+        name: "battery_modules",
+        selector: { entity: { domain: "sensor", multiple: true } },
+      },
+    ],
+    labels: {
+      house_power:
+        "The house's power (empty: worked out from solar, grid and battery)",
+      battery_power: "The battery's power, positive while charging",
+      invert_battery: "The battery's power is positive while discharging",
+      battery_temperature: "The battery's temperature, for the footer",
+      battery_modules: "Each battery module's level, for the footer",
+    },
+    stub: {},
+  };
+  // The power sensors the card reads, by role.
+  const powerRoles = (cfg, E) => {
+    const bat = cfg.battery_power || null;
+    const house =
+      cfg.house_power ||
+      (E.solar_power && E.grid_power && bat ? "derived" : null);
+    return {
+      soc: E.soc || null,
+      sol: E.solar_power || null,
+      load: house === "derived" ? null : house,
+      bat,
+      grid: house === "derived" ? E.grid_power : null,
+      derived: house === "derived",
+    };
+  };
+  // Positive while charging, whichever way the sensor counts.
+  const charging = (cfg, v) => (cfg.invert_battery ? -v : v);
+  const houseOf = (cfg, d) =>
+    addSteps([
+      d.sol,
+      d.grid,
+      negate((d.bat || []).map(([t, v]) => [t, charging(cfg, v)])),
+    ]).map(([t, v]) => [t, Math.max(v, 0)]);
+
+  defineCard(
+    "solar-energy-insights-power",
+    "Power",
+    "Battery, solar, forecast and house power, the last and next 4 or 24 hours. Tap the chart for a zoomable one.",
+    function (states, hass) {
+      const el = this,
+        SD = window.SolarDash;
+      const { C, hm, ws, sub } = SD.ui(el, hass, states);
+      const S = SD.config();
+      if (!S) return sub("Reading the settings…");
+      const cfg = this._config || {};
+      const E = S.entities || {};
+      const IDS = powerRoles(cfg, E);
+      if (!IDS.soc && !IDS.sol)
+        return sub(
+          "Needs the battery level or the solar power in the integration's settings.",
+        );
+      const K = { ...TILE, axis: C.muted, sub: C.muted, track: C.track };
+      const Wd = widthOf(el);
+      const W = (window.__sei = window.__sei || {});
+
+      // 8 h / 48 h: 4 or 24 hours either side of now, remembered on this device
+      if (W.powerSpan === undefined)
+        W.powerSpan = +remembered("sei_power_span", "24", ["4", "24"]);
+      const fcIds = [E.solcast_today, E.solcast_tomorrow].filter(Boolean);
+      const forecastAll = () =>
+        fcIds
+          .flatMap((id) => states[id]?.attributes?.detailedForecast || [])
+          .map((p) => ({
+            t: new Date(p.period_start).getTime() + 900e3,
+            v: p.pv_estimate || 0,
+            lo: p.pv_estimate10 ?? p.pv_estimate ?? 0,
+            hi: p.pv_estimate90 ?? p.pv_estimate ?? 0,
+          }))
+          .sort((a, b) => a.t - b.t);
+      const plan = ws("plan", "solar_energy_insights/plan", 60);
+      const socNow = IDS.soc ? parseFloat(states[IDS.soc]?.state) : NaN;
+
+      const openPop = () => {
+        const ctx = { hass: el._hass, plan, cfg, IDS };
+        zoomPop({
+          id: "sei-power-pop",
+          label: "Battery, solar, forecast and house power",
+          ranges: [
+            ["8h", "8 h"],
+            ["today", "Today"],
+            ["48h", "48 h"],
+            ["7d", "7 days"],
+          ],
+          range: W.powerSpan === 4 ? "8h" : "48h",
+          right: K.bat,
+          legend:
+            legendKey(K.bat, "Battery %", "line") +
+            legendKey(K.bat, "Plan", "dot") +
+            legendKey(K.sol, "Solar") +
+            (fcIds.length ? legendKey(K.sol, "Forecast", "dash") : "") +
+            (IDS.load || IDS.derived ? legendKey(K.load, "House", "line") : ""),
+          load: async (range, quick) => {
+            const now = Date.now(),
+              d0 = new Date();
+            d0.setHours(0, 0, 0, 0);
+            const d1 = new Date(d0);
+            d1.setDate(d1.getDate() + 1);
+            const [start, end] =
+              range === "8h"
+                ? [now - 4 * 3600e3, now + 4 * 3600e3]
+                : range === "today"
+                  ? [d0.getTime(), d1.getTime()]
+                  : range === "48h"
+                    ? [now - 864e5, now + 864e5]
+                    : [now - 7 * 864e5, now + 864e5];
+            const fa = forecastAll();
+            const fn = fa.filter((p) => p.t <= now).pop();
+            const fc = [
+              ...(fn ? [{ ...fn, t: now }] : []),
+              ...fa.filter((p) => p.t > now),
+            ];
+            const curve = (ctx.plan?.curve || [])
+              .map(([t, v]) => [new Date(t).getTime(), v])
+              .filter((p) => p[0] >= now - 120e3);
+            // The range sets the first view only: history reaches further back
+            // and the forecast to its end, to pan to.
+            const first = Math.min(
+              start,
+              now - (range === "7d" ? 30 : 7) * 864e5,
+            );
+            const last = Math.max(
+              end,
+              fc.length ? fc[fc.length - 1].t : 0,
+              curve.length ? curve[curve.length - 1][0] : 0,
+            );
+            let data = {};
+            if (!quick) {
+              const rawFrom =
+                window.SolarGraph?.data?.history && range !== "7d"
+                  ? d0.getTime()
+                  : Infinity;
+              data = await powerSeries(
+                ctx.hass,
+                {
+                  soc: IDS.soc,
+                  sol: IDS.sol,
+                  load: IDS.load,
+                  bat: IDS.bat,
+                  grid: IDS.grid,
+                },
+                first,
+                now,
+                range === "7d" ? "hour" : "5minute",
+                rawFrom,
+              );
+              ["sol", "load", "grid"].forEach((k) => {
+                if (k !== "grid" && data[k])
+                  data[k] = data[k].map(([t, v]) => [t, Math.max(v, 0)]);
+              });
+              if (IDS.derived) data.load = houseOf(cfg, data);
+              // A level that hasn't changed since midnight has no state today
+              if (Number.isFinite(socNow))
+                data.soc = [
+                  ...(data.soc || []).filter((q) => q[0] < now),
+                  [now, socNow],
+                ];
+            }
+            const lastSoc = (data.soc || []).length
+              ? data.soc[data.soc.length - 1]
+              : null;
+            const cl =
+              lastSoc && curve.length && now - lastSoc[0] <= 15 * 60e3
+                ? [lastSoc, ...curve.filter((q) => q[0] > lastSoc[0])]
+                : curve;
+            const fullAt = ctx.plan?.charge?.full_at
+              ? new Date(ctx.plan.charge.full_at).getTime()
+              : null;
+            const limit = ctx.plan?.charge_limit_pct ?? 100;
+            const yTop = Math.max(
+              0.5,
+              ...fc.map((p) => p.hi),
+              ...(data.sol || []).map((q) => q[1]),
+              ...(data.load || []).map((q) => q[1]),
+            );
+            return {
+              view: [start, end],
+              ext: [first, last],
+              now,
+              yTop,
+              data,
+              fc,
+              cl,
+              empty:
+                !quick &&
+                !(data.sol || []).length &&
+                !(data.soc || []).length &&
+                !fc.length,
+              layers: [
+                { pts: data.sol || [], kind: "area", col: K.sol },
+                {
+                  pts: fc.map((p) => [p.t, p.lo, p.hi]),
+                  kind: "band",
+                  col: K.sol,
+                },
+                {
+                  pts: fc.map((p) => [p.t, p.v]),
+                  kind: "line",
+                  col: K.sol,
+                  dash: "5 4",
+                },
+                { pts: data.load || [], kind: "line", col: K.load },
+                {
+                  pts: data.soc || [],
+                  kind: "line",
+                  col: K.bat,
+                  w: 3,
+                  right: true,
+                },
+                {
+                  pts: cl,
+                  kind: "line",
+                  col: K.bat,
+                  w: 3,
+                  dash: "1 6",
+                  right: true,
+                },
+              ],
+              marks:
+                fullAt && fullAt > now
+                  ? [
+                      {
+                        t: fullAt,
+                        v: limit,
+                        right: true,
+                        col: K.bat,
+                        label: `full ${hm(fullAt)}`,
+                      },
+                    ]
+                  : [],
+            };
+          },
+          info: (hx, D, range) => {
+            const bucket = range === "7d" ? 3600e3 : 300e3;
+            const nr = (a, tol) => {
+              let b = null,
+                bd = Infinity;
+              (a || []).forEach((q) => {
+                const d = Math.abs(q[0] - hx);
+                if (d < bd) {
+                  bd = d;
+                  b = q;
+                }
+              });
+              return bd <= tol ? b : null;
+            };
+            const col = (cc, txt) => `<span style="color:${cc}">${txt}</span>`;
+            const parts = [];
+            if (hx <= D.now) {
+              const s = nr(D.data.sol, bucket),
+                l = nr(D.data.load, bucket),
+                b = nr(D.data.soc, bucket),
+                p = nr(D.data.bat, bucket);
+              if (s) parts.push(col(K.sol, `Solar ${s[1].toFixed(2)} kW`));
+              if (l) parts.push(col(K.load, `House ${l[1].toFixed(2)} kW`));
+              if (b) {
+                let t = `Battery ${Math.round(b[1])} %`;
+                if (p) {
+                  const v = charging(cfg, p[1]);
+                  if (Math.abs(v) >= 0.02)
+                    t += ` ${v > 0 ? "charging" : "discharging"} ${Math.abs(
+                      v,
+                    ).toFixed(2)} kW`;
+                }
+                parts.push(col(K.bat, t));
+              }
+            } else {
+              const q = (() => {
+                const f = nr(
+                  D.fc.map((x) => [x.t, x.v, x.lo, x.hi]),
+                  1800e3,
+                );
+                return f;
+              })();
+              const b = nr(D.cl, 1800e3);
+              if (q)
+                parts.push(
+                  col(
+                    K.sol,
+                    `Forecast ${q[1].toFixed(2)} kW <span style="color:${
+                      K.axis
+                    }">(${q[2].toFixed(1)}–${q[3].toFixed(1)})</span>`,
+                  ),
+                );
+              if (b)
+                parts.push(col(K.bat, `Battery plan ${Math.round(b[1])} %`));
+            }
+            return parts;
+          },
+        });
+      };
+      onTap(el, (ev) => {
+        if (tappedOn(ev, "data-zoom")) {
+          openPop();
+          return true;
+        }
+        const n = tappedOn(ev, "data-span");
+        if (!n) return false;
+        const v = +n.getAttribute("data-span");
+        if (v !== W.powerSpan) {
+          W.powerSpan = v;
+          remember("sei_power_span", v);
+          (W.cards || new Set()).forEach(
+            (c) => c.requestUpdate && c.requestUpdate(),
+          );
+        }
+        return true;
+      });
+      const SPAN = W.powerSpan;
+
+      // History, the last 24 hours as 5-minute means, kept on the device and read
+      // again every minute; the bucket under way ends at each sensor's state now.
+      const nowMs = Date.now(),
+        t0 = nowMs - SPAN * 3600e3,
+        t1 = nowMs + SPAN * 3600e3;
+      const keys = ["soc", "sol", "load", "bat", "grid"].filter((k) => IDS[k]);
+      const P48 = keepFor(
+        el,
+        "card:power-24h:" + keys.map((k) => IDS[k]).join(","),
+        { every: 60e3 },
+        () => {
+          const a = Date.now() - 24 * 3600e3;
+          const call = hass.callWS({
+            type: "recorder/statistics_during_period",
+            start_time: new Date(a).toISOString(),
+            end_time: new Date().toISOString(),
+            statistic_ids: keys.map((k) => IDS[k]),
+            period: "5minute",
+            types: ["mean"],
+            units: { power: "kW" },
+          });
+          return (SD.within ? SD.within(call, 75e3, "The history") : call).then(
+            (r) => {
+              const d = {};
+              keys.forEach((k) => {
+                d[k] = (r?.[IDS[k]] || [])
+                  .filter((x) => x.mean !== null && x.mean !== undefined)
+                  .map((x) => [
+                    new Date(x.start).getTime() + 150e3,
+                    Math.round(x.mean * 1000) / 1000,
+                  ]);
+              });
+              if (!Object.values(d).some((x) => x.length))
+                throw new Error("no history yet");
+              return d;
+            },
+          );
+        },
+      );
+      // Redrawn every minute even when nothing changes, so "now" moves
+      if (!el.__tick)
+        el.__tick = setInterval(() => {
+          if (!el.isConnected) {
+            clearInterval(el.__tick);
+            el.__tick = null;
+            return;
+          }
+          el._drawn = undefined;
+          el.requestUpdate();
+        }, 60e3);
+      const live = (k) => {
+        const id = IDS[k];
+        if (!id) return null;
+        const v =
+          k === "soc" ? parseFloat(states[id]?.state) : scaled(states, id);
+        return Number.isFinite(v) ? [nowMs, v] : null;
+      };
+      const past = {};
+      keys.forEach((k) => {
+        const a = ((P48.v && P48.v[k]) || []).filter((p) => p[0] < nowMs);
+        const q = live(k);
+        past[k] = q && P48.v ? [...a, q] : a;
+      });
+      if (IDS.derived) past.load = houseOf(cfg, past);
+      const thinP = (a) =>
+        window.SolarGraph ? window.SolarGraph.core.thin(a, t0, nowMs, Wd) : a;
+      ["soc", "sol", "load"].forEach((k) => {
+        past[k] = thinP(
+          (past[k] || []).filter((p) => p[0] >= t0 - 300e3 && p[0] <= nowMs),
+        );
+      });
+      // The house: a rolling median over 25 minutes, so short spikes don't lead
+      const load = past.load.map((p, i, a) => {
+        const w = a
+          .slice(Math.max(0, i - 2), i + 3)
+          .map((q) => q[1])
+          .sort((x, y) => x - y);
+        return [p[0], Math.max(w[w.length >> 1], 0)];
+      });
+
+      // Next hours: the plan and Solcast
+      const curve = (plan?.curve || [])
+        .map(([t, v]) => [new Date(t).getTime(), v])
+        .filter((p) => p[0] >= nowMs - 120e3 && p[0] <= t1);
+      const ch = plan?.charge || {},
+        limit = plan?.charge_limit_pct ?? 100;
+      const fcAll = forecastAll();
+      const fcNow = fcAll.filter((p) => p.t <= nowMs).pop();
+      const fc = [
+        ...(fcNow ? [{ ...fcNow, t: nowMs }] : []),
+        ...fcAll.filter((p) => p.t > nowMs && p.t <= t1),
+      ];
+
+      // The footer: the battery's facts
+      const capKwh = E.battery_capacity
+        ? scaled(states, E.battery_capacity)
+        : null;
+      const mods = (cfg.battery_modules || [])
+        .map((id) => parseFloat(states[id]?.state))
+        .filter(Number.isFinite);
+      const temp = cfg.battery_temperature
+        ? parseFloat(states[cfg.battery_temperature]?.state)
+        : NaN;
+      const dTot = E.battery_discharged
+        ? scaled(states, E.battery_discharged)
+        : null;
+      const cTot = E.battery_charged ? scaled(states, E.battery_charged) : null;
+      const batFacts = [
+        capKwh ? `${capKwh.toFixed(1)} kWh` : "",
+        mods.length > 1
+          ? `${mods.length} modules within ${Math.round(
+              Math.max(...mods) - Math.min(...mods),
+            )} %`
+          : "",
+        Number.isFinite(temp) ? `${Math.round(temp)} °C` : "",
+        capKwh && dTot ? `${Math.round(dTot / capKwh)} cycles` : "",
+        cTot > 0 && dTot
+          ? `${Math.round((dTot / cTot) * 100)} % round trip`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+
+      // The chart
+      const kMax = Math.max(
+        2,
+        Math.ceil(
+          Math.max(
+            0,
+            ...past.sol.map((p) => p[1]),
+            ...load.map((p) => p[1]),
+            ...fc.map((p) => p.hi),
+          ) / 2,
+        ) * 2,
+      );
+      const L = 2,
+        R = 2,
+        T = 22,
+        Hc = 132,
+        B = T + Hc,
+        Hs = B + 20;
+      const X = (t) => L + ((t - t0) / (t1 - t0)) * (Wd - L - R);
+      const Yp = (v) => T + ((100 - Math.max(0, Math.min(100, v))) / 100) * Hc;
+      const Yk = (v) => T + Hc - (Math.max(0, Math.min(kMax, v)) / kMax) * Hc;
+      const f1 = (v) => v.toFixed(1);
+      const line = (pts, yf) =>
+        pts
+          .map(([t, v], k) => `${k ? "L" : "M"}${f1(X(t))} ${f1(yf(v))}`)
+          .join(" ");
+      const area = (pts, yf) =>
+        pts.length < 2
+          ? ""
+          : `${line(pts, yf)} L${f1(X(pts[pts.length - 1][0]))} ${B} L${f1(
+              X(pts[0][0]),
+            )} ${B} Z`;
+      const kHalf = kMax / 2;
+      const g = [
+        `<rect x="${L}" y="${T}" width="${f1(
+          X(nowMs) - L,
+        )}" height="${Hc}" fill="${C.text}" fill-opacity=".03"/>`,
+        `<line x1="${L}" y1="${B}" x2="${Wd - R}" y2="${B}" stroke="${
+          K.track
+        }"/>`,
+        `<line x1="${L}" y1="${f1(Yk(kHalf))}" x2="${Wd - R}" y2="${f1(
+          Yk(kHalf),
+        )}" stroke="${K.track}" stroke-dasharray="2 4"/>`,
+        `<text x="${L}" y="${f1(Yk(kHalf) - 4)}" font-size="11" fill="${
+          K.axis
+        }">${kHalf} kW</text>`,
+      ];
+      if (IDS.soc)
+        g.push(
+          `<line x1="${L}" y1="${f1(Yp(100))}" x2="${Wd - R}" y2="${f1(
+            Yp(100),
+          )}" stroke="${K.track}" stroke-dasharray="2 4"/>`,
+          `<text x="${Wd - R}" y="${f1(
+            Yp(100) - 4,
+          )}" text-anchor="end" font-size="11" fill="${K.axis}">100 %</text>`,
+        );
+      // Solar measured, then Solcast: P10–P90 as a band, P50 dashed
+      g.push(
+        `<path d="${area(past.sol, Yk)}" fill="${K.sol}" fill-opacity=".9"/>`,
+      );
+      if (fc.length > 1) {
+        const hi = fc.map((p) => [p.t, p.hi]),
+          lo = fc.map((p) => [p.t, p.lo]).reverse(),
+          mid = fc.map((p) => [p.t, p.v]);
+        g.push(
+          `<path d="${line(hi, Yk)} ${line(lo, Yk).replace(
+            /^M/,
+            "L",
+          )} Z" fill="${K.sol}" fill-opacity=".16"/>`,
+          `<path d="${line(mid, Yk)}" fill="none" stroke="${
+            K.sol
+          }" stroke-width="2" stroke-dasharray="5 4"/>`,
+        );
+      }
+      if (load.length > 1)
+        g.push(
+          `<path d="${line(load, Yk)}" fill="none" stroke="${
+            K.load
+          }" stroke-width="2" stroke-linejoin="round"/>`,
+        );
+      // The battery measured, then the plan, carrying on from the level now
+      if (Number.isFinite(socNow))
+        past.soc = [...past.soc.filter((p) => p[0] < nowMs), [nowMs, socNow]];
+      const lastSoc = past.soc.length ? past.soc[past.soc.length - 1] : null;
+      const curveL =
+        lastSoc && curve.length && nowMs - lastSoc[0] <= 15 * 60e3
+          ? [lastSoc, ...curve.filter((p) => p[0] > lastSoc[0])]
+          : curve;
+      if (past.soc.length > 1)
+        g.push(
+          `<path d="${line(past.soc, Yp)}" fill="none" stroke="${
+            K.bat
+          }" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>`,
+        );
+      if (curveL.length > 1)
+        g.push(
+          `<path d="${line(curveL, Yp)}" fill="none" stroke="${
+            K.bat
+          }" stroke-width="3" stroke-dasharray="1 6" stroke-linecap="round"/>`,
+        );
+      const fullT = ch.full_at ? new Date(ch.full_at).getTime() : null;
+      if (fullT && fullT > nowMs && fullT <= t1) {
+        // Near the right edge the label goes under the line, clear of "100 %"
+        const fx = X(fullT),
+          right = fx > Wd - R - 90;
+        g.push(
+          `<circle cx="${f1(fx)}" cy="${f1(Yp(limit))}" r="4" fill="${
+            K.bat
+          }"/>`,
+          `<text x="${f1(right ? fx - 8 : Math.max(fx, L + 34))}" y="${f1(
+            right ? Yp(limit) + 17 : Yp(limit) - 8,
+          )}" text-anchor="${
+            right ? "end" : "middle"
+          }" font-size="12" font-weight="600" fill="${K.bat}">full ${hm(
+            ch.full_at,
+          )}</text>`,
+        );
+      }
+      if (SPAN === 4) {
+        const h = new Date(t0);
+        h.setMinutes(0, 0, 0);
+        for (let t = h.getTime() + 3600e3; t < t1; t += 3600e3)
+          if (Math.abs(t - nowMs) > 20 * 60e3)
+            g.push(
+              `<line x1="${f1(X(t))}" y1="${T}" x2="${f1(
+                X(t),
+              )}" y2="${B}" stroke="${K.track}" stroke-opacity=".6"/>`,
+            );
+      }
+      // When the sun next reaches the level in the settings: the plan's time,
+      // else read off Solcast at that level.
+      const sunKw = plan?.solar_from?.kw ?? S.solar_from_kw ?? null;
+      let sunAt = plan?.solar_from?.at
+        ? new Date(plan.solar_from.at).getTime()
+        : null;
+      if (sunKw && !plan?.solar_from && fc.length > 1) {
+        let below = fc[0].v < sunKw;
+        for (let k = 1; k < fc.length && !sunAt; k++) {
+          const a = fc[k - 1],
+            b = fc[k];
+          if (below && b.v >= sunKw)
+            sunAt =
+              a.t + (b.t - a.t) * (b.v > a.v ? (sunKw - a.v) / (b.v - a.v) : 1);
+          below = b.v < sunKw;
+        }
+      }
+      if (sunKw && sunAt && sunAt > nowMs && sunAt <= t1) {
+        const r5 = new Date(Math.round(sunAt / 300e3) * 300e3);
+        const sx = X(sunAt),
+          sy = Yk(sunKw),
+          edge = sx < L + 90 ? "start" : "end";
+        g.push(
+          `<line x1="${f1(sx)}" y1="${B}" x2="${f1(sx)}" y2="${f1(
+            sy,
+          )}" stroke="${K.sol}" stroke-width="1.5" stroke-dasharray="2 3"/>`,
+          `<circle cx="${f1(sx)}" cy="${f1(sy)}" r="4" fill="${K.sol}"/>`,
+          `<text x="${f1(edge === "end" ? sx - 7 : sx + 7)}" y="${f1(
+            sy + 4,
+          )}" text-anchor="${edge}" font-size="12" font-weight="600" fill="${
+            K.sol
+          }">${sunKw} kW ~${hm(r5.toISOString())}</text>`,
+        );
+      }
+      const xn = f1(X(nowMs));
+      g.push(
+        `<line x1="${xn}" y1="${T - 4}" x2="${xn}" y2="${B}" stroke="${
+          C.text
+        }" stroke-opacity=".7"/>`,
+      );
+      if (Number.isFinite(socNow))
+        g.push(
+          `<circle cx="${xn}" cy="${f1(Yp(socNow))}" r="4.5" fill="${
+            C.text
+          }"/>`,
+        );
+      const wd = (t) =>
+        SPAN === 4
+          ? hm(new Date(t).toISOString())
+          : new Date(t).toLocaleDateString("en-GB", { weekday: "short" }) +
+            " " +
+            String(new Date(t).getHours()).padStart(2, "0") +
+            "h";
+      g.push(
+        `<text x="${L}" y="${Hs - 4}" font-size="11" fill="${K.axis}">${wd(
+          t0,
+        )}</text>`,
+        `<text x="${xn}" y="${
+          Hs - 4
+        }" text-anchor="middle" font-size="11" fill="${C.text}">now</text>`,
+        `<text x="${Wd - R}" y="${
+          Hs - 4
+        }" text-anchor="end" font-size="11" fill="${K.axis}">${wd(t1)}</text>`,
+      );
+      const legend =
+        `<div style="display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:${K.sub};margin-top:8px">` +
+        (IDS.soc ? legendKey(K.bat, "Battery", "line") : "") +
+        (IDS.sol ? legendKey(K.sol, "Solar") : "") +
+        (fc.length ? legendKey(K.sol, "Forecast", "dash") : "") +
+        (load.length ? legendKey(K.load, "House", "line") : "") +
+        `</div>`;
+      const footer = batFacts
+        ? `<div style="font-size:11px;color:${K.axis};border-top:1px solid ${K.track};padding-top:8px;margin-top:10px;white-space:normal">Battery · ${batFacts}</div>`
+        : "";
+      const mark = SD.jumpMark ? SD.jumpMark("battery") : "";
+      return (
+        mark +
+        `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+      <span style="font-size:13px;color:${K.axis}">${
+        SPAN === 4 ? "4 h back · 4 h ahead" : "Last 24 h · next 24 h"
+      }${
+        !P48.v && P48.error
+          ? ` · <span style="color:${C.bad}">history: ${P48.error}</span>`
+          : ""
+      }</span>${segmented(
+        [
+          [4, "8 h"],
+          [24, "48 h"],
+        ],
+        SPAN,
+        "span",
+        C,
+      )}</div>` +
+        `<svg data-zoom="1" viewBox="0 0 ${Wd} ${Hs}" style="display:block;width:100%;height:auto;margin-top:10px;cursor:zoom-in" role="img"` +
+        ` aria-label="Battery, solar, forecast and house power for the last and next ${SPAN} hours. Tap to open the zoomable graph">${g.join(
+          "",
+        )}</svg>` +
+        legend +
+        footer
+      );
+    },
+    FORMS.power,
+  );
+
+  // ── Solar today: so far against yesterday and the forecast, per string ─────
+  FORMS.solarToday = {
+    schema: [
+      {
+        name: "view",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: [
+              { value: "strings", label: "Strings" },
+              { value: "hourly", label: "Hourly" },
+              { value: "week", label: "Week" },
+            ],
+          },
+        },
+      },
+      { name: "hours", selector: { text: {} } },
+      { name: "window_entity", selector: { entity: { domain: "sensor" } } },
+      {
+        name: "forecast_field",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: [
+              { value: "auto", label: "As Solcast is set up" },
+              { value: "estimate", label: "Estimate (P50)" },
+              { value: "estimate10", label: "Low (P10)" },
+              { value: "estimate90", label: "High (P90)" },
+            ],
+          },
+        },
+      },
+    ],
+    labels: {
+      view: "First view, until one is picked on the card",
+      hours: "Hours shown, as from-to, e.g. 7-17 (empty: from the sun)",
+      window_entity: "Or a sensor with start and end hours as attributes",
+      forecast_field: "Solcast's forecast field",
+    },
+    stub: { view: "strings", forecast_field: "auto" },
+  };
+  // The day's hours on the chart: set, from a sensor, or around the sun.
+  const solarWindow = (cfg, states, now) => {
+    const pick = (a, b) =>
+      Number.isFinite(a) && Number.isFinite(b) && b > a ? [a, b] : null;
+    const set = String(cfg.hours || "").match(
+      /^\s*(\d{1,2})\s*[-–]\s*(\d{1,2})\s*$/,
+    );
+    if (set) {
+      const w = pick(+set[1], +set[2]);
+      if (w) return w;
+    }
+    const a = cfg.window_entity && states[cfg.window_entity]?.attributes;
+    if (a) {
+      const w = pick(parseInt(a.start), parseInt(a.end));
+      if (w) return w;
+    }
+    const sun = states["sun.sun"]?.attributes || {};
+    const hour = (iso) => {
+      const d = iso ? new Date(iso) : null;
+      return d && d.toDateString() === now.toDateString()
+        ? d.getHours() + d.getMinutes() / 60
+        : null;
+    };
+    // Today's sunrise and sunset: before sunrise, the next ones; after them,
+    // the last ones are as good, a day apart
+    let rise = hour(sun.next_rising),
+      set_ = hour(sun.next_setting);
+    if (rise === null && sun.next_rising) {
+      const d = new Date(sun.next_rising);
+      rise = d.getHours() + d.getMinutes() / 60;
+    }
+    if (set_ === null && sun.next_setting) {
+      const d = new Date(sun.next_setting);
+      set_ = d.getHours() + d.getMinutes() / 60;
+    }
+    return (
+      pick(
+        Math.max(0, Math.floor(rise ?? 6) - 1),
+        Math.min(24, Math.ceil(set_ ?? 20)),
+      ) || [5, 21]
+    );
+  };
+  const forecastField = (cfg, states) => {
+    if (cfg.forecast_field && cfg.forecast_field !== "auto")
+      return "pv_" + cfg.forecast_field;
+    const sel = Object.keys(states).find(
+      (id) => id.startsWith("select.") && id.endsWith("_use_forecast_field"),
+    );
+    const v = sel && states[sel].state;
+    return "pv_" + (/^estimate(10|90)?$/.test(v || "") ? v : "estimate");
+  };
+
+  defineCard(
+    "solar-energy-insights-solar-today",
+    "Solar today",
+    "Today's solar so far, against yesterday and the forecast, with each string, the hours and the week ahead. Tap the chart for a zoomable one.",
+    function (states, hass) {
+      const el = this,
+        SD = window.SolarDash;
+      const { C, num, val, attr, sub } = SD.ui(el, hass, states);
+      const S = SD.config();
+      if (!S) return sub("Reading the settings…");
+      const cfg = this._config || {};
+      const E = S.entities || {},
+        TODAY = S.today || {};
+      const K = {
+        fc: TILE.fc,
+        axis: C.muted,
+        sub: C.muted,
+        track: C.track,
+        ok: C.ok,
+        warn: C.heavy,
+        bad: C.bad,
+      };
+      const n = (id) => (id ? num(val(id)) : null);
+      const f1 = (v) => v.toFixed(1);
+      const W = (window.__sei = window.__sei || {});
+      const Wd = widthOf(el);
+      const STR = (S.strings || [])
+        .filter((s) => s.power)
+        .map((s, i) => ({
+          ...s,
+          label: s.name || `PV${s.n}`,
+          col: stringColour(i),
+        }));
+
+      // Strings, Hourly or Week, remembered on this device and shared by
+      // every copy of the card
+      const VIEWS = [
+        ...(STR.length
+          ? [
+              ["strings", "Strings"],
+              ["hourly", "Hourly"],
+            ]
+          : []),
+        ...(E.solcast_today ? [["week", "Week"]] : []),
+      ];
+      const setView = (v) => {
+        W.solarView = v;
+        remember("sei_solar_view", v);
+        (W.cards || new Set()).forEach(
+          (c) => c.requestUpdate && c.requestUpdate(),
+        );
+      };
+      if (W.solarView === undefined)
+        W.solarView = remembered("sei_solar_view", cfg.view || "strings", [
+          "strings",
+          "hourly",
+          "week",
+        ]);
+      // The Now card's rows: "today" opens the strings, "tomorrow" the week
+      if (!W.solarJump && typeof window.addEventListener === "function") {
+        W.solarJump = true;
+        window.addEventListener("sei-jump", (ev) => {
+          const k = ev?.detail?.key;
+          if (k === "forecast") setView("week");
+          else if (k === "today") setView("strings");
+        });
+      }
+      const VIEW = VIEWS.some(([k]) => k === W.solarView)
+        ? W.solarView
+        : (VIEWS[0] || [""])[0];
+
+      const openPop = () => {
+        if (!STR.length) return;
+        const h = el._hass;
+        zoomPop({
+          id: "sei-solar-pop",
+          label: "Solar power per string",
+          ranges: [
+            ["3h", "3 h"],
+            ["today", "Today"],
+            ["24h", "24 h"],
+            ["7d", "7 days"],
+          ],
+          range: "3h",
+          legend:
+            legendKey(C.text, "Total", "line") +
+            STR.map((s) => legendKey(s.col, s.label, "line")).join(""),
+          load: async (range, quick) => {
+            const now = Date.now(),
+              d0 = new Date();
+            d0.setHours(0, 0, 0, 0);
+            const start =
+              range === "today"
+                ? d0.getTime()
+                : range === "3h"
+                  ? now - 3 * 3600e3
+                  : range === "24h"
+                    ? now - 864e5
+                    : now - 7 * 864e5;
+            // "now" sits at 85 % of the first view, with that room to pan to
+            const end = now + ((now - start) * 3) / 17;
+            const first = Math.min(
+              start,
+              now - (range === "7d" ? 30 : 7) * 864e5,
+            );
+            let data = {};
+            if (!quick) {
+              const rawFrom =
+                window.SolarGraph?.data?.history && range !== "7d"
+                  ? d0.getTime()
+                  : Infinity;
+              const ids = {};
+              STR.forEach((s) => (ids[s.n] = s.power));
+              data = await powerSeries(
+                h,
+                ids,
+                first,
+                now,
+                range === "7d" ? "hour" : "5minute",
+                rawFrom,
+              );
+              Object.keys(data).forEach(
+                (k) => (data[k] = data[k].map(([t, v]) => [t, Math.max(v, 0)])),
+              );
+            }
+            const tot = addSteps(STR.map((s) => data[s.n] || []));
+            return {
+              view: [start, end],
+              ext: [first, end],
+              now,
+              yTop: Math.max(0.5, ...tot.map((q) => q[1])),
+              data,
+              tot,
+              empty: !quick && !tot.length,
+              layers: [
+                { pts: tot, kind: "area", col: C.text, op: 0.06 },
+                { pts: tot, kind: "line", col: C.text, w: 1.6, op: 0.85 },
+                ...STR.map((s) => ({
+                  pts: data[s.n] || [],
+                  kind: "line",
+                  col: s.col,
+                  w: 2.2,
+                })),
+              ],
+            };
+          },
+          info: (hx, D, range) => {
+            const bucket = range === "7d" ? 3600e3 : 300e3;
+            const nr = (a) => {
+              let b = null,
+                bd = Infinity;
+              (a || []).forEach((q) => {
+                const d = Math.abs(q[0] - hx);
+                if (d < bd) {
+                  bd = d;
+                  b = q;
+                }
+              });
+              return bd <= bucket ? b : null;
+            };
+            const q = nr(D.tot);
+            if (!q) return [];
+            return [
+              `<b style="color:${C.text};font-weight:500">${q[1].toFixed(
+                2,
+              )} kW</b>`,
+              ...STR.map((s) => {
+                const z = nr(D.data[s.n]);
+                return z
+                  ? `<span style="color:${s.col}">${s.label} ${z[1].toFixed(
+                      2,
+                    )}</span>`
+                  : "";
+              }).filter(Boolean),
+            ];
+          },
+        });
+      };
+      onTap(el, (ev) => {
+        const b = tappedOn(ev, "data-view");
+        if (b) {
+          setView(b.getAttribute("data-view"));
+          return true;
+        }
+        if (tappedOn(ev, "data-zoom")) {
+          openPop();
+          return true;
+        }
+        return false;
+      });
+
+      // ── The headline: today so far, against yesterday at this time and the forecast
+      const now = new Date(),
+        nowMs = now.getTime();
+      const pad = (x) => String(x).padStart(2, "0");
+      const iso = (d) =>
+        `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      const today = iso(now);
+      const solarToday = TODAY.solar || null;
+      // Without a daily counter, the solar counter's change since midnight
+      const SO =
+        !solarToday && E.solar
+          ? keepFor(
+              el,
+              "card:solar-so-far:" + E.solar,
+              { every: 60e3, scope: today },
+              () => {
+                const d0 = new Date(now);
+                d0.setHours(0, 0, 0, 0);
+                return hass
+                  .callWS({
+                    type: "recorder/statistics_during_period",
+                    start_time: d0.toISOString(),
+                    end_time: new Date().toISOString(),
+                    statistic_ids: [E.solar],
+                    period: "5minute",
+                    types: ["change"],
+                    units: { energy: "kWh" },
+                  })
+                  .then((r) =>
+                    (r?.[E.solar] || []).reduce(
+                      (a, x) => a + Math.max(x.change || 0, 0),
+                      0,
+                    ),
+                  );
+              },
+            )
+          : {};
+      const yieldT = (solarToday ? scaled(states, solarToday) : SO.v) ?? 0;
+      // Yesterday's hours, kept on the device for the day
+      const y0 = new Date(now);
+      y0.setHours(0, 0, 0, 0);
+      y0.setDate(y0.getDate() - 1);
+      const yk = iso(y0);
+      const yIds = [solarToday, E.solar].filter(Boolean);
+      const YK = yIds.length
+        ? keepFor(
+            el,
+            "card:yesterday-hours:" + yIds.join(","),
+            { every: 24 * 3600e3, scope: yk },
+            () => {
+              const e = new Date(y0);
+              e.setDate(e.getDate() + 1);
+              return hass
+                .callWS({
+                  type: "recorder/statistics_during_period",
+                  start_time: y0.toISOString(),
+                  end_time: e.toISOString(),
+                  statistic_ids: yIds,
+                  period: "hour",
+                  types: ["change"],
+                  units: { energy: "kWh" },
+                })
+                .then((r) => {
+                  const rows =
+                    (r?.[yIds[0]]?.length ? r[yIds[0]] : r?.[yIds[1]]) || [];
+                  if (!rows.length) throw new Error("no hours yet");
+                  const a = new Array(24).fill(0);
+                  rows.forEach((x) => {
+                    if (x.change > 0 && x.change < 30)
+                      a[new Date(x.start).getHours()] += x.change;
+                  });
+                  return a;
+                });
+            },
+          )
+        : {};
+      const YH = YK.v || null;
+      let vsYday = "";
+      if (YH) {
+        const hr = now.getHours(),
+          y =
+            YH.slice(0, hr).reduce((a, b) => a + b, 0) +
+            (YH[hr] * now.getMinutes()) / 60;
+        if (y >= 0.2) {
+          const d = ((yieldT - y) / y) * 100;
+          vsYday = `<span style="font-size:12px;color:${K.sub};background:${
+            K.track
+          };border-radius:6px;padding:2px 7px;white-space:nowrap">${
+            d >= 0 ? "↑" : "↓"
+          } ${Math.abs(d).toFixed(0)} % vs yesterday</span>`;
+        }
+      }
+      const fcE = E.solcast_today ? states[E.solcast_today] : null;
+      const fcTotal = parseFloat(fcE?.state);
+      // The integration's own forecast: Solcast with this roof's corrections
+      const SEI =
+        states[
+          own(
+            "forecast_today",
+            "sensor.solar_energy_insights_solar_forecast_today",
+          )
+        ];
+      const seiKwh = parseFloat(SEI?.state),
+        useSei = seiKwh >= 0;
+      const FK = forecastField(cfg, states);
+      const det = (fcE?.attributes?.detailedForecast || []).map((p) => ({
+        s: new Date(p.period_start).getTime(),
+        v: (p[FK] ?? p.pv_estimate) || 0,
+      }));
+      let soFar = 0,
+        toCome = 0;
+      det.forEach((p) => {
+        const e = p.s + 1800e3;
+        if (e <= nowMs) soFar += p.v * 0.5;
+        else if (p.s < nowMs) {
+          soFar += (p.v * 0.5 * (nowMs - p.s)) / 1800e3;
+          toCome += (p.v * 0.5 * (e - nowMs)) / 1800e3;
+        } else toCome += p.v * 0.5;
+      });
+      const pct = soFar > 0.3 ? (yieldT / soFar) * 100 : NaN;
+      const pc = isNaN(pct)
+        ? K.axis
+        : pct >= 95
+          ? K.ok
+          : pct >= 80
+            ? K.warn
+            : K.bad;
+      const onTrack = isNaN(pct)
+        ? ""
+        : ` · <span style="color:${pc}">${pct >= 100 ? "+" : ""}${Math.round(
+            pct - 100,
+          )} % so far</span>`;
+      const snapA = attr(own("morning_forecast"), "today") || {};
+      const snap = snapA.d === today ? snapA : {};
+      const p10 = parseFloat(fcE?.attributes?.estimate10),
+        p90 = parseFloat(fcE?.attributes?.estimate90);
+      const fcShow = useSei ? seiKwh : fcTotal,
+        comeShow = useSei
+          ? parseFloat(SEI.attributes?.remaining_kwh) || 0
+          : toCome;
+      const seiWhy =
+        useSei && SEI.attributes?.reason && SEI.attributes.reason !== "none"
+          ? `Solcast ${(parseFloat(SEI.attributes.solcast_kwh) || 0).toFixed(
+              1,
+            )} · ${SEI.attributes.reason}`
+          : "";
+      const fcSub = [
+        p10 > 0 && p90 > 0
+          ? `likely ${p10.toFixed(0)}–${p90.toFixed(0)} kWh`
+          : "",
+        snap.mo > 0 && Math.abs(fcTotal - snap.mo) / snap.mo >= 0.05
+          ? `06:00 said ${snap.mo.toFixed(1)}`
+          : "",
+        seiWhy,
+        fcShow > 0 && comeShow >= 0.1
+          ? `${comeShow.toFixed(1)} kWh still to come`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const mark = SD.jumpMark
+        ? SD.jumpMark("today") + SD.jumpMark("forecast")
+        : "";
+      const headline = `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
+      <div style="font-size:34px;color:${
+        C.text
+      };font-weight:600;letter-spacing:-.5px;line-height:1.1">${yieldT.toFixed(
+        1,
+      )}<span style="font-size:15px;color:${
+        K.axis
+      };font-weight:400;margin-left:5px;letter-spacing:0">kWh today</span></div>
+      <div style="flex-shrink:0;margin-top:6px">${vsYday}</div></div>
+    ${
+      fcShow > 0
+        ? `<div style="font-size:14px;color:${
+            K.sub
+          };margin-top:4px">Forecast <b style="color:${
+            C.text
+          };font-weight:500">${fcShow.toFixed(1)} kWh</b>${onTrack}</div>`
+        : ""
+    }
+    ${
+      fcSub
+        ? `<div style="font-size:12px;color:${K.axis};margin-top:2px;white-space:normal">${fcSub}</div>`
+        : ""
+    }`;
+
+      // ── The views
+      const [wh0, wh1] = solarWindow(cfg, states, now);
+      const ws0 = new Date(now);
+      ws0.setHours(wh0, 0, 0, 0);
+      const ws1 = new Date(now);
+      ws1.setHours(wh1, 0, 0, 0);
+      const t0 = ws0.getTime(),
+        t1 = ws1.getTime();
+      const H = 150,
+        L = 2,
+        R = 2,
+        T = 10,
+        B = H - 22;
+      const X = (t) =>
+        L + ((Math.min(Math.max(t, t0), t1) - t0) / (t1 - t0)) * (Wd - L - R);
+      const hourLabels = () => {
+        const o = [];
+        for (let h = wh0; h <= wh1; h += 4) {
+          const d = new Date(ws0);
+          d.setHours(h);
+          o.push(
+            `<text x="${f1(X(d.getTime()))}" y="${H - 4}" text-anchor="${
+              h === wh0 ? "start" : h + 4 > wh1 ? "end" : "middle"
+            }" font-size="11" fill="${K.axis}">${pad(h)}h</text>`,
+          );
+        }
+        return o.join("");
+      };
+      const nowLine =
+        nowMs > t0 && nowMs < t1
+          ? `<line x1="${f1(X(nowMs))}" y1="${T}" x2="${f1(
+              X(nowMs),
+            )}" y2="${B}" stroke="${C.text}" stroke-opacity=".7"/>`
+          : "";
+      const fcLine = (Y, vals) => {
+        const pts = vals.filter((p) => p[0] >= t0 && p[0] <= t1);
+        return pts.length > 1
+          ? `<path d="${pts
+              .map(([t, v], k) => `${k ? "L" : "M"}${f1(X(t))} ${f1(Y(v))}`)
+              .join(" ")}" fill="none" stroke="${
+              K.fc
+            }" stroke-width="2" stroke-dasharray="5 4"/>`
+          : "";
+      };
+      const legendRow = (items) =>
+        `<div style="display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:${
+          K.sub
+        };margin-top:8px">${items.join("")}</div>`;
+      const pvKeys = STR.map((s) => legendKey(s.col, s.label));
+      let body = "";
+
+      if (VIEW === "strings") {
+        // 5-minute means per string since the window opened, with the total and
+        // the forecast; kept for the day and read again every minute
+        const SK = keepFor(
+          el,
+          "card:solar-strings:" + STR.map((s) => s.power).join(","),
+          { every: 60e3, scope: today + "@" + wh0 },
+          () =>
+            hass
+              .callWS({
+                type: "recorder/statistics_during_period",
+                start_time: new Date(t0).toISOString(),
+                end_time: new Date().toISOString(),
+                statistic_ids: STR.map((s) => s.power),
+                period: "5minute",
+                types: ["mean"],
+                units: { power: "kW" },
+              })
+              .then((r) => {
+                const d = {};
+                STR.forEach((s) => {
+                  d[s.n] = (r?.[s.power] || [])
+                    .map((x) => [
+                      new Date(x.start).getTime() + 150e3,
+                      Math.round(Math.max(x.mean || 0, 0) * 1000) / 1000,
+                    ])
+                    .filter((p) => p[0] >= t0);
+                });
+                if (!Object.values(d).some((a) => a.length))
+                  throw new Error("no means yet");
+                return d;
+              }),
+        );
+        const D = SK.v || null;
+        // The lines end at each string's power now: the means lag up to 5 minutes
+        const DL = D
+          ? Object.fromEntries(
+              STR.map((s) => {
+                const a = D[s.n] || [],
+                  kw = scaled(states, s.power);
+                return [
+                  s.n,
+                  a.length && kw != null ? [...a, [nowMs, Math.max(kw, 0)]] : a,
+                ];
+              }),
+            )
+          : null;
+        const fcPts = det.map((p) => [p.s + 900e3, p.v]);
+        let maxKw = Math.max(
+          1,
+          ...fcPts.filter((p) => p[0] >= t0 && p[0] <= t1).map((p) => p[1]),
+        );
+        const total = DL ? addSteps(STR.map((s) => DL[s.n] || [])) : [];
+        maxKw = Math.max(maxKw, ...total.map((p) => p[1]));
+        const kMax = Math.ceil(maxKw);
+        const Y = (v) => B - (Math.min(v, kMax) / kMax) * (B - T);
+        const line = (pts) =>
+          pts
+            .map(([t, v], k) => `${k ? "L" : "M"}${f1(X(t))} ${f1(Y(v))}`)
+            .join(" ");
+        const g = [
+          `<line x1="${L}" y1="${B}" x2="${Wd - R}" y2="${B}" stroke="${
+            K.track
+          }"/>`,
+          `<line x1="${L}" y1="${f1(Y(kMax / 2))}" x2="${Wd - R}" y2="${f1(
+            Y(kMax / 2),
+          )}" stroke="${K.track}" stroke-dasharray="2 4"/>`,
+          `<text x="${L}" y="${f1(Y(kMax / 2) - 4)}" font-size="11" fill="${
+            K.axis
+          }">${kMax / 2} kW</text>`,
+        ];
+        if (total.length > 1)
+          g.push(
+            `<path d="${line(total)} L${f1(
+              X(total[total.length - 1][0]),
+            )} ${B} L${f1(X(total[0][0]))} ${B} Z" fill="${
+              C.text
+            }" fill-opacity=".06"/>`,
+            `<path d="${line(total)}" fill="none" stroke="${
+              C.text
+            }" stroke-opacity=".85" stroke-width="1.6" stroke-linejoin="round"/>`,
+          );
+        if (DL)
+          STR.forEach((s) => {
+            const pts = DL[s.n] || [];
+            if (pts.length > 1)
+              g.push(
+                `<path d="${line(pts)}" fill="none" stroke="${
+                  s.col
+                }" stroke-width="2.2" stroke-linejoin="round"/>`,
+              );
+          });
+        g.push(fcLine(Y, fcPts), nowLine, hourLabels());
+        body =
+          `<svg data-zoom="1" viewBox="0 0 ${Wd} ${H}" style="display:block;width:100%;height:auto;margin-top:8px;cursor:zoom-in" role="img" aria-label="Solar power per string today, with the total and the forecast. Tap to open the zoomable graph">${g.join(
+            "",
+          )}</svg>` +
+          legendRow([
+            legendKey(C.text, "Total", "line"),
+            ...pvKeys,
+            det.length ? legendKey(K.fc, "Forecast", "dash") : "",
+          ]);
+        // Per string: power now, energy today, share and yield per kWp. If the
+        // strings' counters claim clearly more than today's yield (still holding
+        // yesterday, say), their energy comes from the means above.
+        const counter = (s) => (s.energy ? n(s.energy) ?? 0 : 0);
+        const fromMeans = (s) =>
+          (D?.[s.n] || []).reduce((a, p) => a + (p[1] * 5) / 60, 0);
+        const counted = STR.reduce((a, s) => a + counter(s), 0);
+        const kwhOf =
+          counted > yieldT * 1.25 + 0.3 || !STR.some((s) => s.energy)
+            ? fromMeans
+            : counter;
+        const tot = STR.reduce((a, s) => a + kwhOf(s), 0);
+        body += `<div style="display:grid;grid-template-columns:repeat(${
+          STR.length
+        },minmax(0,1fr));gap:6px;margin-top:10px">${STR.map((s) => {
+          const e = kwhOf(s),
+            kw = scaled(states, s.power) ?? 0;
+          return `<div style="background:${
+            K.track
+          };border-radius:10px;padding:6px 8px;min-width:0">
+        <div style="font-size:11px;color:${
+          K.axis
+        }"><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${
+          s.col
+        };margin-right:4px"></span>${s.label} · ${kw.toFixed(2)} kW</div>
+        <div style="font-size:15px;color:${C.text};font-weight:500">${e.toFixed(
+          1,
+        )} <span style="font-size:11px;color:${
+          K.axis
+        };font-weight:400">kWh</span></div>
+        <div style="font-size:11px;color:${
+          K.axis
+        };white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${
+          tot > 0 ? Math.round((e / tot) * 100) + " %" : ""
+        }${s.kwp ? ` · ${(e / s.kwp).toFixed(1)}/kWp` : ""}</div></div>`;
+        }).join("")}</div>`;
+      } else if (VIEW === "hourly") {
+        // Energy per hour per string, against the forecast's hours
+        const hk =
+          today + "@" + now.getHours() + ":" + Math.floor(now.getMinutes() / 5);
+        if ((!W.solH || W.solH.k !== hk) && !W.solHP && SD.stringHours) {
+          W.solHW = W.solHW || new Set();
+          W.solHP = SD.stringHours(hass, today, true, now)
+            .then((d) => {
+              W.solH = { k: hk, d };
+            })
+            .catch(() => {})
+            .finally(() => {
+              W.solHP = null;
+              const w = [...W.solHW];
+              W.solHW.clear();
+              w.forEach((e) => e.requestUpdate());
+            });
+        }
+        if (!W.solH || W.solHP) (W.solHW = W.solHW || new Set()).add(el);
+        const D = W.solH?.d || {};
+        const f = new Array(24).fill(0);
+        det.forEach((p) => {
+          const d = new Date(p.s);
+          if (d.toDateString() === now.toDateString())
+            f[d.getHours()] += p.v * 0.5;
+        });
+        const hrs = [];
+        for (let h = wh0; h < wh1; h++) hrs.push(h);
+        const tots = hrs.map((h) =>
+          STR.reduce((a, s) => a + ((D[s.n] || [])[h] || 0), 0),
+        );
+        const kMax = Math.max(
+          1,
+          Math.ceil(Math.max(...tots, ...hrs.map((h) => f[h])) * 1.1),
+        );
+        const Y = (v) => B - (Math.min(v, kMax) / kMax) * (B - T);
+        const bw = (Wd - L - R) / hrs.length;
+        const g = [
+          `<line x1="${L}" y1="${B}" x2="${Wd - R}" y2="${B}" stroke="${
+            K.track
+          }"/>`,
+        ];
+        hrs.forEach((h, i) => {
+          const x = L + i * bw + 2,
+            w = Math.max(bw - 4, 1);
+          let y = B;
+          STR.forEach((s) => {
+            const v = (D[s.n] || [])[h] || 0,
+              hh = (v / kMax) * (B - T);
+            if (hh > 0.3) {
+              g.push(
+                `<rect x="${f1(x)}" y="${f1(y - hh)}" width="${f1(
+                  w,
+                )}" height="${f1(Math.max(hh - 1, 0.6))}" rx="1.5" fill="${
+                  s.col
+                }"/>`,
+              );
+              y -= hh;
+            }
+          });
+          if (f[h] > 0.02)
+            g.push(
+              `<rect x="${f1(x)}" y="${f1(Y(f[h]))}" width="${f1(
+                w,
+              )}" height="${f1(B - Y(f[h]))}" rx="2" fill="none" stroke="${
+                K.fc
+              }" stroke-opacity=".8" stroke-dasharray="3 3"/>`,
+            );
+          if ((h - wh0) % 4 === 0)
+            g.push(
+              `<text x="${f1(x + w / 2)}" y="${
+                H - 4
+              }" text-anchor="middle" font-size="11" fill="${K.axis}">${pad(
+                h,
+              )}h</text>`,
+            );
+        });
+        g.push(
+          `<text x="${Wd - R}" y="${
+            T + 2
+          }" text-anchor="end" font-size="11" fill="${
+            K.axis
+          }">kWh per hour</text>`,
+        );
+        body =
+          `<svg data-zoom="1" viewBox="0 0 ${Wd} ${H}" style="display:block;width:100%;height:auto;margin-top:8px;cursor:zoom-in" role="img" aria-label="Energy per hour per string against the forecast. Tap to open the zoomable power graph">${g.join(
+            "",
+          )}</svg>` +
+          legendRow([
+            ...pvKeys,
+            det.length ? legendKey(K.fc, "Forecast", "dash") : "",
+          ]);
+      } else if (VIEW === "week") {
+        // The next seven days from Solcast, with the likely range as a line
+        const ids = [
+          E.solcast_today,
+          E.solcast_tomorrow,
+          ...(E.solcast_days || []),
+        ].slice(0, 7);
+        const days = ids
+          .map((id, i) => {
+            const e = id && states[id];
+            const v = parseFloat(e?.state);
+            const d = new Date(now);
+            d.setDate(d.getDate() + i);
+            return isNaN(v)
+              ? null
+              : {
+                  v,
+                  mid: parseFloat(e.attributes?.estimate),
+                  lo: parseFloat(e.attributes?.estimate10),
+                  hi: parseFloat(e.attributes?.estimate90),
+                  lab:
+                    i === 0
+                      ? "Today"
+                      : d.toLocaleDateString("en-GB", { weekday: "short" }),
+                  act: i === 0 ? yieldT : null,
+                };
+          })
+          .filter(Boolean);
+        const HW = 158,
+          TW = 18,
+          BW = HW - 34;
+        const kMax = Math.max(
+          5,
+          ...days.map((d) =>
+            Math.min(d.hi > 0 ? d.hi : d.v, (d.mid > 0 ? d.mid : d.v) * 1.3),
+          ),
+        );
+        const Y = (v) => BW - (Math.min(v, kMax) / kMax) * (BW - TW);
+        const bw = (Wd - L - R) / Math.max(days.length, 1);
+        const g = [
+          `<line x1="${L}" y1="${BW}" x2="${Wd - R}" y2="${BW}" stroke="${
+            K.track
+          }"/>`,
+        ];
+        days.forEach((d, i) => {
+          const cx = L + i * bw + bw / 2,
+            w = Math.min(bw * 0.6, 34);
+          if (d.lo > 0 && d.hi > 0)
+            g.push(
+              `<line x1="${f1(cx)}" y1="${f1(Y(d.hi))}" x2="${f1(cx)}" y2="${f1(
+                Y(d.lo),
+              )}" stroke="${TILE.sol}" stroke-opacity=".5" stroke-width="2"/>`,
+            );
+          g.push(
+            `<rect x="${f1(cx - w / 2)}" y="${f1(Y(d.v))}" width="${f1(
+              w,
+            )}" height="${f1(BW - Y(d.v))}" rx="3" fill="${
+              TILE.sol
+            }" fill-opacity=".35"/>`,
+          );
+          if (d.act)
+            g.push(
+              `<rect x="${f1(cx - w / 2)}" y="${f1(Y(d.act))}" width="${f1(
+                w,
+              )}" height="${f1(BW - Y(d.act))}" rx="3" fill="${TILE.sol}"/>`,
+            );
+          g.push(
+            `<text x="${f1(cx)}" y="${f1(
+              Y(d.hi > 0 ? d.hi : d.v) - 5,
+            )}" text-anchor="middle" font-size="11" fill="${C.text}">${
+              d.v < 10 ? d.v.toFixed(1) : d.v.toFixed(0)
+            }</text>`,
+            `<text x="${f1(cx)}" y="${
+              BW + 16
+            }" text-anchor="middle" font-size="11" fill="${
+              i ? K.axis : C.text
+            }">${d.lab}</text>`,
+          );
+        });
+        body = days.length
+          ? `<svg viewBox="0 0 ${Wd} ${HW}" style="display:block;width:100%;height:auto;margin-top:8px" role="img" aria-label="Solar forecast for the next seven days">${g.join(
+              "",
+            )}</svg>` +
+            legendRow([
+              legendKey("rgba(245,184,61,.45)", "Forecast kWh"),
+              legendKey(TILE.sol, "Today so far"),
+              `<span style="color:${K.axis}">line: likely range</span>`,
+            ])
+          : `<div style="font-size:12px;color:${K.axis};margin-top:8px">No Solcast forecast available.</div>`;
+      }
+      const title =
+        VIEW === "strings"
+          ? "Today per string"
+          : VIEW === "hourly"
+            ? "Today per hour"
+            : VIEW === "week"
+              ? "Next 7 days"
+              : "";
+      const switchRow = VIEWS.length
+        ? `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:14px">
+      <span style="font-size:13px;color:${K.axis}">${title}</span>${
+        VIEWS.length > 1 ? segmented(VIEWS, VIEW, "view", C) : ""
+      }</div>`
+        : "";
+      return mark + headline + switchRow + body;
+    },
+    FORMS.solarToday,
+  );
+
+  // ── Small charts the battery cards share: bars or lines over n positions ──
+  // Series { pts: [value or null per x], col, dash, w, op, bars, dots }.
+  const miniChart = (n, S, o, C) => {
+    const W = 320,
+      H = o.h || 110,
+      top = 8,
+      lo = o.lo,
+      hi = o.hi,
+      pad = o.pad ?? 4;
+    const X = (i) => (n <= 1 ? W / 2 : pad + (i * (W - 2 * pad)) / (n - 1));
+    const Y = (v) =>
+      top + (H - top) * (1 - (Math.min(Math.max(v, lo), hi) - lo) / (hi - lo));
+    let s = `<line x1="0" y1="${H}" x2="${W}" y2="${H}" stroke="${C.track}"/>`;
+    (o.refs || []).forEach(([v, l]) => {
+      s +=
+        `<line x1="0" x2="${W}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(
+          1,
+        )}" stroke="${C.faint}" stroke-dasharray="3 3"/>` +
+        (l
+          ? `<text x="${W}" y="${(Y(v) - 3).toFixed(1)}" fill="${
+              C.muted
+            }" font-size="10" text-anchor="end">${l}</text>`
+          : "");
+    });
+    S.forEach((se) => {
+      if (se.bars) {
+        const bw = Math.max(Math.min(((W - 2 * pad) / n) * 0.62, 16), 2),
+          base = Y(lo);
+        se.pts.forEach((v, i) => {
+          if (v === null || v === undefined) return;
+          const yv = Y(v);
+          s += `<rect x="${(X(i) - bw / 2).toFixed(1)}" y="${yv.toFixed(
+            1,
+          )}" width="${bw.toFixed(1)}" height="${Math.max(base - yv, 0).toFixed(
+            1,
+          )}" rx="1.5" fill="${se.col}" fill-opacity="${se.op ?? 1}"/>`;
+        });
+        return;
+      }
+      let d = "",
+        pen = false;
+      se.pts.forEach((v, i) => {
+        if (v === null || v === undefined) {
+          pen = false;
+          return;
+        }
+        d += `${pen ? "L" : "M"}${X(i).toFixed(1)},${Y(v).toFixed(1)}`;
+        pen = true;
+      });
+      if (d)
+        s += `<path d="${d}" fill="none" stroke="${se.col}" stroke-width="${
+          se.w || 2.5
+        }" stroke-linejoin="round" stroke-linecap="round"/>`;
+      if (se.dots)
+        se.pts.forEach((v, i) => {
+          if (v !== null && v !== undefined)
+            s += `<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(
+              1,
+            )}" r="2.4" fill="${se.col}"/>`;
+        });
+    });
+    (o.labels || []).forEach((l, i) => {
+      if (l)
+        s += `<text x="${X(i).toFixed(1)}" y="${H + 14}" fill="${
+          C.muted
+        }" font-size="10" text-anchor="middle">${l}</text>`;
+    });
+    return `<svg viewBox="0 0 ${W} ${
+      H + 18
+    }" style="width:100%;height:auto;margin-top:10px;overflow:visible">${s}</svg>`;
+  };
+  const monthName = (k, o) =>
+    new Date(+k.slice(0, 4), +k.slice(5, 7) - 1, 1, 12).toLocaleDateString(
+      "en-GB",
+      o || { month: "short" },
+    );
+  // Year marks under a run of months, the last one named
+  const yearMarks = (ks) =>
+    ks.map((k, i) =>
+      k.endsWith("-01")
+        ? k.slice(0, 4)
+        : i === ks.length - 1 && !(ks[i - 1] || "").endsWith("-01")
+          ? monthName(k)
+          : "",
+    );
+  // The last 36 months of day rows, summed per month.
+  const monthsBack = (hass, el, count) => {
+    const SP = window.SolarPeriod;
+    if (!SP || !SP.ready()) {
+      setTimeout(() => el.requestUpdate(), 300);
+      return null;
+    }
+    const now = new Date(),
+      today = SP.todayIso(),
+      cur = today.slice(0, 7);
+    const keys = [];
+    for (let k = count - 1; k >= 0; k--)
+      keys.push(
+        SP.iso(new Date(now.getFullYear(), now.getMonth() - k, 1, 12)).slice(
+          0,
+          7,
+        ),
+      );
+    const rows = SP.daysSync(hass, keys[0] + "-01", SP.addD(today, 1), el);
+    if (!rows) return null;
+    const M = SP.byMonth(rows);
+    const dim = (k) => new Date(+k.slice(0, 4), +k.slice(5, 7), 0).getDate();
+    // A month counts as whole when it is over and has (nearly) every day
+    const whole = (k) => k < cur && !!M[k] && M[k].n >= dim(k) - 1;
+    return { M, keys, whole, cur };
+  };
+
+  // ── Battery over time: cycles and round trip per month ────────────────────
+  defineCard(
+    "solar-energy-insights-battery-over-time",
+    "Battery over time",
+    "Full cycles and round trip per month, and the round trip against the same months a year earlier.",
+    function (states, hass) {
+      const SD = window.SolarDash;
+      const { C, sub } = SD.ui(this, hass, states);
+      const S = SD.config();
+      if (!S) return sub("Reading the settings…");
+      const E = S.entities || {};
+      const TITLE = "Battery over time";
+      const head = (t, r) =>
+        `<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><div style="font-size:17px;color:${
+          C.text
+        };font-weight:500">${t}</div><div style="font-size:12px;color:${
+          C.muted
+        };white-space:nowrap">${r || ""}</div></div>`;
+      const msg = (t) =>
+        `<div style="font-size:12px;color:${C.muted};margin-top:8px;white-space:normal;line-height:1.4">${t}</div>`;
+      if (!E.battery_charged || !E.battery_discharged)
+        return (
+          head(TITLE) +
+          msg(
+            "Needs the battery's charged and discharged counters in the integration's settings.",
+          )
+        );
+      const T = monthsBack(hass, this, 36);
+      if (!T) return head(TITLE) + msg("Loading…");
+      const { M, keys, whole, cur } = T;
+      const note = (t) =>
+        `<div style="font-size:12px;color:${C.muted};margin-top:10px;border-top:1px solid ${C.track};padding-top:8px;white-space:normal;line-height:1.5">${t}</div>`;
+      const big = (v, unit, s) =>
+        `<div style="display:flex;align-items:baseline;gap:8px;margin-top:6px;flex-wrap:wrap"><span style="font-size:34px;font-weight:500;color:${
+          C.text
+        };line-height:1.1">${v}</span><span style="font-size:14px;color:${
+          C.muted
+        }">${unit}</span>${
+          s
+            ? `<span style="font-size:12px;color:${C.muted};white-space:normal">${s}</span>`
+            : ""
+        }</div>`;
+      const sgn = (v) =>
+        Math.abs(v) < 0.5
+          ? "±0"
+          : (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(0);
+      const pts = (v) =>
+        `${sgn(v)} point${Math.round(Math.abs(v)) === 1 ? "" : "s"}`;
+      const kwh = (v) =>
+        v >= 1000
+          ? Math.round(v).toLocaleString("en-GB")
+          : v >= 100
+            ? String(Math.round(v))
+            : v.toFixed(1);
+      const cap = E.battery_capacity
+        ? scaled(states, E.battery_capacity) || 0
+        : 0;
+      const has = (k) =>
+        M[k] && M[k].n && (M[k].bc || 0) + (M[k].bd || 0) > 0.5;
+      const first = keys.find(has);
+      if (!first) return head(TITLE) + msg("No battery data recorded yet.");
+      const ks = keys.slice(keys.indexOf(first));
+      const eff = (k) =>
+        M[k] && M[k].bc > 10 && M[k].n >= 7
+          ? Math.min((M[k].bd / M[k].bc) * 100, 110)
+          : null;
+      const cyc = (k) => (cap > 0 && has(k) ? M[k].bd / cap : null);
+      const last12 = ks.filter((k) => k < cur).slice(-12),
+        days = last12.reduce((s, k) => s + ((M[k] && M[k].n) || 0), 0);
+      const c12 = last12.reduce((s, k) => s + (cyc(k) || 0), 0);
+      const lines = [];
+      const out = ks.reduce((s, k) => s + ((M[k] && M[k].bd) || 0), 0);
+      lines.push(
+        `Since ${monthName(first, {
+          month: "short",
+          year: "numeric",
+        })}: <span style="color:${C.text}">${kwh(out)} kWh</span> delivered` +
+          (cap > 0 ? ` · ${Math.round(out / cap)} full cycles` : ""),
+      );
+      // Round trip: the last three whole months against the same months a year earlier
+      const r3 = ks
+        .filter((k) => k < cur && whole(k) && eff(k) !== null)
+        .slice(-3);
+      if (r3.length) {
+        const ly = (k) => `${+k.slice(0, 4) - 1}${k.slice(4)}`;
+        const now =
+          (r3.reduce((s, k) => s + M[k].bd, 0) /
+            r3.reduce((s, k) => s + M[k].bc, 0)) *
+          100;
+        const prev = r3.every((k) => eff(ly(k)) !== null)
+          ? (r3.reduce((s, k) => s + M[ly(k)].bd, 0) /
+              r3.reduce((s, k) => s + M[ly(k)].bc, 0)) *
+            100
+          : null;
+        lines.push(
+          `Round trip (discharged ÷ charged): <span style="color:${
+            C.text
+          }">${Math.round(now)}%</span> over the last ${r3.length} months` +
+            (prev !== null
+              ? `; the same months a year earlier ${Math.round(
+                  prev,
+                )}% (<span style="color:${
+                  now - prev >= -2 ? C.ok : C.heavy
+                }">${pts(now - prev)}</span>)`
+              : ""),
+        );
+      }
+      const Ef = ks.map(eff),
+        Cy = ks.map(cyc),
+        cTop = Math.max(...Cy.filter((v) => v !== null), 1) * 1.15;
+      return (
+        head(TITLE, cap > 0 ? `${cap.toFixed(1)} kWh` : "") +
+        (cap > 0
+          ? big(
+              Math.round(c12),
+              "full cycles",
+              `${
+                last12.length === 1
+                  ? "last whole month"
+                  : `last ${last12.length} whole months`
+              } · ${(c12 / Math.max(days, 1)).toFixed(2)} a day`,
+            )
+          : msg(
+              "Cycles need the battery's capacity in the integration's settings.",
+            )) +
+        (cap > 0
+          ? `<div style="font-size:12px;color:${C.muted};margin-top:10px">Full cycles per month</div>` +
+            miniChart(
+              ks.length,
+              [{ pts: Cy, col: TILE.bat, bars: true, op: 0.8 }],
+              {
+                lo: 0,
+                hi: cTop,
+                h: 70,
+                labels: yearMarks(ks),
+                pad: 8,
+              },
+              C,
+            )
+          : "") +
+        (Ef.some((v) => v !== null)
+          ? `<div style="font-size:12px;color:${C.muted};margin-top:10px">Round trip per month · %</div>` +
+            miniChart(
+              ks.length,
+              [{ pts: Ef, col: TILE.fc, dots: true, w: 2 }],
+              {
+                lo: 70,
+                hi: 100,
+                h: 56,
+                refs: [[90, "90%"]],
+                labels: yearMarks(ks),
+                pad: 8,
+              },
+              C,
+            )
+          : "") +
+        note(
+          lines.join("<br>") +
+            `<div style="color:${C.muted};margin-top:6px">Winter reads a few points lower (cold cells, longer standby), so compare the same months across years. A drop that stays from one year to the next points to ageing.</div>`,
+        )
+      );
+    },
+  );
+
+  // ── Would a bigger battery pay? A virtual battery on top of the real one ──
+  FORMS.batteryUpgrade = {
+    schema: [
+      { name: "offers", selector: { object: {} } },
+      { name: "highlight", selector: { text: {} } },
+      {
+        name: "min_soc",
+        selector: {
+          number: {
+            min: 0,
+            max: 50,
+            step: 1,
+            mode: "box",
+            unit_of_measurement: "%",
+          },
+        },
+      },
+      {
+        name: "max_kw",
+        selector: {
+          number: {
+            min: 0.5,
+            max: 30,
+            step: 0.5,
+            mode: "box",
+            unit_of_measurement: "kW",
+          },
+        },
+      },
+      { name: "typical_kwh", selector: { object: {} } },
+      { name: "since", selector: { date: {} } },
+    ],
+    labels: {
+      offers:
+        "Offers: a list of kwh and price (each a number or an entity), modules: 2 for two of it",
+      highlight: "The size to judge, kWh or an entity (empty: the first offer)",
+      min_soc: "The extra battery's lowest level",
+      max_kw: "Its most power in or out",
+      typical_kwh:
+        "A typical year's solar, 12 monthly kWh (PVGIS, say), for the months not lived yet",
+      since: "Use the hours from (empty: all recorded)",
+    },
+    stub: { min_soc: 5, max_kw: 5 },
+  };
+  // A number in the card's settings, or an entity holding it.
+  const numberOf = (states, v) => {
+    if (typeof v === "number") return v;
+    if (typeof v === "string" && v.includes(".") && states[v])
+      return parseFloat(states[v].state);
+    const x = parseFloat(v);
+    return Number.isFinite(x) ? x : NaN;
+  };
+  defineCard(
+    "solar-energy-insights-battery-upgrade",
+    "Would a bigger battery pay?",
+    "A virtual extra battery replayed over your real hourly import and export: what each size would save, per month and per day, against what it costs.",
+    function (states, hass) {
+      const el = this,
+        SD = window.SolarDash;
+      const { C, sub } = SD.ui(el, hass, states);
+      const S = SD.config();
+      if (!S) return sub("Reading the settings…");
+      const cfg = this._config || {};
+      const E = S.entities || {},
+        TD = S.today || {};
+      const head = (r) =>
+        `<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
+  <div style="font-size:17px;color:${
+    C.text
+  };font-weight:500">Would a bigger battery pay?</div><div style="font-size:12px;color:${
+    C.muted
+  };white-space:nowrap">${r || ""}</div></div>`;
+      const say = (t) =>
+        `<div style="font-size:12px;color:${C.muted};margin-top:8px;white-space:normal">${t}</div>`;
+      const IDS = {
+        i: [TD.import, E.import].filter(Boolean),
+        e: [TD.export, E.export].filter(Boolean),
+      };
+      if (!IDS.i.length || !IDS.e.length)
+        return (
+          head() +
+          say(
+            "Needs the grid import and export counters in the integration's settings.",
+          )
+        );
+
+      // ── Settings
+      const MIN_SOC = Number.isFinite(+cfg.min_soc) ? +cfg.min_soc : 5;
+      const P_MAX = +cfg.max_kw > 0 ? +cfg.max_kw : 5;
+      const P = S.prices || {};
+      const ct = (id, d) => {
+        const v = id ? parseFloat(states[id]?.state) : NaN;
+        return (Number.isFinite(v) ? v : d) / 100;
+      };
+      const price = ct(P.buy, P.buy_ct ?? 30),
+        feedIn = ct(P.sell, P.sell_ct ?? 8);
+      const offersIn = Array.isArray(cfg.offers) ? cfg.offers : [];
+      const offers = offersIn
+        .map((o) => {
+          const m = Math.max(1, Math.round(+o.modules || 1));
+          const kwh = numberOf(states, o.kwh),
+            eur = numberOf(states, o.price);
+          return Number.isFinite(kwh) && kwh > 0
+            ? {
+                x: Math.round(kwh * m * 10) / 10,
+                cost: Number.isFinite(eur) ? eur * m : null,
+                one: m === 1,
+                unit: [kwh, eur],
+                tap:
+                  typeof o.price === "string" && o.price.includes(".")
+                    ? o.price
+                    : null,
+              }
+            : null;
+        })
+        .filter(Boolean)
+        .filter((o, i, a) => a.findIndex((p) => p.x === o.x) === i)
+        .sort((a, b) => a.x - b.x);
+      const hlIn = numberOf(states, cfg.highlight);
+      const upKwh =
+        Number.isFinite(hlIn) && hlIn > 0
+          ? hlIn
+          : offersIn.length
+            ? numberOf(states, offersIn[0].kwh)
+            : 5;
+      const shown = offers.length
+        ? offers
+        : [
+            { x: 5, cost: null },
+            { x: 10, cost: null },
+          ];
+      // Every combination of up to two single offers, for the curve
+      const singles = offers.filter((o) => o.one && Number.isFinite(o.unit[1]));
+      const COMBOS = [];
+      singles.forEach((a, i) =>
+        singles
+          .slice(i)
+          .forEach((b) =>
+            COMBOS.push([
+              Math.round((a.unit[0] + b.unit[0]) * 10) / 10,
+              a.unit[1] + b.unit[1],
+            ]),
+          ),
+      );
+      singles.forEach((a) => COMBOS.push([a.unit[0], a.unit[1]]));
+      offers.forEach((o) => o.cost !== null && COMBOS.push([o.x, o.cost]));
+      const COMBO = [...new Map(COMBOS.map((c) => [c[0], c])).values()];
+      const cT = E.battery_charged ? scaled(states, E.battery_charged) : null,
+        dT = E.battery_discharged ? scaled(states, E.battery_discharged) : null;
+      // The round trip measured on the real battery
+      const rt =
+        dT > 0 && cT > 0 ? Math.min(Math.max(dT / cT, 0.8), 0.99) : 0.92;
+      const eta = Math.sqrt(rt);
+      const eur = (v) => (isFinite(v) ? "€" + Math.round(v) : "–");
+
+      // ── Hourly import and export since the start, kept for an hour
+      const since = cfg.since || S.history_start || null;
+      const from = since
+        ? new Date(since + (String(since).length <= 10 ? "T00:00" : ""))
+        : new Date(Date.now() - 365 * 864e5);
+      const ids = [...IDS.i, ...IDS.e];
+      const UPG = keepFor(
+        el,
+        "card:battery-upgrade:" +
+          ids.join(",") +
+          "@" +
+          from.toISOString().slice(0, 10),
+        { every: 3600e3 },
+        async () => {
+          const r = await hass.callWS({
+            type: "recorder/statistics_during_period",
+            start_time: from.toISOString(),
+            end_time: new Date(new Date().setMinutes(0, 0, 0)).toISOString(),
+            statistic_ids: ids,
+            period: "hour",
+            types: ["change"],
+            units: { energy: "kWh" },
+          });
+          const rows = {},
+            src = {};
+          Object.entries(IDS).forEach(([k, list]) => {
+            const id = list.find((x) => r[x] && r[x].length);
+            if (!id) return;
+            src[k] = { id, first: r[id][0].start };
+            r[id].forEach((x) => {
+              const t = new Date(x.start).getTime();
+              rows[t] = rows[t] || { t };
+              const v = x.change;
+              rows[t][k] = (rows[t][k] || 0) + (v > 0 && v < 30 ? v : 0);
+            });
+          });
+          return {
+            src,
+            H: Object.values(rows)
+              .map((x) => [
+                x.t,
+                Math.round((+x.i || 0) * 1000) / 1000,
+                Math.round((+x.e || 0) * 1000) / 1000,
+              ])
+              .sort((a, b) => a[0] - b[0]),
+          };
+        },
+      );
+      if (!UPG.v)
+        return (
+          head() +
+          say(
+            UPG.error
+              ? `Could not read the hours: ${UPG.error}`
+              : "Replaying your hourly data…",
+          )
+        );
+      const H = UPG.v.H.map(([t, i, e]) => ({ t, i, e }));
+      if (H.length < 24 * 7)
+        return head() + say("Needs at least a week of hourly statistics.");
+
+      // ── The virtual battery: it charges only from what was really exported
+      // and gives only into what was really bought, so the real battery stays
+      // exactly as it was and there is nothing to calibrate.
+      const sim = (extra) => {
+        const use = extra * (1 - MIN_SOC / 100);
+        let lvl = 0;
+        const out = new Array(H.length);
+        for (let k = 0; k < H.length; k++) {
+          const imp = H[k].i,
+            exp = H[k].e;
+          const dis = Math.min(imp, P_MAX, lvl * eta);
+          lvl -= dis / eta;
+          const ch = Math.min(exp, P_MAX, (use - lvl) / eta);
+          lvl += ch * eta;
+          out[k] = [imp - dis, exp - ch];
+        }
+        return out;
+      };
+      const SIZES = [
+        ...new Set([
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          8,
+          10,
+          12,
+          13,
+          14,
+          16,
+          upKwh,
+          ...shown.map((o) => o.x),
+          ...COMBO.map((c) => c[0]),
+        ]),
+      ].sort((a, b) => a - b);
+      const W = (window.__sei = window.__sei || {});
+      const simKey = [
+        UPG.v.H.length,
+        H[H.length - 1].t,
+        MIN_SOC,
+        P_MAX,
+        rt.toFixed(3),
+        SIZES.join("/"),
+      ].join();
+      if (!W.upgSim || W.upgSim.k !== simKey) {
+        const R = {};
+        SIZES.forEach((x) => {
+          R[x] = sim(x);
+        });
+        W.upgSim = { k: simKey, R };
+      }
+      const R = W.upgSim.R;
+      const base = R[0];
+      const value = (x, a, b) => {
+        let v = 0,
+          kwh = 0;
+        const s = R[x];
+        for (let k = a; k < b; k++) {
+          const dI = base[k][0] - s[k][0],
+            dE = base[k][1] - s[k][1];
+          v += dI * price - dE * feedIn;
+          kwh += dI;
+        }
+        return [v, kwh];
+      };
+      const idxFrom = (ms) => {
+        let k = 0;
+        while (k < H.length && H[k].t < ms) k++;
+        return k;
+      };
+      // ── How complete the hours are
+      const span = Math.round((H[H.length - 1].t - H[0].t) / 3600e3) + 1;
+      const cover = (H.length / span) * 100;
+      let totI = 0,
+        totE = 0;
+      H.forEach((h) => {
+        totI += h.i;
+        totE += h.e;
+      });
+      const trust =
+        cover >= 95
+          ? [C.ok, "mdi:check-circle"]
+          : cover >= 80
+            ? [C.heavy, "mdi:alert-circle"]
+            : [C.bad, "mdi:close-circle"];
+
+      // ── Per month: replayed, and from a typical year for the months not lived yet
+      const TYP =
+        Array.isArray(cfg.typical_kwh) && cfg.typical_kwh.length === 12
+          ? cfg.typical_kwh.map(Number)
+          : window.SolarPeriod?.typical || null;
+      const mKey = (t) => {
+        const d = new Date(t);
+        return d.getFullYear() * 12 + d.getMonth();
+      };
+      const months = {};
+      H.forEach((h, k) => {
+        const mk = mKey(h.t);
+        (months[mk] = months[mk] || { from: k, to: k + 1 }).to = k + 1;
+      });
+      const mk0 = Object.keys(months).map(Number);
+      // "ceil": the most any battery could earn that month: every kWh bought, as
+      // far as there was export to fill it, less the feed-in given up for it.
+      const valMonth = (x, mk) => {
+        if (x !== "ceil") return value(x, months[mk].from, months[mk].to)[0];
+        let im = 0,
+          ex = 0;
+        for (let k = months[mk].from; k < months[mk].to; k++) {
+          im += H[k].i;
+          ex += H[k].e;
+        }
+        return Math.min(im, ex * rt) * (price - feedIn / rt);
+      };
+      const cov = (mk) => {
+        const m = months[mk];
+        return (
+          (m.to - m.from) /
+          24 /
+          new Date(Math.floor(mk / 12), (mk % 12) + 1, 0).getDate()
+        );
+      };
+      // Value per typical kWh, from months with at least 10 days of data
+      const fit = (x) => {
+        if (!TYP) return 0;
+        let num = 0,
+          den = 0;
+        mk0.forEach((mk) => {
+          const c = cov(mk);
+          if (c * 30 >= 10) {
+            num += valMonth(x, mk) / c;
+            den += TYP[mk % 12];
+          }
+        });
+        return den ? num / den : 0;
+      };
+      const yearly = (x) => {
+        const f = fit(x);
+        let tot = 0,
+          meas = 0,
+          seen = 0;
+        for (let m = 0; m < 12; m++) {
+          const have = mk0.filter((mk) => mk % 12 === m && cov(mk) >= 0.33);
+          if (have.length) {
+            tot +=
+              have.reduce((s, mk) => s + valMonth(x, mk) / cov(mk), 0) /
+              have.length;
+            meas++;
+          } else if (TYP) tot += f * TYP[m];
+          seen++;
+        }
+        // Without a typical year, the months lived stand for the year
+        if (!TYP && meas) tot = (tot / meas) * 12;
+        return { tot, meas, seen };
+      };
+
+      // ── The offers: last 30 days, since the start, a year
+      const now = Date.now(),
+        i30 = idxFrom(now - 30 * 864e5);
+      const card = (o) => {
+        const x = o.x,
+          cost = o.cost;
+        const [v30, k30] = value(x, i30, H.length),
+          [vAll] = value(x, 0, H.length),
+          y = yearly(x);
+        const pb = cost !== null && y.tot > 0 ? cost / y.tot : Infinity;
+        const pc = pb <= 8 ? C.ok : pb <= 15 ? C.heavy : C.bad;
+        const hl = x === upKwh;
+        return `<div ${o.tap ? `data-more="${o.tap}" ` : ""}style="background:${
+          hl ? "rgba(139,227,106,.12)" : C.track
+        };border-radius:12px;padding:10px;${
+          hl ? `outline:1px solid ${C.ok}55;` : ""
+        }${o.tap ? "cursor:pointer" : ""}">
+    <div style="font-size:12px;color:${hl ? C.ok : C.muted}">+${x} kWh${
+      cost !== null ? ` · €${Math.round(cost).toLocaleString("en")}` : ""
+    }</div>
+    ${
+      cost !== null
+        ? `<div style="font-size:10px;color:${C.faint}">€${Math.round(
+            cost / x,
+          )}/kWh</div>`
+        : ""
+    }
+    <div style="font-size:20px;color:${C.text};margin-top:2px">${eur(
+      y.tot,
+    )}<span style="font-size:11px;color:${C.muted}">/yr</span></div>
+    ${
+      cost !== null
+        ? `<div style="font-size:11px;color:${
+            C.muted
+          }">payback <span style="color:${pc}">${
+            isFinite(pb) ? pb.toFixed(1) + " yrs" : "–"
+          }</span></div>`
+        : ""
+    }
+    <div style="font-size:10px;color:${
+      C.faint
+    };margin-top:4px">30 days €${v30.toFixed(0)} · ${k30.toFixed(
+      0,
+    )} kWh<br>since start €${vAll.toFixed(0)}</div></div>`;
+      };
+      onTap(el, (ev) => {
+        const m = tappedOn(ev, "data-more");
+        if (!m) return false;
+        el.dispatchEvent(
+          new CustomEvent("hass-more-info", {
+            bubbles: true,
+            composed: true,
+            detail: { entityId: m.getAttribute("data-more") },
+          }),
+        );
+        return true;
+      });
+      const yUp = yearly(upKwh);
+
+      // ── Diminishing returns: a year's value per size, and what each offer needs
+      const vals = SIZES.map((x) => yearly(x).tot);
+      const need = COMBO.map(([x, c]) => [x, c / 15, c]);
+      const Wc = 300,
+        Hc = 120,
+        xmax = Math.max(...SIZES),
+        vmax = Math.max(...vals, ...need.map((o) => o[1]), 1) * 1.12;
+      const X = (x) => (x / xmax) * Wc,
+        Y = (v) => Hc - (v / vmax) * Hc;
+      const curve = SIZES.map(
+        (x, i) => `${X(x).toFixed(1)},${Y(vals[i]).toFixed(1)}`,
+      ).join(" ");
+      const valAt = (x) => vals[SIZES.indexOf(x)];
+      const offerMarks = need
+        .map(([x, v, c]) => {
+          const ok = valAt(x) >= v,
+            col = ok ? C.ok : C.bad;
+          return `<line x1="${X(x)}" x2="${X(x)}" y1="${Y(valAt(x))}" y2="${Y(
+            v,
+          )}" stroke="${col}" stroke-width="1" stroke-dasharray="2 2" opacity=".7"/>
+    <rect x="${X(x) - 4}" y="${
+      Y(v) - 4
+    }" width="8" height="8" rx="1.5" fill="none" stroke="${col}" stroke-width="1.6"/>
+    <text x="${X(x)}" y="${Y(v) - 8}" fill="${
+      C.muted
+    }" font-size="9" text-anchor="middle">€${(c / 1000).toFixed(1)}k</text>`;
+        })
+        .join("");
+      const dots = SIZES.map(
+        (x, i) =>
+          `<circle cx="${X(x)}" cy="${Y(vals[i])}" r="${
+            x === upKwh ? 5 : 2.5
+          }" fill="${x === upKwh ? C.ok : TILE.sol}"/>`,
+      ).join("");
+
+      // ── The highlighted size per month, the last 12
+      const months12 = Array.from({ length: 12 }, (_, i) => {
+        const d = new Date();
+        d.setDate(1);
+        d.setMonth(d.getMonth() - 11 + i);
+        return d.getFullYear() * 12 + d.getMonth();
+      });
+      const f = fit(upKwh);
+      const mv = months12.map((mk) =>
+        months[mk] && cov(mk) >= 0.05
+          ? { v: valMonth(upKwh, mk), est: false, part: cov(mk) < 0.9 }
+          : TYP
+            ? { v: f * TYP[mk % 12], est: true }
+            : { v: 0, est: true, none: true },
+      );
+      const mmax = Math.max(...mv.map((m) => m.v), 1);
+      const bars = mv
+        .map((m, i) => {
+          const h = Math.max((m.v / mmax) * 100, m.v > 0 ? 2 : 0);
+          const lbl = new Date(
+            Math.floor(months12[i] / 12),
+            months12[i] % 12,
+            1,
+          ).toLocaleDateString("en-GB", {
+            month: "short",
+          });
+          return `<div title="${lbl}: ${
+            m.none ? "no data" : "€" + m.v.toFixed(0)
+          }${
+            m.est && !m.none ? " (estimate)" : m.part ? " (partial month)" : ""
+          }" style="display:flex;flex-direction:column;justify-content:flex-end;height:100%">
+    <div style="font-size:9px;color:${
+      m.est ? C.faint : C.muted
+    };text-align:center">${m.v >= 1 ? Math.round(m.v) : ""}</div>
+    <div style="height:${h}%;border-radius:2px 2px 0 0;background:${
+      m.est ? "transparent" : TILE.bat
+    };${
+      m.est ? `border:1px dashed ${TILE.bat}88;border-bottom:none` : ""
+    }"></div></div>`;
+        })
+        .join("");
+      const mlabels = months12
+        .map(
+          (mk, i) =>
+            `<div style="font-size:9px;color:${C.faint};text-align:center">${
+              i % 2
+                ? ""
+                : new Date(Math.floor(mk / 12), mk % 12, 1).toLocaleDateString(
+                    "en-GB",
+                    { month: "short" },
+                  )
+            }</div>`,
+        )
+        .join("");
+
+      // ── The last 30 days: the extra kWh of solar the size would have kept
+      const dayCells = [];
+      for (let dd = 29; dd >= 0; dd--) {
+        const d0 = new Date();
+        d0.setHours(0, 0, 0, 0);
+        d0.setDate(d0.getDate() - dd);
+        const a = idxFrom(d0.getTime()),
+          b = idxFrom(d0.getTime() + 864e5);
+        dayCells.push([d0, a < b ? value(upKwh, a, b)[1] : null]);
+      }
+      const dmax = Math.max(...dayCells.map((d) => d[1] || 0), 0.5);
+      const cells = dayCells
+        .map(
+          ([d, k]) =>
+            `<div title="${d.toLocaleDateString("en-GB", {
+              day: "numeric",
+              month: "short",
+            })}: ${
+              k === null ? "no data" : k.toFixed(1) + " kWh more solar used"
+            }" style="aspect-ratio:1;border-radius:3px;background:${
+              k === null
+                ? C.track
+                : k < 0.1
+                  ? C.track
+                  : `rgba(139,227,106,${(0.2 + (0.8 * k) / dmax).toFixed(2)})`
+            };${k === null ? "opacity:.5" : ""}"></div>`,
+        )
+        .join("");
+      const helped = dayCells.filter((d) => d[1] >= 0.5).length;
+
+      // ── Data check: each month's hours against the History page's days
+      const SP = window.SolarPeriod;
+      const firstDay = new Date(H[0].t);
+      const dayRows =
+        SP && SP.ready()
+          ? SP.daysSync(hass, SP.iso(firstDay), SP.addD(SP.todayIso(), 1), el)
+          : null;
+      const snapM = {};
+      Object.entries(dayRows || {}).forEach(([d, r]) => {
+        const dt = new Date(d + "T12:00"),
+          k = dt.getFullYear() * 12 + dt.getMonth();
+        const o = (snapM[k] = snapM[k] || { i: 0, e: 0, n: 0 });
+        o.i += +r.i || 0;
+        o.e += +r.e || 0;
+        o.n++;
+      });
+      const mrows = Object.keys(months)
+        .map(Number)
+        .sort((a, b) => a - b)
+        .map((mk) => {
+          const m = months[mk];
+          let i = 0,
+            e = 0;
+          for (let k = m.from; k < m.to; k++) {
+            i += H[k].i;
+            e += H[k].e;
+          }
+          const sn = snapM[mk];
+          const lbl = new Date(
+            Math.floor(mk / 12),
+            mk % 12,
+            1,
+          ).toLocaleDateString("en-GB", {
+            month: "short",
+            year: "2-digit",
+          });
+          const hrs = m.to - m.from,
+            full =
+              new Date(Math.floor(mk / 12), (mk % 12) + 1, 0).getDate() * 24;
+          return `<span>${lbl}</span><span style="text-align:right;color:${
+            hrs < full * 0.9 ? C.heavy : C.muted
+          }">${Math.round(hrs / 24)} d</span>
+    <span style="text-align:right;color:${C.text}">${i.toFixed(
+      1,
+    )}</span><span style="text-align:right">${e.toFixed(0)}</span>
+    <span style="text-align:right;color:${C.muted}">${
+      sn
+        ? `${sn.i.toFixed(1)} / ${sn.e.toFixed(0)} <span style="color:${
+            C.faint
+          }">(${sn.n} d)</span>`
+        : "–"
+    }</span>`;
+        })
+        .join("");
+      const SRC = UPG.v.src || {};
+      const srcTxt = ["i", "e"]
+        .map((k) =>
+          SRC[k]
+            ? `${k === "i" ? "bought" : "exported"}: ${
+                SRC[k].id
+              } from ${new Date(SRC[k].first).toLocaleDateString("en-GB", {
+                day: "numeric",
+                month: "short",
+                year: "numeric",
+              })}`
+            : `${k === "i" ? "bought" : "exported"}: no statistics`,
+        )
+        .join(" · ");
+      const check = `<div style="border-top:1px solid ${C.track};margin-top:16px;padding-top:12px">
+  <div style="font-size:12px;color:${C.muted};margin-bottom:8px">Data check · kWh per month</div>
+  <div style="display:grid;grid-template-columns:52px 34px 1fr 1fr 1.6fr;gap:4px 8px;font-size:11px;color:${C.muted}">
+    <span style="color:${C.faint}">Month</span><span style="text-align:right;color:${C.faint}">data</span><span style="text-align:right;color:${C.faint}">bought</span><span style="text-align:right;color:${C.faint}">exported</span><span style="text-align:right;color:${C.faint}">day rows</span>
+    ${mrows}</div>
+  <div style="font-size:10px;color:${C.faint};margin-top:6px;white-space:normal">Hourly statistics used – ${srcTxt}. The day rows are the History page's own, read separately; both should roughly agree.</div></div>`;
+
+      const pbCost = (shown.find((o) => o.x === upKwh) || {}).cost ?? null;
+      const pb = pbCost !== null && yUp.tot > 0 ? pbCost / yUp.tot : Infinity;
+      const ceil = yearly("ceil").tot;
+      const verdict = !(yUp.tot > 0)
+        ? [C.muted, "Not enough data yet"]
+        : pbCost === null
+          ? [C.text, `+${upKwh} kWh would save about ${eur(yUp.tot)} a year`]
+          : pb <= 8
+            ? [C.ok, `+${upKwh} kWh pays for itself in ~${pb.toFixed(0)} years`]
+            : pb <= 15
+              ? [
+                  C.heavy,
+                  `+${upKwh} kWh pays back in ~${pb.toFixed(
+                    0,
+                  )} years – borderline`,
+                ]
+              : [C.bad, `+${upKwh} kWh wouldn’t pay back within 15 years`];
+      const firstTxt = new Date(H[0].t).toLocaleDateString("en-GB", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      });
+      const lived =
+        yUp.meas >= 12
+          ? "Per year = the months lived, replayed"
+          : TYP
+            ? `Per year = measured months + an estimate from your typical year for the ${
+                12 - yUp.meas
+              } month${12 - yUp.meas === 1 ? "" : "s"} not lived yet`
+            : yUp.meas < 12
+              ? `Per year = the ${yUp.meas} month${
+                  yUp.meas === 1 ? "" : "s"
+                } lived so far, scaled to 12; a typical year in the card's settings fills the rest by season`
+              : "Per year = the months lived";
+      return (
+        head(`since ${firstTxt}`) +
+        `
+  <div style="font-size:15px;color:${verdict[0]};margin-top:6px">${
+    verdict[1]
+  }</div>
+  <div style="font-size:11px;color:${
+    trust[0]
+  };margin-top:4px;white-space:normal"><ha-icon icon="${
+    trust[1]
+  }" style="--mdc-icon-size:13px"></ha-icon>
+    Built on your real import & export · ${Math.round(
+      cover,
+    )}% of hours recorded · ${Math.round(totE)} kWh exported, ${Math.round(
+      totI,
+    )} kWh bought so far</div>
+  <div style="display:grid;grid-template-columns:repeat(${
+    shown.length
+  },minmax(0,1fr));gap:8px;margin-top:12px">${shown.map(card).join("")}</div>
+  <div style="font-size:12px;color:${
+    C.muted
+  };margin-top:10px;white-space:normal"><ha-icon icon="mdi:infinity" style="--mdc-icon-size:14px;color:${
+    C.muted
+  }"></ha-icon> Even an <span style="color:${
+    C.text
+  }">unlimited</span> battery would be worth at most <span style="color:${
+    C.text
+  }">${eur(ceil)}/yr</span> – that’s the ceiling for any upgrade.</div>
+  <div style="font-size:10px;color:${
+    C.faint
+  };margin-top:6px;white-space:normal">${lived} · ${Math.round(
+    price * 100,
+  )} ct in · ${(feedIn * 100).toFixed(1)} ct out</div>
+
+  <div style="font-size:12px;color:${
+    C.muted
+  };margin:16px 0 4px">Value per year by added capacity</div>
+  <svg viewBox="-4 -8 ${Wc + 8} ${
+    Hc + 26
+  }" style="width:100%;height:auto;overflow:visible">
+    <line x1="0" y1="${Hc}" x2="${Wc}" y2="${Hc}" stroke="${C.track}"/>
+    <polygon points="0,${Hc} ${curve} ${Wc},${Hc}" fill="${
+      TILE.sol
+    }" fill-opacity="0.12"/>
+    <polyline points="${curve}" fill="none" stroke="${
+      TILE.sol
+    }" stroke-width="2.5" stroke-linejoin="round"/>${offerMarks}${dots}
+    ${[0, 4, 8, 12, 16]
+      .filter((x) => x <= xmax)
+      .map(
+        (x) =>
+          `<text x="${X(x)}" y="${Hc + 14}" fill="${
+            C.muted
+          }" font-size="10" text-anchor="middle">+${x}</text>`,
+      )
+      .join("")}
+    <text x="${Wc}" y="${Y(vals[vals.length - 1]) - 6}" fill="${
+      TILE.sol
+    }" font-size="10" text-anchor="end">€${Math.round(
+      vals[vals.length - 1],
+    )}/yr</text>
+  </svg>
+  <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:11px;color:${
+    C.muted
+  }">
+    <span><span style="display:inline-block;width:12px;border-top:3px solid ${
+      TILE.sol
+    };vertical-align:middle;margin-right:4px"></span>value per year</span>${
+      need.length
+        ? `<span><span style="display:inline-block;width:8px;height:8px;border:1.6px solid ${C.bad};border-radius:2px;vertical-align:middle;margin-right:4px"></span>offer · value needed to pay back in 15 years (green = reached)</span>`
+        : ""
+    }</div>
+
+  <div style="font-size:12px;color:${
+    C.muted
+  };margin:16px 0 4px">+${upKwh} kWh value per month · last 12 months</div>
+  <div style="display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:3px;height:90px;align-items:end">${bars}</div>
+  <div style="display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:3px;margin-top:3px">${mlabels}</div>
+  <div style="font-size:10px;color:${
+    C.faint
+  };margin-top:4px">Solid = replayed from your data${
+    TYP ? " · dashed = estimated from your typical year" : ""
+  }</div>
+
+  <div style="display:flex;justify-content:space-between;font-size:12px;color:${
+    C.muted
+  };margin:16px 0 6px">
+    <span>Days +${upKwh} kWh would have helped · last 30 days</span><span style="color:${
+      C.text
+    }">${helped} of 30</span></div>
+  <div style="display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:3px">${cells}</div>
+  ${check}
+  <div style="font-size:10px;color:${
+    C.faint
+  };margin-top:6px;white-space:normal">Brighter = more extra solar kept · long-press a day for kWh · extra battery: round-trip ${Math.round(
+    rt * 100,
+  )}% · min ${MIN_SOC}% · ${P_MAX} kW max</div>`
+      );
+    },
+    FORMS.batteryUpgrade,
   );
 
   FORMS.glance = {

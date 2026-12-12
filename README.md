@@ -105,11 +105,15 @@ your own data and has its settings in the visual editor.
 | ---------------------------------------------- | --------------------------------------------------------- |
 | Solar at a glance                              | Now, tonight and the next day, in one row                 |
 | Solar now                                      | How does today look, from the battery to tonight?         |
+| Power                                          | The last and next hours: battery, solar, forecast, house  |
+| Solar today                                    | Today's solar so far, per string, per hour, and the week  |
 | Until sunrise                                  | Will the battery last the night, and with the dishwasher? |
 | Best time to run                               | When should I start my appliances today?                  |
 | Appliances                                     | Both of the above in one card                             |
 | Can I trust the forecast?                      | How far off is Solcast, usually?                          |
 | Scenario lab                                   | Would a bigger battery or a heat pump pay?                |
+| Would a bigger battery pay?                    | Each size and offer, replayed over your real hours        |
+| Battery over time                              | Cycles and round trip, month by month                     |
 | Solar moments, level, streaks, records, badges | Achievements, if turned on                                |
 | Today's energy                                 | Where the house's power came from, and the solar's        |
 | Solar pages                                    | Buttons between a dashboard's pages                       |

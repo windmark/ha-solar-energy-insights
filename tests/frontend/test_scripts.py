@@ -38,6 +38,9 @@ SCRIPTS = (
     "rollover.mjs",
     # The solar cards draw from a real morning's plan and summary.
     "solar_cards.mjs",
+    # The cards that began as dashboard tiles draw from the settings alone,
+    # and their optional settings add their parts.
+    "tiles.mjs",
 )
 
 # Without Node the tests would skip, and CI would pass without running them.

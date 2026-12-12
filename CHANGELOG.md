@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added
+
+- Four cards that began as dashboard tiles, in full: Power (the last and next hours,
+  with a zoomable popup), Solar today (so far against yesterday and the forecast, per
+  string, per hour and the week), Would a bigger battery pay? (offers replayed over
+  your real hours) and Battery over time (cycles and round trip per month). Anything
+  specific to one home is an optional card setting.
+- Until sunrise's chart marks sunset and the reserve, says what the typical and heavy
+  night keep, and what each needs.
+- The settings the cards read include the prices.
+
 ## [0.52.0] - 2026-12-11
 
 ### Added
