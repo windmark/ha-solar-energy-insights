@@ -24,6 +24,8 @@ from .const import (
     CONF_BATTERY_DISCHARGED_TODAY,
     CONF_BATTERY_ENERGY,
     CONF_BATTERY_SOC,
+    CONF_FEED_IN,
+    CONF_FEED_IN_ENTITY,
     CONF_GRID_EXPORT_ENERGY,
     CONF_GRID_EXPORT_TODAY,
     CONF_GRID_IMPORT_ENERGY,
@@ -31,6 +33,8 @@ from .const import (
     CONF_GRID_POWER,
     CONF_HOUSE_ENERGY,
     CONF_HOUSE_TODAY,
+    CONF_PRICE,
+    CONF_PRICE_ENTITY,
     CONF_SOLAR_ENERGY,
     CONF_SOLAR_POWER,
     CONF_SOLAR_TODAY,
@@ -38,6 +42,8 @@ from .const import (
     CONF_SOLCAST_SITES,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
+    DEFAULT_FEED_IN_CT,
+    DEFAULT_PRICE_CT,
     DOMAIN,
 )
 from .discovery import STRINGS, string_power_key
@@ -289,6 +295,13 @@ async def dashboard_config(c: InsightsCoordinator) -> dict[str, Any]:
         },
         # The integration's own entities, by key, so a renamed one is found.
         "own": (own := own_entities(c.hass, entry.entry_id)),
+        # Prices in ct/kWh: an entity's state when one is set, else the number.
+        "prices": {
+            "buy": setting.get(CONF_PRICE_ENTITY),
+            "sell": setting.get(CONF_FEED_IN_ENTITY),
+            "buy_ct": setting.get(CONF_PRICE, DEFAULT_PRICE_CT),
+            "sell_ct": setting.get(CONF_FEED_IN, DEFAULT_FEED_IN_CT),
+        },
         # The History page's period and day, which the History cards follow.
         "history": {
             "period": own.get(PERIOD_KEY, f"select.{DOMAIN}_{PERIOD_KEY}"),
