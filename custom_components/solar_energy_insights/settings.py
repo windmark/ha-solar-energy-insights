@@ -35,7 +35,9 @@ class Setting:
 SETTINGS = (
     Setting("electricity_price", CONF_PRICE, DEFAULT_PRICE_CT, "ct/kWh", 0, 200, 0.01),
     Setting("feed_in_tariff", CONF_FEED_IN, DEFAULT_FEED_IN_CT, "ct/kWh", 0, 100, 0.01),
-    Setting("battery_offer_kwh", CONF_OFFER_KWH, DEFAULT_OFFER_KWH, "kWh", 0.5, 100, 0.5),
+    Setting(
+        "battery_offer_kwh", CONF_OFFER_KWH, DEFAULT_OFFER_KWH, "kWh", 0.5, 100, 0.5
+    ),
     # 0: no price, so no payback is shown.
     Setting("battery_offer_price", CONF_OFFER_PRICE, 0.0, None, 0, 100000, 10),
 )
