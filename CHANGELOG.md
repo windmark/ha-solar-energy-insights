@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.57.0] - 2026-12-15
+
 ### Fixed
 
 - The typical and heavy night no longer jump by hours when a nearby night takes the middle
