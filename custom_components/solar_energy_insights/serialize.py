@@ -67,6 +67,16 @@ def _outcome(o: NightOutcome) -> dict[str, Any]:
     }
 
 
+def night_dict(night: Night) -> dict[str, Any]:
+    return {
+        "nights": len(night.outcomes),
+        "outlook": str(night.outlook),
+        "lasting": night.lasting,
+        "typical": _outcome(night.typical),
+        "heavy": _outcome(night.heavy),
+    }
+
+
 def costs(plan: Plan, price: float, feed_in: float) -> dict[str, Any]:
     """The plan in money, at a price per kWh bought and a tariff per kWh exported.
 
@@ -108,15 +118,7 @@ def plan_dict(
             if plan.charge.sunset_pct is None
             else round(plan.charge.sunset_pct),
         },
-        "night": None
-        if night is None
-        else {
-            "nights": len(night.outcomes),
-            "outlook": str(night.outlook),
-            "lasting": night.lasting,
-            "typical": _outcome(night.typical),
-            "heavy": _outcome(night.heavy),
-        },
+        "night": None if night is None else night_dict(night),
         "surplus": {
             "kwh": round(plan.surplus.total_kwh, 2),
             "after_full_kwh": round(plan.surplus.after_full_kwh, 2),

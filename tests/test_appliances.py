@@ -220,6 +220,53 @@ async def test_a_run_added_to_the_night_is_not_counted_twice(
     assert 0.5 < once - twice < 1.2
 
 
+async def test_tonight_compares_each_appliance_started_now_with_as_usual(
+    home: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    # Every evening the dishwasher ran at 20:00, inside the house's use.
+    def house(hour: int) -> float:
+        return 0.4 + (1.0 if hour == 20 else 0.0)
+
+    await record_house(home, recent(14), house)
+    await record_energy(
+        home, PLUG, recent(14), lambda _day, hour: 1.0 if hour == 20 else 0.0
+    )
+    # Morning, as set by the fixture: a WebSocket login does not survive a
+    # clock jump. No sun, so a run now costs the battery as much as at 20:00.
+    set_states(home, soc=60, peak_kw=0)
+    entry = await setup_entry(home)
+    await add_appliance(home, entry.entry_id, {**DISHWASHER, "energy": PLUG})
+    await entry.runtime_data.async_refresh_history()
+    client = await hass_ws_client(home)
+
+    await client.send_json_auto_id(
+        {
+            "type": f"{const.DOMAIN}/tonight",
+            "appliances": [
+                {"kwh": 1.0, "hours": 1, "energy": PLUG},
+                {"kwh": 1.5, "hours": 2},
+            ],
+        }
+    )
+    reply = await client.receive_json()
+    await client.send_json_auto_id({"type": f"{const.DOMAIN}/plan"})
+    plan = (await client.receive_json())["result"]
+
+    assert reply["success"]
+    tonight = reply["result"]
+    usual = tonight["as_usual"]["typical"]
+    dishwasher, dryer = (n["typical"] for n in tonight["each"])
+    both = tonight["all"]["typical"]
+    # As usual is the plan's own night.
+    assert usual == plan["night"]["typical"]
+    # The dishwasher now instead of at 20:00: much the same night.
+    assert abs(dishwasher["grid_kwh"] - usual["grid_kwh"]) < 0.3
+    # The dryer is on top of everything the evenings already had.
+    assert dryer["grid_kwh"] > usual["grid_kwh"] + 1
+    assert both["grid_kwh"] > dryer["grid_kwh"] - 0.3
+
+
 async def test_the_form_starts_from_an_appliance_counter_found(
     home: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:

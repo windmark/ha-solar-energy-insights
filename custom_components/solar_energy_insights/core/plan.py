@@ -531,6 +531,12 @@ def _budget(i: PlanInputs, night: Night, start_pct: float) -> Night:
     )
 
 
+def night(i: PlanInputs) -> Night | None:
+    """Only the plan's night: the recent nights replayed from now to sunrise.
+    The same as plan(i).night, less the evening budget."""
+    return _night(i, _days(i), _sun(i.pv, Quantile.P50))
+
+
 def plan(i: PlanInputs) -> Plan:
     """Answer the questions for the moment in *i*."""
     days = _days(i)

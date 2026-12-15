@@ -8,6 +8,13 @@
   rank. The time the grid is needed, the kWh left and the grid energy are each ranked on
   their own across the replayed nights, so more load never moves the time later.
 
+### Changed
+
+- Until sunrise: the rows read "As usual", "Dishwasher now" and "All now" instead of "House
+  only" and "+ Dishwasher". Each row starts its appliance now instead of when it usually
+  runs, so a row can rightly come out better than as usual when it moves an evening run into
+  the sun. All rows come from one replay of the same moment, in one request.
+
 ## [0.56.0] - 2026-12-12
 
 ### Fixed
