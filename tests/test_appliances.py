@@ -267,6 +267,42 @@ async def test_tonight_compares_each_appliance_started_now_with_as_usual(
     assert both["grid_kwh"] > dryer["grid_kwh"] - 0.3
 
 
+async def test_a_run_today_takes_the_usual_evening_run_out_of_tonight(
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    from dataclasses import replace
+
+    from custom_components.solar_energy_insights.core.plan import plan
+
+    # Every evening the dishwasher ran at 20:00, inside the house's use.
+    def house(hour: int) -> float:
+        return 0.4 + (1.2 if hour == 20 else 0.0)
+
+    await record_house(home, recent(14), house)
+    await record_energy(
+        home, PLUG, recent(14), lambda _day, hour: 1.2 if hour == 20 else 0.0
+    )
+    # Today it already ran, at 10:00.
+    await record_energy(
+        home, PLUG, [DAY], lambda _day, hour: 1.2 if hour == 10 else 0.0
+    )
+    freezer.move_to(local(DAY, 15))
+    set_states(home, soc=40, peak_kw=0)
+    entry = await setup_entry(home)
+    await add_appliance(home, entry.entry_id, {**DISHWASHER, "energy": PLUG})
+    coordinator = entry.runtime_data
+    await coordinator.async_refresh_history()
+
+    inputs = coordinator.inputs()
+    tonight = plan(inputs).night
+    as_before = plan(replace(inputs, use=coordinator.use)).night
+
+    assert tonight is not None
+    assert as_before is not None
+    # Most of the evening run is back in the battery, less what it loses.
+    assert 0.8 < as_before.typical.grid_kwh - tonight.typical.grid_kwh < 1.3
+
+
 async def test_the_form_starts_from_an_appliance_counter_found(
     home: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:

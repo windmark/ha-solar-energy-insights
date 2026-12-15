@@ -32,9 +32,10 @@ from homeassistant.util import dt as dt_util
 
 from .achievements import Achievements
 from .answers import AnswersMixin
-from .appliance import appliance_energies
+from .appliance import appliance_energies, appliance_run, appliances
 from .const import (
     BACKTEST_EVENINGS,
+    CONF_APPLIANCE_ENERGY,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_RESERVE,
     CONF_BATTERY_SOC,
@@ -68,7 +69,9 @@ from .core.correction import Correction
 from .core.curtailment import Curtailed, Reading, curtailed
 from .core.live import FullScore, NightScore
 from .core.nights import (
+    Appliance,
     HourlyUse,
+    after_runs_today,
     hourly_use,
     plausible,
     without,
@@ -156,15 +159,24 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         now = now or dt_util.utcnow()
         taken = [self.appliance_use[e] for e in without_runs if e in self.appliance_use]
         battery = self.battery()
+        sunrise = get_astral_event_next(self.hass, "sunrise", now)
+        local = dt_util.as_local(now)
+        use = after_runs_today(
+            self.use,
+            self.counted_appliances(),
+            local.date(),
+            local.hour,
+            dt_util.as_local(sunrise).hour,
+        )
         return PlanInputs(
             now=now,
             tz=self.tz,
-            sunrise=get_astral_event_next(self.hass, "sunrise", now),
+            sunrise=sunrise,
             sunset=get_astral_event_next(self.hass, "sunset", now),
             battery=battery,
             charge_limit_now_pct=self.charge_limit_now(battery.floor_pct),
             pv=self.forecast(),
-            use=without(self.use, *taken) if taken else self.use,
+            use=without(use, *taken) if taken else use,
             nights=self.nights,
             solar_from_kw=self.solar_from_kw,
             export_kw=self._export_kw(),
@@ -173,6 +185,16 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
             heavy_share=self.heavy_share,
             export_cap_kw=self.export_cap_kw(),
         )
+
+    def counted_appliances(self) -> list[Appliance]:
+        """The appliances with their own counter, and what a run of each takes."""
+        out = []
+        for s in appliances(self.config_entry):
+            counter = s.data.get(CONF_APPLIANCE_ENERGY)
+            if counter and counter in self.appliance_use:
+                run = appliance_run(s.data, self.appliance_runs.get(counter))
+                out.append(Appliance(self.appliance_use[counter], run.kwh))
+        return out
 
     async def async_refresh_history(self) -> None:
         """Re-read the history now, whether or not a new hour has been recorded."""
@@ -319,6 +341,7 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
             self.evenings,
             battery,
             self.nights,
+            self.counted_appliances(),
         )
         self.standby_kw = self.calibration.standby_kw
         self.heavy_share = self.calibration.heavy_share

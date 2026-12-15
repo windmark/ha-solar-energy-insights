@@ -73,6 +73,69 @@ def without(use: HourlyUse, *others: HourlyUse) -> dict[tuple[date, int], float]
     return out
 
 
+# Use below this share of a run is a blip (a rinse, standby), not a run.
+RUN_SHARE = 0.5
+
+
+@dataclass(frozen=True, slots=True)
+class Appliance:
+    """An appliance's hourly use from its own counter, and what one run takes."""
+
+    use: HourlyUse
+    run_kwh: float
+
+
+def _by_day(use: HourlyUse) -> dict[date, dict[int, float]]:
+    days: dict[date, dict[int, float]] = {}
+    for (day, hour), kwh in use.items():
+        days.setdefault(day, {})[hour] = kwh
+    return days
+
+
+def _ran(hours: Mapping[int, float], before_hour: int, run_kwh: float) -> bool:
+    used = sum(kwh for hour, kwh in hours.items() if hour < before_hour)
+    return used >= RUN_SHARE * run_kwh
+
+
+def after_runs_today(
+    use: HourlyUse,
+    appliances: Sequence[Appliance],
+    today: date,
+    hour: int,
+    sunrise_hour: int,
+) -> dict[tuple[date, int], float]:
+    """The house's use as it would go on, given the runs today already had.
+
+    An appliance that has run today mostly doesn't run again tonight, but some
+    days it does: a second dishwasher in the evening, a second wash. So each
+    past day is asked the same question. A day that had also run it by this
+    hour keeps its later runs, as the second runs they were; a day that hadn't
+    loses them from this hour to the next sunrise, as today's run already took
+    their place. How often a second run comes is then as often as it came.
+    """
+    out = dict(use)
+    for appliance in appliances:
+        days = _by_day(appliance.use)
+        taken: set[tuple[date, int]] = set()
+        if not _ran(days.get(today, {}), hour, appliance.run_kwh):
+            continue
+        for day, hours in days.items():
+            if day >= today or _ran(hours, hour, appliance.run_kwh):
+                continue
+            after = day + timedelta(days=1)
+            later = [((day, h), kwh) for h, kwh in hours.items() if h >= hour]
+            later += [
+                ((after, h), kwh)
+                for h, kwh in days.get(after, {}).items()
+                if h <= sunrise_hour
+            ]
+            for key, kwh in later:
+                if key in out and key not in taken:
+                    taken.add(key)
+                    out[key] = max(out[key] - max(kwh, 0.0), 0.0)
+    return out
+
+
 @dataclass(frozen=True, slots=True)
 class PastDay:
     """One past day's use, laid over the hours ahead."""
