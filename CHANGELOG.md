@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- The typical and heavy night no longer jump by hours when a nearby night takes the middle
+  rank. The time the grid is needed, the kWh left and the grid energy are each ranked on
+  their own across the replayed nights, so more load never moves the time later.
+
 ## [0.56.0] - 2026-12-12
 
 ### Fixed

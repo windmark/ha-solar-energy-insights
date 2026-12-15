@@ -275,22 +275,61 @@ def _night(i: PlanInputs, days: list[PastDay], sun: Rate) -> Night | None:
         )
         for k, day in enumerate(days)
     )
-    # Rank by how a night ends, not by its load, so a heavy night never looks
-    # better than a typical one.
-    badness = np.where(runs.grid_kwh > 0, runs.grid_kwh, -runs.spare_kwh)
-
-    def at(share: float) -> NightOutcome:
-        target = batch.quantile(badness, share)
-        k = int(np.argmin(np.abs(badness - target)))
-        return outcomes[k]
-
     assert runs.levels_pct is not None
     return Night(
         outcomes=outcomes,
-        typical=at(TYPICAL_SHARE),
-        heavy=at(i.heavy_share),
+        typical=_at(outcomes, TYPICAL_SHARE),
+        heavy=_at(outcomes, i.heavy_share),
         times=(*slices.starts, i.sunrise),
         levels=tuple(tuple(round(float(v), 1) for v in row) for row in runs.levels_pct),
+    )
+
+
+def _worst(values: Floats, share: float, *, higher_is_worse: bool) -> float:
+    """The value *share* of the way from the best night to the worst: the same
+    rank batch.quantile takes, counted in the direction that is worse."""
+    ranked = values if higher_is_worse else -values
+    value = batch.quantile(ranked, share)
+    return value if higher_is_worse else -value
+
+
+def _at(outcomes: tuple[NightOutcome, ...], share: float) -> NightOutcome:
+    """The night *share* of the way to the worst, each figure ranked on its own.
+
+    One night picked by its grid energy and then read for its time would jump by
+    hours when a nearby night takes its rank: nights needing much the same grid
+    energy reach the reserve at very different times. Ranked one by one, each
+    figure moves only as far as the nights do, and more load never moves the
+    time later. A night that lasts counts as reaching the reserve never, so the
+    night lasts exactly when the ranked time does.
+    """
+    times = np.array(
+        [
+            math.inf if o.reserve_at is None else o.reserve_at.timestamp()
+            for o in outcomes
+        ]
+    )
+    spares = np.array([o.spare_kwh for o in outcomes])
+    when = _worst(times, share, higher_is_worse=False)
+    lasts = math.isinf(when)
+    spare = _worst(spares, share, higher_is_worse=False) if lasts else 0.0
+    # The night the time comes from (the spare, where it lasts), so its curve
+    # on the dashboard meets the reserve at the time shown.
+    k = (
+        int(np.flatnonzero((spares == spare) & np.isinf(times))[0])
+        if lasts
+        else int(np.flatnonzero(times == when)[0])
+    )
+    return replace(
+        outcomes[k],
+        lasts=lasts,
+        spare_kwh=spare,
+        grid_kwh=_worst(
+            np.array([o.grid_kwh for o in outcomes]), share, higher_is_worse=True
+        ),
+        load_kwh=_worst(
+            np.array([o.load_kwh for o in outcomes]), share, higher_is_worse=True
+        ),
     )
 
 

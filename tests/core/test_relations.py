@@ -4,6 +4,7 @@ helps, nothing jumps at sunset or midnight, and odd input is handled."""
 from __future__ import annotations
 
 import itertools
+import random
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -139,6 +140,31 @@ def test_an_extra_load_never_makes_the_night_better() -> None:
 
     assert dryer.share <= alone.share
     assert dryer.typical.spare_kwh <= alone.typical.spare_kwh
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_more_load_on_one_night_never_moves_the_grid_later(seed) -> None:
+    """Nights needing much the same grid energy reach the reserve at very
+    different times. One night using a little more, even after it has reached
+    the reserve, must not move the time shown later by handing the middle rank
+    to another night."""
+    rng = random.Random(seed)
+    shapes = [[rng.uniform(0.1, 1.4) for _ in range(24)] for _ in range(14)]
+    use = history(WINTER.day, lambda n, hour: shapes[n - 1][hour])
+    more = dict(use)
+    key = rng.choice(sorted(use))
+    more[key] += rng.uniform(0.1, 1.0)
+    now = at(WINTER.day, 19)
+
+    before = night_of(WINTER, now, peak_kw=0, use=use, soc=60, nights=14)
+    after = night_of(WINTER, now, peak_kw=0, use=more, soc=60, nights=14)
+
+    never = datetime.max.replace(tzinfo=UTC)
+    for pick in ("typical", "heavy"):
+        a, b = getattr(before, pick), getattr(after, pick)
+        assert (b.reserve_at or never) <= (a.reserve_at or never), pick
+        assert b.spare_kwh <= a.spare_kwh + 1e-9, pick
+        assert b.grid_kwh >= a.grid_kwh - 1e-9, pick
 
 
 def test_gaps_in_the_history_still_give_an_answer() -> None:
