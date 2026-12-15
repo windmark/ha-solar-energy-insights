@@ -94,10 +94,16 @@ eval(
   ),
 );
 
-const simulateCalls = [];
-const simulate = (sd) => {
-  simulateCalls.push(sd);
-  return { response: { ...data.plan, night: { ...data.plan.night } } };
+const tonightCalls = [];
+const tonight = (q) => {
+  tonightCalls.push(q);
+  const n = { ...data.plan.night };
+  return {
+    at: data.plan.at,
+    as_usual: n,
+    each: q.appliances.map(() => n),
+    all: q.appliances.length > 1 ? n : null,
+  };
 };
 const outcome = (imported, offGrid, pump = 0) => ({
   import_kwh: imported,
@@ -192,13 +198,13 @@ const hass = {
       ? data.plan
       : q.type === "solar_energy_insights/config"
         ? data.config
-        : q.type === "call_service"
-          ? q.service === "scenario"
+        : q.type === "solar_energy_insights/tonight"
+          ? tonight(q)
+          : q.type === "call_service" && q.service === "scenario"
             ? scenario(q.service_data)
-            : simulate(q.service_data)
-          : q.type === "recorder/statistics_during_period"
-            ? hourly(q)
-            : {},
+            : q.type === "recorder/statistics_during_period"
+              ? hourly(q)
+              : {},
 };
 const settle = () => new Promise((r) => setTimeout(r, 0));
 const text = (h) => h.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
@@ -244,14 +250,14 @@ check(
 const plain = await draw("until-sunrise");
 check(
   "until sunrise without appliances shows the house only",
-  plain.includes("House only") && !plain.includes("+ Both"),
+  plain.includes("As usual") && !plain.includes("Both now"),
 );
 const two = await draw("until-sunrise", TWO);
 check(
   "with two appliances, a row each and both",
-  two.includes("+ Dishwasher") &&
-    two.includes("+ Dryer") &&
-    two.includes("+ Both"),
+  two.includes("Dishwasher now") &&
+    two.includes("Dryer now") &&
+    two.includes("Both now"),
 );
 check(
   "the appliance running is named",
@@ -480,7 +486,7 @@ check(
   "appliances: in daylight it opens on today, with the best start per appliance",
   text(dayHtml).includes("1.0 kWh · 2.5 h") &&
     text(dayHtml).includes("until sunset") &&
-    !text(dayHtml).includes("House only"),
+    !text(dayHtml).includes("As usual"),
 );
 check(
   "appliances: one switch, no second title",
@@ -497,14 +503,14 @@ tap(day, "tonight");
 const nightHtml = text(await redraw(day));
 check(
   "appliances: a tap shows tonight, the same appliances replayed through the night",
-  nightHtml.includes("House only") &&
-    nightHtml.includes("+ Dishwasher") &&
-    nightHtml.includes("+ Both") &&
+  nightHtml.includes("As usual") &&
+    nightHtml.includes("Dishwasher now") &&
+    nightHtml.includes("Both now") &&
     !nightHtml.includes("1.0 kWh · 2.5 h"),
 );
 check(
   "appliances: and the choice holds for a card drawn later the same day",
-  text((await appliances()).shadowRoot.innerHTML).includes("House only"),
+  text((await appliances()).shadowRoot.innerHTML).includes("As usual"),
 );
 tap(day, "today");
 await redraw(day);
@@ -512,19 +518,19 @@ check(
   "appliances: a choice by hand wins over the card's setting",
   !text(
     (await appliances({ ...TWO, view: "tonight" })).shadowRoot.innerHTML,
-  ).includes("House only"),
+  ).includes("As usual"),
 );
 window.__sei.applianceView = null;
 check(
   "appliances: a card set to open on tonight does",
   text(
     (await appliances({ ...TWO, view: "tonight" })).shadowRoot.innerHTML,
-  ).includes("House only"),
+  ).includes("As usual"),
 );
 window.SolarDash.jump("sunrise");
 check(
   "appliances: jumping to tonight from the Now card switches to tonight",
-  text(await redraw(day)).includes("House only"),
+  text(await redraw(day)).includes("As usual"),
 );
 window.__sei.applianceView = { view: "today", phase: "tonight" };
 check(
@@ -921,14 +927,14 @@ const washer = {
 const dryer = {
   appliances: [{ name: "Dryer", icon: "mdi:tumble-dryer", kwh: 3, hours: 2 }],
 };
-const simulatedBefore = simulateCalls.length;
+const askedBefore = tonightCalls.length;
 const washerCard = text(await draw("until-sunrise", washer));
 const dryerCard = text(await draw("until-sunrise", dryer));
 await draw("until-sunrise", washer);
 await draw("until-sunrise", dryer);
 check(
   "two cards with other appliances each ask once",
-  simulateCalls.length - simulatedBefore === 2 &&
+  tonightCalls.length - askedBefore === 2 &&
     washerCard.includes("Washer") &&
     dryerCard.includes("Dryer"),
 );

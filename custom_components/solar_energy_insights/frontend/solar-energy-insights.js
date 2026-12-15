@@ -2617,35 +2617,20 @@
           .filter((k) => k !== key && Date.now() - runs[k].t > 600e3)
           .forEach((k) => delete runs[k]);
         runs[key] = { ...(c || {}), t: Date.now(), pending: true };
-        const call = (list) =>
-          within(
-            hass.callWS({
-              type: "call_service",
-              domain: "solar_energy_insights",
-              service: "simulate",
-              service_data: {
-                extra_kwh: +list.reduce((s, a) => s + a.kwh, 0).toFixed(2),
-                extra_hours: +Math.max(...list.map((a) => a.h)).toFixed(2),
-                // Their past runs out of the nights, so tonight's isn't counted twice
-                without_runs: list.map((a) => a.energy).filter(Boolean),
-              },
-              return_response: true,
-            }),
-            60e3,
-            "The simulation",
-          ).then((r) => r.response);
-        Promise.all([
-          ...APPS.map((a) => call([a])),
-          APPS.length > 1 ? call(APPS) : null,
-        ])
+        within(
+          hass.callWS({
+            type: "solar_energy_insights/tonight",
+            appliances: APPS.map((a) => ({
+              kwh: +a.kwh.toFixed(2),
+              hours: +Math.max(a.h, 0.1).toFixed(2),
+              ...(a.energy ? { energy: a.energy } : {}),
+            })),
+          }),
+          60e3,
+          "The simulation",
+        )
           .then((res) => {
-            runs[key] = {
-              t: Date.now(),
-              data: {
-                each: res.slice(0, APPS.length),
-                all: APPS.length > 1 ? res[APPS.length] : null,
-              },
-            };
+            runs[key] = { t: Date.now(), data: res };
           })
           .catch((e) => {
             runs[key] = { t: Date.now(), error: String(e?.message || e) };
@@ -2674,18 +2659,24 @@
     if (!plan.night) return mark + title + sub("Waiting for a day of history.");
     const S = sims();
     const ROWS = [
-      { label: "House only", icon: "mdi:home-outline", night: plan.night },
+      // As usual, and each appliance started now instead of when it usually
+      // runs: all from the same moment, so the rows compare.
+      {
+        label: "As usual",
+        icon: "mdi:home-outline",
+        night: (APPS.length && S?.as_usual) || plan.night,
+      },
       ...APPS.map((a, i) => ({
-        label: "+ " + a.name,
+        label: a.name + " now",
         icon: a.icon,
-        night: S?.each?.[i]?.night,
+        night: S?.each?.[i],
       })),
       ...(APPS.length > 1
         ? [
             {
-              label: APPS.length === 2 ? "+ Both" : "+ All",
+              label: APPS.length === 2 ? "Both now" : "All now",
               icon: "mdi:plus-circle-multiple-outline",
-              night: S?.all?.night,
+              night: S?.all,
             },
           ]
         : []),
@@ -2762,6 +2753,9 @@
         (est.length
           ? ` (${est.join(" and ")} estimated until its counter records a run)`
           : ""),
+      APPS.length
+        ? "A row starts it now instead of when it usually runs; the others run as usual"
+        : "",
       washerOn
         ? `${
             RUN.name || "An appliance"
@@ -2786,11 +2780,12 @@
       })(),
       S &&
       beforeSunset &&
+      ROWS[0].night &&
       ROWS.slice(1).every(
         (r) =>
           r.night &&
-          r.night.typical.spare_kwh === n.typical.spare_kwh &&
-          r.night.heavy.lasts === n.heavy.lasts,
+          r.night.typical.spare_kwh === ROWS[0].night.typical.spare_kwh &&
+          r.night.heavy.lasts === ROWS[0].night.heavy.lasts,
       )
         ? "Started now, in daylight, the sun covers them and the battery still fills: tonight is the same."
         : "",

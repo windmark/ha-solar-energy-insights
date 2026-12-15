@@ -109,7 +109,7 @@ def coordinator_for(hass: HomeAssistant) -> InsightsCoordinator:
     )
 
 
-def _extra(start: datetime, kwh: float, hours: float) -> Rate:
+def extra_load(start: datetime, kwh: float, hours: float) -> Rate:
     def kw(t: datetime) -> float:
         elapsed = (t - start).total_seconds() / 3600
         return kwh / hours if 0 <= elapsed < hours else 0.0
@@ -120,7 +120,7 @@ def _extra(start: datetime, kwh: float, hours: float) -> Rate:
 async def _simulate(call: ServiceCall) -> ServiceResponse:
     coordinator = coordinator_for(call.hass)
     now = dt_util.utcnow()
-    extra = _extra(now, call.data["extra_kwh"], call.data["extra_hours"])
+    extra = extra_load(now, call.data["extra_kwh"], call.data["extra_hours"])
     try:
         inputs = coordinator.inputs(extra, now, call.data["without_runs"])
     except UpdateFailed as err:
