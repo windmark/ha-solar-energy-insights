@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.58.0] - 2026-12-15
+
 ### Changed
 
 - An appliance with its own counter that has already run today is no longer expected to
