@@ -23,7 +23,14 @@ import numpy as np
 from . import batch
 from .batch import Bools, Floats, Slices
 from .battery import Battery
-from .nights import HourlySeries, HourlyUse, PastDay, past_days
+from .nights import (
+    Appliance,
+    HourlySeries,
+    HourlyUse,
+    PastDay,
+    after_runs_today,
+    past_days,
+)
 from .plan import HEAVY_SHARE
 
 EVENING = time(21, 0)
@@ -164,9 +171,21 @@ def _replay_evening(
     battery: Battery,
     nights: int,
     steps_kw: Sequence[float],
+    appliances: Sequence[Appliance] = (),
 ) -> _EveningRuns | None:
     start = datetime.combine(evening.day, EVENING, tz)
-    known = _before(use, start, tz)
+    # As the plan saw that evening: what had run that day by 21:00 counts.
+    known = _before(
+        after_runs_today(
+            use,
+            [replace(a, use=_before(a.use, start, tz)) for a in appliances],
+            evening.day,
+            EVENING.hour,
+            evening.sunrise.astimezone(tz).hour,
+        ),
+        start,
+        tz,
+    )
     days = past_days(known, tz, nights)
     if not days:
         return None
@@ -226,12 +245,14 @@ def score(
     battery: Battery,
     nights: int,
     standby_kw: float = 0.0,
+    appliances: Sequence[Appliance] = (),
 ) -> Score:
     """Replay each evening with a hidden load, using only the days before it."""
     runs = [
         r
         for e in evenings
-        if (r := _replay_evening(use, tz, e, battery, nights, [standby_kw])) is not None
+        if (r := _replay_evening(use, tz, e, battery, nights, [standby_kw], appliances))
+        is not None
     ]
     scored = tuple(_scored(r, 0, battery) for r in runs)
     contested = frozenset(n.day for n in scored if n.predicted_lasts or n.actual_lasts)
@@ -305,6 +326,7 @@ def calibrate(
     evenings: Sequence[Evening],
     battery: Battery,
     nights: int,
+    appliances: Sequence[Appliance] = (),
 ) -> Calibration:
     """Learn from recent evenings: the hidden load, and how heavy a heavy night is.
 
@@ -315,7 +337,8 @@ def calibrate(
     runs = [
         r
         for e in evenings
-        if (r := _replay_evening(use, tz, e, battery, nights, steps_kw)) is not None
+        if (r := _replay_evening(use, tz, e, battery, nights, steps_kw, appliances))
+        is not None
     ]
     by_step = {w: _score(runs, k, battery) for k, w in enumerate(STANDBY_STEPS_W)}
     watts, honest, contested = _fit_standby(by_step)

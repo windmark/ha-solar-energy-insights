@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+
+- An appliance with its own counter that has already run today is no longer expected to
+  run again tonight as it usually does. Each past night is asked the same: a day that had
+  also run it by this hour keeps its later runs, as the second runs they were, so a second
+  dishwasher or wash still comes as often as it used to. The evenings the plan learns from
+  are replayed the same way.
+
 ## [0.57.0] - 2026-12-15
 
 ### Fixed

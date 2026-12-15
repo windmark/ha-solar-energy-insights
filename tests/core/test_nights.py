@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+import pytest
+
 from custom_components.solar_energy_insights.core.nights import (
+    Appliance,
+    after_runs_today,
     hourly_use,
     past_days,
     typical,
@@ -117,3 +121,61 @@ def test_more_than_the_house_used_leaves_nothing_not_less() -> None:
     got = without({(day, 20): 0.5}, {(day, 20): 0.8})
 
     assert got[(day, 20)] == 0.0
+
+
+def _runs(at_hours: dict[date, list[int]], kwh: float = 1.2) -> dict:
+    """An appliance counter: one run of *kwh* in each listed hour."""
+    return {
+        (day, hour): (kwh if hour in hours else 0.0)
+        for day, hours in at_hours.items()
+        for hour in range(24)
+    }
+
+
+def _house(appliance: dict) -> dict:
+    return {key: 0.4 + kwh for key, kwh in appliance.items()}
+
+
+SECOND = DAY - timedelta(days=1)
+FIRST = DAY - timedelta(days=2)
+
+
+def test_an_appliance_not_run_today_changes_nothing() -> None:
+    dishwasher = _runs({FIRST: [20], SECOND: [20], DAY: []})
+    use = _house(dishwasher)
+
+    got = after_runs_today(use, [Appliance(dishwasher, 1.2)], DAY, 14, 7)
+
+    assert got == use
+
+
+def test_a_run_today_takes_out_the_later_runs_of_days_without_one_by_now() -> None:
+    # The day before yesterday it ran only in the evening; yesterday it ran at
+    # 10:00 and again at 20:00, a second run that can happen tonight as well.
+    dishwasher = _runs({FIRST: [20], SECOND: [10, 20], DAY: [11]})
+    use = _house(dishwasher)
+
+    got = after_runs_today(use, [Appliance(dishwasher, 1.2)], DAY, 14, 7)
+
+    assert got[(FIRST, 20)] == pytest.approx(0.4)
+    assert got[(SECOND, 20)] == use[(SECOND, 20)]
+    assert got[(SECOND, 10)] == use[(SECOND, 10)]
+
+
+def test_a_run_after_midnight_belongs_to_the_night_before() -> None:
+    dishwasher = _runs({FIRST: [], SECOND: [2], DAY: [11]})
+    use = _house(dishwasher)
+
+    got = after_runs_today(use, [Appliance(dishwasher, 1.2)], DAY, 14, 7)
+
+    assert got[(SECOND, 2)] == pytest.approx(0.4)
+
+
+def test_a_blip_today_is_not_a_run() -> None:
+    dishwasher = _runs({FIRST: [20], DAY: []})
+    dishwasher[(DAY, 9)] = 0.1
+    use = _house(dishwasher)
+
+    got = after_runs_today(use, [Appliance(dishwasher, 1.2)], DAY, 14, 7)
+
+    assert got == use

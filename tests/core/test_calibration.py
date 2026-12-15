@@ -212,3 +212,30 @@ def test_scores_only_use_days_before_each_evening() -> None:
     assert [n.predicted_spare_kwh for n in first.nights] == [
         n.predicted_spare_kwh for n in second.nights
     ]
+
+
+def test_an_evening_is_replayed_knowing_what_had_run_that_day() -> None:
+    """The plan takes a usual late run out of tonight once today had its run;
+    scoring past evenings the same way keeps the learning honest."""
+    from custom_components.solar_energy_insights.core.nights import Appliance
+
+    days = [DAY - timedelta(days=n) for n in range(15)]
+    dishwasher = {
+        (day, hour): 1.2 if hour == 22 else 0.0 for day in days for hour in range(24)
+    }
+    evening = days[1]
+    # That day it ran in the morning instead.
+    for hour in range(24):
+        dishwasher[(evening, hour)] = 1.2 if hour == 10 else 0.0
+    use = {key: 0.3 + kwh for key, kwh in dishwasher.items()}
+    battery = Battery(capacity_kwh=10.0, soc_pct=50.0, floor_pct=5.0)
+    evenings = [Evening(evening, 70.0, at(evening + timedelta(days=1), 7), 20.0)]
+
+    blind = score(use, TZ, evenings, battery, 7).nights[0]
+    knowing = score(
+        use, TZ, evenings, battery, 7, appliances=[Appliance(dishwasher, 1.2)]
+    ).nights[0]
+
+    assert knowing.predicted_spare_kwh == pytest.approx(
+        blind.predicted_spare_kwh + 1.2, abs=0.2
+    )
