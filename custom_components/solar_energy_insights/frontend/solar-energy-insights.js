@@ -2625,18 +2625,25 @@
               service: "simulate",
               service_data: {
                 extra_kwh: +list.reduce((s, a) => s + a.kwh, 0).toFixed(2),
-                extra_hours: +Math.max(...list.map((a) => a.h)).toFixed(2),
-                // Their past runs out of the nights, so tonight's isn't counted twice
-                without_runs: list.map((a) => a.energy).filter(Boolean),
+                extra_hours: list.length
+                  ? +Math.max(...list.map((a) => a.h)).toFixed(2)
+                  : 1,
+                // Every row starts from the same nights, with all these
+                // appliances' past runs taken out: otherwise a row lightens the
+                // nights by its own appliance's usual runs while the others
+                // keep theirs, and adding a load can move the grid later.
+                without_runs: APPS.map((a) => a.energy).filter(Boolean),
               },
               return_response: true,
             }),
             60e3,
             "The simulation",
           ).then((r) => r.response);
+        const counted = APPS.some((a) => a.energy);
         Promise.all([
           ...APPS.map((a) => call([a])),
           APPS.length > 1 ? call(APPS) : null,
+          counted ? call([]) : null,
         ])
           .then((res) => {
             runs[key] = {
@@ -2644,6 +2651,7 @@
               data: {
                 each: res.slice(0, APPS.length),
                 all: APPS.length > 1 ? res[APPS.length] : null,
+                base: counted ? res[APPS.length + 1] : null,
               },
             };
           })
@@ -2674,7 +2682,13 @@
     if (!plan.night) return mark + title + sub("Waiting for a day of history.");
     const S = sims();
     const ROWS = [
-      { label: "House only", icon: "mdi:home-outline", night: plan.night },
+      {
+        label: "House only",
+        icon: "mdi:home-outline",
+        // Without these appliances' usual runs, like the rows below; the plan's
+        // own night until that answer is in, or when none has a counter.
+        night: APPS.some((a) => a.energy) ? S?.base?.night : plan.night,
+      },
       ...APPS.map((a, i) => ({
         label: "+ " + a.name,
         icon: a.icon,
@@ -2786,11 +2800,12 @@
       })(),
       S &&
       beforeSunset &&
+      ROWS[0].night &&
       ROWS.slice(1).every(
         (r) =>
           r.night &&
-          r.night.typical.spare_kwh === n.typical.spare_kwh &&
-          r.night.heavy.lasts === n.heavy.lasts,
+          r.night.typical.spare_kwh === ROWS[0].night.typical.spare_kwh &&
+          r.night.heavy.lasts === ROWS[0].night.heavy.lasts,
       )
         ? "Started now, in daylight, the sun covers them and the battery still fills: tonight is the same."
         : "",
