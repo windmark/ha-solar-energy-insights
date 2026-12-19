@@ -1205,7 +1205,8 @@ const touch = (k) =>
 touch(1);
 assert.equal(opened, null, "the first tap only reads");
 assert.ok(
-  rc._plotEl.querySelector(".tip").innerHTML.includes("Tap again to open"),
+  rc._plotEl.querySelector(".tip").innerHTML.includes("data-open>Open day ›"),
+  "the readout has a button to open the day",
 );
 assert.ok(
   rc._plotEl.querySelector(".tip").innerHTML.includes("1.00–3.00"),
@@ -1214,6 +1215,16 @@ assert.ok(
 touch(1);
 await tick();
 assert.equal(opened, "Day|day1", "the second tap opens that day");
+opened = null;
+// so does the readout's button
+touch(2);
+rc._plotEl.listeners.click[0]({
+  pointerType: "touch",
+  clientX: 0,
+  composedPath: () => [{ dataset: { open: "" } }],
+});
+await tick();
+assert.equal(opened, "Day|day2", "the button opens the day it reads");
 opened = null;
 touch(0);
 touch(2);
