@@ -7046,6 +7046,14 @@
     )} kWh<br>since start €${vAll.toFixed(0)}</div></div>`;
       };
       onTap(el, (ev) => {
+        // A month's bar or a day's square: its figures under it, until tapped again
+        const pk = tappedOn(ev, "data-uppick");
+        if (pk) {
+          const v = pk.getAttribute("data-uppick");
+          el.__upPick = el.__upPick === v ? null : v;
+          el.requestUpdate();
+          return true;
+        }
         const m = tappedOn(ev, "data-more");
         if (!m) return false;
         el.dispatchEvent(
@@ -7110,6 +7118,14 @@
             : { v: 0, est: true, none: true },
       );
       const mmax = Math.max(...mv.map((m) => m.v), 1);
+      const picked = el.__upPick || "";
+      const pickedAt = (kind) =>
+        picked.startsWith(kind + ":") ? +picked.slice(kind.length + 1) : null;
+      const mSel = pickedAt("m"),
+        dSel = pickedAt("d");
+      // What was tapped, in a strip under its chart
+      const pickStrip = (title, line) =>
+        `<div style="background:${C.track};border-radius:10px;padding:8px 10px;margin-top:8px;font-size:12px;color:${C.muted};white-space:normal"><div style="color:${C.text};font-weight:500">${title}</div>${line}</div>`;
       const bars = mv
         .map((m, i) => {
           const h = Math.max((m.v / mmax) * 100, m.v > 0 ? 2 : 0);
@@ -7120,11 +7136,9 @@
           ).toLocaleDateString("en-GB", {
             month: "short",
           });
-          return `<div title="${lbl}: ${
-            m.none ? "no data" : "€" + m.v.toFixed(0)
-          }${
-            m.est && !m.none ? " (estimate)" : m.part ? " (partial month)" : ""
-          }" style="display:flex;flex-direction:column;justify-content:flex-end;height:100%">
+          return `<div data-uppick="m:${i}" style="display:flex;flex-direction:column;justify-content:flex-end;height:100%;cursor:pointer${
+            mSel !== null && mSel !== i ? ";opacity:.4" : ""
+          }">
     <div style="font-size:9px;color:${
       m.est ? C.faint : C.muted
     };text-align:center">${m.v >= 1 ? Math.round(m.v) : ""}</div>
@@ -7162,13 +7176,10 @@
       const dmax = Math.max(...dayCells.map((d) => d[1] || 0), 0.5);
       const cells = dayCells
         .map(
-          ([d, k]) =>
-            `<div title="${d.toLocaleDateString("en-GB", {
-              day: "numeric",
-              month: "short",
-            })}: ${
-              k === null ? "no data" : k.toFixed(1) + " kWh more solar used"
-            }" style="aspect-ratio:1;border-radius:3px;background:${
+          ([d, k], i) =>
+            `<div data-uppick="d:${i}" style="cursor:pointer;aspect-ratio:1;border-radius:3px;${
+              dSel === i ? `box-shadow:0 0 0 2px ${C.text};` : ""
+            }background:${
               k === null
                 ? C.track
                 : k < 0.1
@@ -7178,6 +7189,47 @@
         )
         .join("");
       const helped = dayCells.filter((d) => d[1] >= 0.5).length;
+      const mPick =
+        mSel === null || !mv[mSel]
+          ? ""
+          : pickStrip(
+              new Date(
+                Math.floor(months12[mSel] / 12),
+                months12[mSel] % 12,
+                1,
+              ).toLocaleDateString("en-GB", { month: "long", year: "numeric" }),
+              mv[mSel].none
+                ? "No data for this month"
+                : `<span style="color:${C.text}">€${mv[mSel].v.toFixed(
+                    0,
+                  )}</span> with +${upKwh} kWh${
+                    mv[mSel].est
+                      ? " · estimated from your typical year"
+                      : mv[mSel].part
+                        ? " · part of the month recorded"
+                        : " · replayed from your data"
+                  }`,
+            );
+      const dPick =
+        dSel === null || !dayCells[dSel]
+          ? ""
+          : pickStrip(
+              dayCells[dSel][0].toLocaleDateString("en-GB", {
+                weekday: "long",
+                day: "numeric",
+                month: "long",
+              }),
+              dayCells[dSel][1] === null
+                ? "No data for this day"
+                : `+${upKwh} kWh would have kept <span style="color:${
+                    C.text
+                  }">${dayCells[dSel][1].toFixed(
+                    1,
+                  )} kWh</span> more of the solar · about €${(
+                    dayCells[dSel][1] *
+                    (price - feedIn)
+                  ).toFixed(2)}`,
+            );
 
       // ── Data check: each month's hours against the History page's days
       const SP = window.SolarPeriod;
@@ -7365,7 +7417,7 @@
     C.muted
   };margin:16px 0 4px">+${upKwh} kWh value per month · last 12 months</div>
   <div style="display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:3px;height:90px;align-items:end">${bars}</div>
-  <div style="display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:3px;margin-top:3px">${mlabels}</div>
+  <div style="display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:3px;margin-top:3px">${mlabels}</div>${mPick}
   <div style="font-size:10px;color:${
     C.faint
   };margin-top:4px">Solid = replayed from your data${
@@ -7378,11 +7430,11 @@
     <span>Days +${upKwh} kWh would have helped · last 30 days</span><span style="color:${
       C.text
     }">${helped} of 30</span></div>
-  <div style="display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:3px">${cells}</div>
+  <div style="display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:3px">${cells}</div>${dPick}
   ${check}
   <div style="font-size:10px;color:${
     C.faint
-  };margin-top:6px;white-space:normal">Brighter = more extra solar kept · long-press a day for kWh · extra battery: round-trip ${Math.round(
+  };margin-top:6px;white-space:normal">Brighter = more extra solar kept · tap a month or a day for its figures · extra battery: round-trip ${Math.round(
     rt * 100,
   )}% · min ${MIN_SOC}% · ${P_MAX} kW max</div>`
       );
