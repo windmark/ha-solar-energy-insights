@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.59.0] - 2026-12-19
+
 ### Changed
 
 - A tap on a chart shows its readout with a button that opens the day or month, instead of
