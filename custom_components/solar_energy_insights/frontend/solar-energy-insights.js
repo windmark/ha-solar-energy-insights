@@ -1510,7 +1510,9 @@
             }: met quests make the next ones harder, missed ones easier" style="margin-right:8px;letter-spacing:1px;opacity:0.9">${Array.from(
               { length: QL.max },
               (_, k) => (k < QL.level ? "●" : "○"),
-            ).join("")}</span>`
+            ).join("")} <span style="letter-spacing:0">level ${QL.level} of ${
+              QL.max
+            }</span></span>`
           : "";
       const quest = open
         ? `<div style="background:color-mix(in srgb, var(--sei-good, var(--sei-good-auto, #8be36a)) 12%, transparent);border-radius:12px;padding:10px 12px;margin:12px 0 4px">
@@ -1821,7 +1823,11 @@
               p,
             )}% of the record${
               then !== null
-                ? ` · same day last year ${then.toFixed(1)} kWh`
+                ? ` · <i style="display:inline-block;width:2px;height:9px;border-radius:1px;background:${
+                    C.text
+                  };opacity:.7;vertical-align:-1px;margin-right:3px"></i>same day last year ${then.toFixed(
+                    1,
+                  )} kWh`
                 : ""
             }</div>`;
           }
