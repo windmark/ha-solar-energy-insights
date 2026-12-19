@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed
+
+- A tap on a chart shows its readout with a button that opens the day or month, instead of
+  waiting for a second tap on the same bar.
+- Would a bigger battery pay: a tap on a month's bar or a day's square shows its figures under
+  it; they were only in tooltips, which a phone doesn't show.
+- Records and Level say what their marks mean on the card: the tick for the same day last
+  year, and the quest level next to its dots.
+
 ## [0.58.0] - 2026-12-15
 
 ### Changed

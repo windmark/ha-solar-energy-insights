@@ -613,6 +613,34 @@ check(
         e.detail.entityId === "input_number.upgrade_price",
     ),
   );
+  // A day's square or a month's bar: its figures in a strip, on a tap
+  check(
+    "upgrade: no strip before a tap",
+    !text(html(c)).includes("would have kept"),
+  );
+  c.tap("data-uppick", "d:29");
+  await settle();
+  check(
+    "upgrade: a day's figures on a tap",
+    /would have kept \d+\.\d kWh more of the solar · about €\d+\.\d\d/.test(
+      text(html(c)),
+    ),
+    text(html(c)),
+  );
+  c.tap("data-uppick", "m:11");
+  await settle();
+  const tm = text(html(c));
+  check(
+    "upgrade: a month's figures replace the day's",
+    /€\d+ with \+8 kWh/.test(tm) && !tm.includes("would have kept"),
+    tm,
+  );
+  c.tap("data-uppick", "m:11");
+  await settle();
+  check(
+    "upgrade: a second tap clears it",
+    !/€\d+ with \+8 kWh/.test(text(html(c))),
+  );
 }
 
 // ── A home with four months recorded ──────────────────────────────────────

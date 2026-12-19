@@ -1797,6 +1797,7 @@
     .plot{position:relative;touch-action:pan-y;-webkit-tap-highlight-color:transparent;user-select:none}
     .spin{position:absolute;top:2px;right:2px;pointer-events:none;color:var(--secondary-text-color,#8e8e93);z-index:1}
     .msg{display:flex;align-items:center;justify-content:center;font-size:13px;color:var(--secondary-text-color,#8e8e93);text-align:center;padding:0 12px}
+    .tip .open{pointer-events:auto;cursor:pointer;margin-top:6px;padding:5px 9px;border-radius:8px;background:var(--sei-chart-open,rgba(255,255,255,.16));text-align:center}
     .tip{position:absolute;top:0;pointer-events:none;background:var(--sei-chart-tip,rgba(44,44,46,.96));color:var(--primary-text-color,#fff);border-radius:10px;padding:7px 9px;font-size:12px;line-height:1.45;white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,.35);z-index:2}
     .tip b{font-weight:600}
     .tip i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
@@ -2197,6 +2198,16 @@ return "Round trip " + Math.round(d / c * 100) + " % (discharged ÷ charged)"
       this._plotEl.addEventListener("click", (ev) => {
         const tapFn = this._config.tapFn;
         if (!this._L) return;
+        // The readout's own button opens what it shows
+        const path = ev.composedPath ? ev.composedPath() : [ev.target];
+        if (
+          tapFn &&
+          this._shown &&
+          path.some((n) => n && n.dataset && n.dataset.open !== undefined)
+        ) {
+          this._tap(this._shown);
+          return;
+        }
         const mouse =
           ev.pointerType === "mouse" || (!ev.pointerType && this._mouse);
         // A mouse click opens at once, as does a tap without a readout to show
@@ -2645,11 +2656,17 @@ return "Round trip " + Math.round(d / c * 100) + " % (discharged ÷ charged)"
           )
           .join("") +
         (this._config.tapFn && this._config.tap_hint !== false
-          ? `<div style="opacity:.7;margin-top:3px">${esc(
-              this._config.tap_hint ||
-                (this._mouse ? "Click to open" : "Tap again to open"),
-            )}</div>`
+          ? this._mouse
+            ? `<div style="opacity:.7;margin-top:3px">${esc(
+                this._config.tap_hint || "Click to open",
+              )}</div>`
+            : // On a touch screen, a button: a second tap on a bar is hard to guess
+              `<div class="open" data-open>${esc(
+                this._config.tap_hint ||
+                  (width >= 27 * DAY ? "Open month" : "Open day"),
+              )} ›</div>`
           : "");
+      this._shown = r;
       tip.hidden = false;
       cross.hidden = false;
       cross.style.left = `${Math.round(r.x)}px`;
@@ -2663,6 +2680,7 @@ return "Round trip " + Math.round(d / c * 100) + " % (discharged ÷ charged)"
       return r;
     }
     _hideTip() {
+      this._shown = null;
       const tip = this._plotEl && this._plotEl.querySelector(".tip"),
         cross = this._plotEl && this._plotEl.querySelector(".cross");
       if (tip) tip.hidden = true;
