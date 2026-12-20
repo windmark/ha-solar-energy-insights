@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.60.0] - 2026-12-20
+
 ### Added
 
 - Today's energy shows the night since last sunset until 09:00, split at midnight into the
