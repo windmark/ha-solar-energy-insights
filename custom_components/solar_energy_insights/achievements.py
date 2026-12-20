@@ -3,6 +3,7 @@ quests, and announcements. The game itself is in core/achievements."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -92,6 +93,9 @@ class Achievements:
         self.live: DayFacts | None = None
         self._built_for: date | None = None
         self._night_for: date | None = None
+        # One update at a time: the next waits, so it never finds a night taken
+        # up by one that is still reading.
+        self._updating = asyncio.Lock()
         self.view: dict[str, Any] | None = None
         self._computed_key: tuple[Any, ...] | None = None
         # The array's clear-sky yield by day, for the array it was worked out for.
@@ -272,6 +276,10 @@ class Achievements:
         computes the room and announces what is new."""
         if not self.enabled:
             return
+        async with self._updating:
+            await self._async_update()
+
+    async def _async_update(self) -> None:
         now = dt_util.utcnow()
         local = dt_util.as_local(now)
         today = local.date()

@@ -3,6 +3,7 @@ room is computed, and what is new is announced."""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date, timedelta
 from typing import Any
 
@@ -226,6 +227,47 @@ async def test_last_nights_result_comes_the_same_morning(
     await entry.runtime_data.async_refresh_history()
 
     assert "night_lasted" in facts[yesterday]
+
+
+async def test_an_update_waits_for_one_still_running(
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    await history(home, recent(40))
+    await record_battery(home, [DAY], draining)
+    freezer.move_to(local(DAY, 0, 10))
+    set_states(home)
+    entry = await setup_entry(home, ON)
+    achievements = entry.runtime_data.achievements
+    yesterday = (DAY - timedelta(days=1)).isoformat()
+
+    # One update takes the night up and is still reading when the next comes:
+    # that one waits for it rather than finding the night already taken.
+    freezer.move_to(local(DAY, 9))
+    read = achievements._series
+    ready = await read(local(DAY - timedelta(days=60), 0), local(DAY, 9))
+    slow = asyncio.Event()
+
+    async def held(*args: Any) -> Any:
+        await slow.wait()
+        return ready
+
+    async def quick(*args: Any) -> Any:
+        return ready
+
+    achievements._series = held
+    first = home.async_create_task(achievements.async_update())
+    await asyncio.sleep(0)
+    achievements._series = quick
+    second = home.async_create_task(achievements.async_update())
+    for _ in range(20):
+        await home.async_add_executor_job(lambda: None)
+    # Done while the first still reads, it would have nothing of the night.
+    early = not second.done() or "night_lasted" in achievements.memory.facts[yesterday]
+    slow.set()
+    assert early
+    await second
+    await first
+    assert "night_lasted" in achievements.memory.facts[yesterday]
 
 
 async def test_a_month_is_recapped_once_it_closes(
