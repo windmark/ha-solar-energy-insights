@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- Today's energy shows the night since last sunset until 09:00, split at midnight into the
+  evening and the night so far. `night_until` sets the hour; 0 turns it off.
+
 ## [0.59.0] - 2026-12-19
 
 ### Changed

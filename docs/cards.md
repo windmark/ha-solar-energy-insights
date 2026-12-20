@@ -550,6 +550,11 @@ other, with autarky and self-use beside the title. Read from the counters in
 the integration's settings; without the battery's counters the house's own
 power is one share.
 
+In the morning, until `night_until` (09:00 by default), the house's bar covers
+the night since last sunset instead: the evening before midnight faded, a line at
+midnight, then the night so far, each with its total. `night_until: 0` keeps it
+to today.
+
 <details>
 <summary>YAML</summary>
 
@@ -557,6 +562,7 @@ power is one share.
 type: custom:solar-energy-insights-energy
 title: Today's energy # optional
 shares: true
+night_until: 9 # hour; 0 for today only
 ```
 
 </details>
