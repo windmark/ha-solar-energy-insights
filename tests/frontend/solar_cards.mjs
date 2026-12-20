@@ -6,9 +6,9 @@ import { fileURLToPath } from "url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "../..");
-const check = (what, ok) => {
+const check = (what, ok, got) => {
   if (!ok) {
-    console.error("FAILED: " + what);
+    console.error("FAILED: " + what + (got ? "\n" + got : ""));
     process.exit(1);
   }
 };
@@ -918,6 +918,60 @@ check(
   energyLive.includes("Grid 0.0"),
 );
 delete window.SolarDash.config().today;
+// Until the cutoff hour, the night since last sunset: the evening faded, then
+// a line at midnight, then today. It is 09:10.
+hass.states["sun.sun"] = {
+  state: "below_horizon",
+  attributes: { next_setting: new RealDate(2026, 10, 2, 16, 30).toISOString() },
+};
+const fullDay = hass.callWS;
+hass.callWS = async (q) => {
+  if (q.type !== "recorder/statistics_during_period") return fullDay(q);
+  const out = {};
+  for (const id of q.statistic_ids) {
+    out[id] = Array.from({ length: 24 }, (_, h) => {
+      const start = new RealDate(q.start_time).getTime() + h * 3600e3;
+      return {
+        start,
+        end: start + 3600e3,
+        change: id.includes("house") ? 1.0 : id.includes("import") ? 0.3 : 0,
+        mean: 50,
+      };
+    });
+  }
+  return out;
+};
+const yday = new RealDate(2026, 10, 1);
+const ydayIso = window.SolarDash.isoDay(yday);
+delete window.__solarDash.hourlyP[ydayIso];
+delete window.__solarDash.hourly[ydayIso];
+window.__sei.nightH = null;
+const night = text(await html("energy", { night_until: 10 }));
+check(
+  "energy: before the cutoff, the house's use since last sunset",
+  night.includes("Used since sunset 18 kWh") && !night.includes("House used"),
+  night,
+);
+check(
+  "energy: split at midnight into the evening and the night so far",
+  night.includes("Evening 7.5 · 16:30–24:00") &&
+    night.includes("Night 10 · 00:00–09:10"),
+  night,
+);
+check(
+  "energy: its sources over both",
+  night.includes("Own power 12 70 %") && night.includes("Grid 5.3 30 %"),
+  night,
+);
+check(
+  "energy: from the cutoff on, today only",
+  text(await html("energy", {})).includes("House used 10 kWh") &&
+    text(await html("energy", { night_until: 0 })).includes(
+      "House used 10 kWh",
+    ),
+);
+hass.callWS = fullDay;
+delete hass.states["sun.sun"];
 // Two cards with other appliances each keep their own answers, asked once.
 const washer = {
   appliances: [

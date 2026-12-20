@@ -7859,12 +7859,58 @@
     schema: [
       { name: "title", selector: { text: {} } },
       { name: "shares", selector: { boolean: {} } },
+      {
+        name: "night_until",
+        selector: {
+          number: {
+            min: 0,
+            max: 12,
+            step: 1,
+            mode: "box",
+            unit_of_measurement: "h",
+          },
+        },
+      },
     ],
     labels: {
       title: "Title",
       shares: "Show autarky and self-use beside the title",
+      night_until:
+        "Show the night since sunset until this hour (0 never, default 9)",
     },
     stub: { shares: true },
+  };
+  /* Yesterday's hours, for the night since sunset: read once, and again every
+     five minutes in the first two hours, while the last ones still come in. */
+  const yesterdayHours = function (hass) {
+    const W = (window.__sei = window.__sei || {});
+    const d = new Date();
+    d.setDate(d.getDate() - 1);
+    const day = isoDay(d);
+    const c = W.nightH && W.nightH.day === day ? W.nightH : null;
+    const due =
+      !c ||
+      (!c.r && Date.now() - c.t > 15e3) ||
+      (new Date().getHours() < 2 && Date.now() - c.t > 300e3);
+    if (due && !W.nightHP && hass && hass.callWS) {
+      W.nightHP = loadHourly(hass, day)
+        .then(function (r) {
+          W.nightH = { day, t: Date.now(), r: r || (c && c.r) };
+        })
+        .catch(function () {})
+        .finally(function () {
+          W.nightHP = null;
+          wake();
+        });
+    }
+    return c ? c.r : null;
+  };
+  /* Last evening's sunset, as an hour of yesterday (16.4 is 16:24): today's,
+     a day back, which in a day is at most a few minutes off. */
+  const lastSunset = function (states) {
+    const a = (states["sun.sun"] || {}).attributes || {};
+    const d = a.next_setting ? new Date(a.next_setting) : null;
+    return d && isFinite(d) ? d.getHours() + d.getMinutes() / 60 : 18;
   };
   const ENERGY_COLOURS = {
     solar: "var(--sei-solar, #f5b83d)",
@@ -7994,6 +8040,104 @@
                 ],
           );
         }
+      }
+      // Until the cutoff hour in the morning: the night since last sunset in its
+      // place, the evening before midnight faded, the rest after a line at midnight
+      const until =
+        cfg.night_until === undefined ||
+        cfg.night_until === null ||
+        cfg.night_until === ""
+          ? 9
+          : +cfg.night_until;
+      const now = new Date();
+      const yh =
+        until > 0 && now.getHours() < until ? yesterdayHours(hass) : null;
+      if (yh && yh.house && house !== null) {
+        const sunset = lastSunset(states);
+        const eve = (k) => {
+          const a = yh[k];
+          if (!a) return null;
+          let t = 0;
+          for (let h = Math.floor(sunset); h < 24; h++)
+            t +=
+              (a[h] || 0) * (h === Math.floor(sunset) ? 1 - (sunset % 1) : 1);
+          return t;
+        };
+        const split = (h, b, g) => {
+          const fromBat = b === null ? null : Math.min(b, h);
+          const fromGrid = Math.min(g || 0, h - (fromBat || 0));
+          return fromBat === null
+            ? [
+                ["Own power", Math.max(h - fromGrid, 0), ENERGY_COLOURS.solar],
+                ["Grid", fromGrid, ENERGY_COLOURS.grid],
+              ]
+            : [
+                [
+                  "Solar",
+                  Math.max(h - fromBat - fromGrid, 0),
+                  ENERGY_COLOURS.solar,
+                ],
+                ["Battery", fromBat, ENERGY_COLOURS.battery],
+                ["Grid", fromGrid, ENERGY_COLOURS.grid],
+              ];
+        };
+        const eH = eve("house") || 0;
+        const E = split(eH, eve("bdis"), eve("imp")),
+          N = split(house, bdis, imp);
+        const all = E.map((p, i) => [p[0], p[1] + N[i][1], p[2]]);
+        const segs = (parts) =>
+          parts
+            .filter((p) => p[1] > 0.005)
+            .map(
+              (p) =>
+                `<div style="flex:${p[1].toFixed(3)};background:${
+                  p[2]
+                }"></div>`,
+            )
+            .join("");
+        const hm = (h) =>
+          String(Math.floor(h)).padStart(2, "0") +
+          ":" +
+          String(Math.round((h % 1) * 60)).padStart(2, "0");
+        const clock = hm(now.getHours() + now.getMinutes() / 60);
+        const tot = eH + house;
+        came = `<div style="margin-top:16px">
+          <div style="display:flex;font-size:14px;color:${
+            C.muted
+          }"><span>Used since sunset</span><b style="margin-left:auto;color:${
+            C.text
+          };font-weight:600">${n1(tot)} kWh</b></div>
+          <div style="display:flex;height:12px;margin-top:8px;border-radius:6px;overflow:hidden;background:${
+            C.track
+          }">
+            <div style="flex:${Math.max(eH, 0.001).toFixed(
+              3,
+            )};display:flex;gap:2px;opacity:.5">${segs(E)}</div>
+            <div style="width:2px;margin:0 2px;background:${C.text}"></div>
+            <div style="flex:${Math.max(house, 0.001).toFixed(
+              3,
+            )};display:flex;gap:2px">${segs(N)}</div></div>
+          <div style="display:flex;gap:8px;margin-top:6px;font-size:12px;color:${
+            C.muted
+          }"><span>Evening <b style="color:${C.text};font-weight:600">${n1(
+            eH,
+          )}</b> · ${hm(
+            sunset,
+          )}–24:00</span><span style="margin-left:auto;text-align:right">Night <b style="color:${
+            C.text
+          };font-weight:600">${n1(house)}</b> · 00:00–${clock}</span></div>
+          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;margin-top:7px;font-size:12px;color:${
+            C.muted
+          }">${all
+            .map(
+              (p) =>
+                `<span style="white-space:nowrap"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${
+                  p[2]
+                };margin-right:5px"></span>${p[0]} <b style="color:${
+                  C.text
+                };font-weight:600">${n1(p[1])}</b> ${pct(p[1], tot)} %</span>`,
+            )
+            .join("")}</div></div>`;
       }
       if (!came)
         return `${title}</div><div style="font-size:12px;color:${C.muted};margin-top:10px">Nothing used yet today.</div>`;
