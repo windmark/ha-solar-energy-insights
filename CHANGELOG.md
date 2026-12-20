@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.61.0] - 2026-12-20
+
 ### Fixed
 
 - A history refresh that overlapped another could return before last night's results were in.
