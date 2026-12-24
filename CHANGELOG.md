@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- Scenario lab: the flow temperature starts from the one that [House Fingerprint](https://github.com/windmark/house-fingerprint) measured, if it is installed.
+
+### Changed
+
+- Scenario lab: the flow temperature goes up to 70 °C.
+
 ## [0.61.0] - 2026-12-20
 
 ### Fixed

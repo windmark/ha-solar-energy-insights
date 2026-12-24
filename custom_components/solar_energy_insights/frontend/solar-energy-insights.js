@@ -1242,7 +1242,7 @@
         {
           name: "design_flow_c",
           selector: {
-            number: { min: 30, max: 60, step: 1, unit_of_measurement: "°C" },
+            number: { min: 30, max: 70, step: 1, unit_of_measurement: "°C" },
           },
         },
         {
@@ -3508,6 +3508,7 @@
 
   // The scenario lab's settings: [key, config key, default]. What the sliders and
   // fields are set to is kept per dashboard and card, so a reload keeps them.
+  const LAB_MAX_FLOW = 70;
   const LAB_KEYS = [
     ["battery", "extra_battery_kwh", 0],
     ["loss", "heat_loss_w_per_k", 0],
@@ -3520,7 +3521,25 @@
     ["gas", "gas_price", 0],
     ["bill", "gas_kwh_per_year", 0],
   ];
-  const labStart = (cfg) => {
+  // The flow temperature that House Fingerprint measured for the house, if that
+  // integration is installed too, and the coldest day it is for.
+  const measuredFlow = (hass) => {
+    const id = Object.keys(hass?.entities || {}).find((e) => {
+      const { platform, translation_key } = hass.entities[e];
+      return (
+        platform === "house_fingerprint" && translation_key === "needed_flow"
+      );
+    });
+    const state = hass?.states?.[id];
+    const flow = Math.round(parseFloat(state?.state));
+    return Number.isFinite(flow)
+      ? {
+          flow: Math.min(flow, LAB_MAX_FLOW),
+          outdoor: state.attributes.design_temperature,
+        }
+      : null;
+  };
+  const labStart = (cfg, hass) => {
     const out = {};
     LAB_KEYS.forEach(([k, c, d]) => {
       const v = cfg[c];
@@ -3533,6 +3552,8 @@
             ? d
             : +v;
     });
+    if (cfg.design_flow_c === undefined)
+      out.flow = measuredFlow(hass)?.flow ?? out.flow;
     return out;
   };
   const labStoreKey = (cfg) => {
@@ -3542,8 +3563,8 @@
     const page = (typeof location !== "undefined" && location.pathname) || "";
     return `solarDash.scenarioLab:${page}:${(h >>> 0).toString(36)}`;
   };
-  const labLoad = (cfg) => {
-    const lab = labStart(cfg);
+  const labLoad = (cfg, hass) => {
+    const lab = labStart(cfg, hass);
     try {
       const saved = JSON.parse(
         window.localStorage.getItem(labStoreKey(cfg)) || "null",
@@ -3608,7 +3629,7 @@
       const cfg = el._config || {};
       if (el._labFor !== cfg) {
         el._labFor = cfg;
-        el._lab = labLoad(cfg);
+        el._lab = labLoad(cfg, hass);
       }
       const lab = el._lab;
       const ui = (el._labUi = el._labUi || { open: {} });
@@ -3624,6 +3645,12 @@
           maximumFractionDigits: 0,
         });
       const efficiency = +cfg.boiler_efficiency || 0.9;
+      // The measured flow temperature belongs to its own coldest day. One that
+      // is set by hand does not.
+      const measured = measuredFlow(hass);
+      const designOutdoor =
+        cfg.design_outdoor_c ??
+        (measured?.flow === lab.flow ? measured.outdoor : undefined);
       const pump = lab.loss > 0;
       const params = {
         extra_battery_kwh: lab.battery,
@@ -3634,8 +3661,8 @@
               hot_water_kwh_per_day: lab.water,
               design_flow_c: lab.flow,
               hot_water_at_noon: lab.noon,
-              ...(cfg.design_outdoor_c !== undefined
-                ? { design_outdoor_c: +cfg.design_outdoor_c }
+              ...(designOutdoor !== undefined
+                ? { design_outdoor_c: +designOutdoor }
                 : {}),
               ...(lab.kw ? { heat_pump_kw: lab.kw } : {}),
               ...(lab.cop ? { rated_cop: lab.cop } : {}),
@@ -3751,7 +3778,7 @@
             l = el._lab;
           if (act === "reset") {
             labForget(now);
-            el._lab = labStart(now);
+            el._lab = labStart(now, el.hass);
             el.requestUpdate();
           } else if (act === "use-bill") {
             const h = labFromBill(
@@ -3838,7 +3865,13 @@
           section(
             "pump",
             "The heat pump itself",
-            slider("flow", "Flow temperature on the coldest day", 30, 60, 1) +
+            slider(
+              "flow",
+              "Flow temperature on the coldest day",
+              30,
+              LAB_MAX_FLOW,
+              1,
+            ) +
               slider(
                 "kw",
                 "Heat pump size",

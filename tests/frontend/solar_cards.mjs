@@ -637,6 +637,45 @@ check(
     pumpText.includes("from the roof"),
 );
 check(
+  "with a common flow temperature",
+  scenarioCalls.at(-1).design_flow_c === 45 &&
+    !("design_outdoor_c" in scenarioCalls.at(-1)),
+);
+// House Fingerprint's measurement is where the flow temperature starts.
+const plainStates = hass.states;
+hass.entities = {
+  "sensor.flow": {
+    platform: "house_fingerprint",
+    translation_key: "needed_flow",
+  },
+};
+hass.states = {
+  ...plainStates,
+  "sensor.flow": { state: "56.7", attributes: { design_temperature: -14 } },
+};
+await drawLab({ heat_loss_w_per_k: 151 });
+check(
+  "a measured flow temperature is where the lab starts",
+  scenarioCalls.some(
+    (c) =>
+      c.heat_loss_w_per_k === 151 &&
+      c.design_flow_c === 57 &&
+      c.design_outdoor_c === -14,
+  ),
+);
+await drawLab({ heat_loss_w_per_k: 152, design_flow_c: 40 });
+check(
+  "but the card's own setting comes first",
+  scenarioCalls.some(
+    (c) =>
+      c.heat_loss_w_per_k === 152 &&
+      c.design_flow_c === 40 &&
+      !("design_outdoor_c" in c),
+  ),
+);
+delete hass.entities;
+hass.states = plainStates;
+check(
   "and what it saves against gas",
   pumpText.includes("gas for the same heat costs") &&
     pumpText.includes("it saves about"),
