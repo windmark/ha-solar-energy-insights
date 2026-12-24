@@ -336,7 +336,8 @@ the heat pump modelled.
 - **Extra battery to start from**, **Heat loss to start from** (0: no heat
   pump), **Heating limit**, **Hot water heat per day**, **Flow temperature on
   the coldest day**, **Heat pump size** and **COP at A2/W35**: where the sliders
-  start.
+  start. With [House Fingerprint](https://github.com/windmark/house-fingerprint)
+  installed and no flow temperature set here, it starts from the measured one.
 - **The coldest day the heating is designed for**: −12 °C by default.
 - **Heat the hot water in the sunniest hours**
 - **Gas price per kWh** and **Gas standing charge**: to compare with gas.
