@@ -136,7 +136,9 @@ def _day_index(starts: Sequence[datetime]) -> npt.NDArray[np.intp]:
     return np.array([first[d] for d in days], dtype=np.intp)
 
 
-def heating_days(starts: Sequence[datetime], outdoor: Floats, limit_c: float) -> Floats:
+def heating_days(
+    starts: Sequence[datetime], outdoor: Floats, limit_c: float
+) -> npt.NDArray[np.bool_]:
     """Whether each hour lies on a heating day: one whose mean outdoor
     temperature is below the heating limit, as degree days count them."""
     day = _day_index(starts)
