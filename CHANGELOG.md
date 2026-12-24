@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.62.0] - 2026-12-24
+
 ### Added
 
 - Scenario lab: the flow temperature starts from the one that [House Fingerprint](https://github.com/windmark/house-fingerprint) measured, if it is installed.
