@@ -78,7 +78,6 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
     from .coordinator import InsightsConfigEntry
-    from .core.correction import Correction
     from .core.sky import Sky
     from .memory import MemoryStore
 
@@ -101,7 +100,6 @@ class ReadingsMixin:
     config_entry: InsightsConfigEntry
     memory: MemoryStore
     remembered: set[str]
-    correction: Correction
     sky: Sky
     # The charge limit's values over the last day: (since, %).
     limits_seen: list[tuple[datetime, float]]
@@ -438,11 +436,8 @@ class ReadingsMixin:
         )
 
     def forecast(self) -> PvForecast:
-        """Solcast, with this roof's corrections once they have earned their place:
-        per hour, then for the weather."""
-        return self.sky.apply(
-            self.correction.apply(self.raw_forecast(), self.tz), self.tz
-        )
+        """Solcast, lowered for the weather it misses."""
+        return self.sky.apply(self.raw_forecast(), self.tz)
 
     def raw_forecast(self) -> PvForecast:
         return PvForecast.from_solcast(

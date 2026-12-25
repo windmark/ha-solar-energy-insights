@@ -441,7 +441,7 @@ check(
   );
   check(
     "solar today: the forecast and its range",
-    t.includes("likely 30–44 kWh"),
+    t.includes("likely 30–44"),
     t,
   );
   check("solar today: still to come", /\d+\.\d kWh still to come/.test(t), t);
@@ -477,6 +477,33 @@ check(
   }
   dump("solar-hourly", c);
   check("solar today: per hour", text(html(c)).includes("Today per hour"));
+  // The integration's own forecast: the headline, its range, "so far" and the
+  // chart all come from it, not from Solcast's
+  const OWN = "sensor.solar_energy_insights_solar_forecast_today";
+  const midnight = new Date();
+  midnight.setHours(0, 0, 0, 0);
+  states[OWN] = st(24, {
+    remaining_kwh: 4,
+    tomorrow_kwh: 9,
+    low_kwh: 12,
+    high_kwh: 44,
+    solcast_kwh: 38.5,
+    reason: "grey spell",
+    // 21.4 made, twice what this has by now
+    half_hours: [
+      [midnight.toISOString(), 21.4],
+      [new Date(midnight.getTime() + 23.5 * 3600e3).toISOString(), 26.6],
+    ],
+  });
+  const mine = text(html(await card("solar-today")));
+  check(
+    "solar today: one forecast throughout",
+    mine.includes("Forecast 24.0 kWh , likely 12–44") &&
+      mine.includes("+100 % so far") &&
+      mine.includes("Solcast 38.5 · grey spell"),
+    mine,
+  );
+  delete states[OWN];
   const set = await card("solar-today", {
     hours: "7-17",
     forecast_field: "estimate",

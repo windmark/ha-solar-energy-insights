@@ -90,7 +90,8 @@ async def test_every_saved_morning_is_learned_from_even_with_gaps(
 
     await entry.runtime_data.async_refresh_history()
 
-    assert entry.runtime_data.correction.days == 20
+    # The first two saved mornings have no days before them to go by.
+    assert entry.runtime_data.sky.today.days == 18
 
 
 async def test_a_recorder_hiccup_keeps_the_answers(

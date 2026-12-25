@@ -54,13 +54,6 @@ async def async_get_config_entry_diagnostics(
             "night_answers": len(coordinator.memory.memory.nights),
         },
         "live": live_dict(coordinator.live_nights, coordinator.live_full),
-        "forecast_correction": {
-            "active": coordinator.correction.active,
-            "days": coordinator.correction.days,
-            "raw_error_kwh": coordinator.correction.raw_error_kwh,
-            "corrected_error_kwh": coordinator.correction.corrected_error_kwh,
-            "factors": [float(f) for f in coordinator.correction.factors],
-        },
         "weather_correction": coordinator.sky.as_dict(),
         "price_source": coordinator.price_source,
         "feed_in_source": coordinator.feed_in_source,

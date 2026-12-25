@@ -51,6 +51,28 @@ def test_a_grey_spell_carries_into_today_and_tomorrow() -> None:
         assert lead.corrected_error_kwh < lead.raw_error_kwh
 
 
+def test_after_days_that_beat_their_forecast_it_is_not_raised() -> None:
+    def sunny_lately(n: int) -> float:
+        return FORECAST_KWH * 1.6 if n <= 2 else grey_spells(n)
+
+    sky = Sky.none().learned(*days(40, sunny_lately), TODAY)
+
+    assert sky.active
+    assert sky.factor(TODAY) == 1.0
+    assert sky.factor(TODAY + timedelta(days=1)) == 1.0
+
+
+def test_it_stands_down_where_following_the_last_days_does_worse() -> None:
+    """Fog and sun taking turns every two days: yesterday says the opposite."""
+
+    def taking_turns(n: int) -> float:
+        return FORECAST_KWH * (0.4 if ((n - 1) // 2) % 2 == 0 else 1.0)
+
+    sky = Sky.none().learned(*days(40, taking_turns), TODAY)
+
+    assert sky.factor(TODAY) == 1.0
+
+
 def test_after_clear_days_today_is_not_lowered() -> None:
     def clear_lately(n: int) -> float:
         return FORECAST_KWH if n <= 2 else grey_spells(n)
@@ -122,12 +144,18 @@ def test_nothing_learned_changes_nothing() -> None:
     assert not Sky.none().as_dict()["active"]
 
 
-def watched(made_share: float, until_hour: int = 11, *, capped: bool = False) -> Sky:
+def watched(
+    made_share: float,
+    until_hour: int = 11,
+    *,
+    capped: bool = False,
+    before: Sky | None = None,
+) -> Sky:
     """Readings of the solar counter every five minutes over the hour before
     *until_hour*, the panels making *made_share* of the forecast."""
     forecast = sunny(TODAY)
     start = at(TODAY, until_hour - 1)
-    sky, counter = Sky.none(), 100.0
+    sky, counter = before or Sky.none(), 100.0
     for step in range(13):
         now = start + timedelta(minutes=5 * step)
         if step:
@@ -159,6 +187,44 @@ def test_an_hour_near_or_above_its_forecast_changes_nothing(share: float) -> Non
     forecast = sunny(TODAY)
 
     assert watched(share).apply(forecast, TZ) == forecast
+
+
+def test_once_the_panels_can_tell_the_last_days_no_longer_lower_today() -> None:
+    forecast = sunny(TODAY, TODAY + timedelta(days=1))
+    grey = Sky.none().learned(*days(40, grey_spells), TODAY)
+
+    corrected = watched(1.0, before=grey).apply(forecast, TZ)
+
+    now, midnight = at(TODAY, 11), at(TODAY + timedelta(days=1), 0)
+    assert corrected.energy(now, midnight) == pytest.approx(
+        forecast.energy(now, midnight)
+    )
+    assert corrected.energy(at(TODAY, 0), now) < forecast.energy(at(TODAY, 0), now)
+    tomorrow = TODAY + timedelta(days=1)
+    assert sum(corrected.hourly(tomorrow, TZ)) < sum(forecast.hourly(tomorrow, TZ))
+
+
+def test_the_same_fog_is_not_lowered_twice() -> None:
+    forecast = sunny(TODAY)
+    grey = Sky.none().learned(*days(40, grey_spells), TODAY)
+    now, midnight = at(TODAY, 11), at(TODAY + timedelta(days=1), 0)
+
+    both = watched(0.3, before=grey).apply(forecast, TZ)
+
+    assert both.energy(now, midnight) == pytest.approx(
+        watched(0.3).apply(forecast, TZ).energy(now, midnight)
+    )
+
+
+def test_the_handover_stays_for_the_day_and_ends_with_it() -> None:
+    forecast = sunny(TODAY, TODAY + timedelta(days=1))
+    sky = watched(1.0, before=Sky.none().learned(*days(40, grey_spells), TODAY))
+
+    dusk = sky.observe(at(TODAY, 22), 200.0, forecast, TZ)
+    next_day = dusk.observe(at(TODAY + timedelta(days=1), 1), 200.0, forecast, TZ)
+
+    assert dusk.handover == sky.handover is not None
+    assert next_day.handover is None
 
 
 def test_output_held_at_the_feed_in_cap_is_not_read_as_fog() -> None:
@@ -208,3 +274,6 @@ def test_the_reason_says_which_correction_is_at_work() -> None:
     assert grey.reason(TODAY, TZ) == "grey spell"
     assert foggy.reason(TODAY, TZ) == "fog now"
     assert foggy.reason(tomorrow, TZ) == "none"
+    both = watched(0.3, before=grey)
+    assert both.reason(TODAY, TZ) == "fog now"
+    assert both.reason(tomorrow, TZ) == "grey spell"

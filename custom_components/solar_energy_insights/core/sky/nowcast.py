@@ -11,8 +11,10 @@ the error on the rest of the day by about 40 %, judged on the hours from 09:00 t
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING
+
+from ..forecast import SLOT
 
 if TYPE_CHECKING:
     from ..forecast import PvForecast
@@ -74,6 +76,18 @@ def remember(seen: Seen, now: datetime, counter_kwh: float | None) -> Seen:
         seen = ()
     kept = tuple((t, kwh) for t, kwh in seen if now - t <= KEEP)
     return (*kept, (now, counter_kwh))
+
+
+def judged_from(forecast: PvForecast, day: date, tz: tzinfo) -> datetime | None:
+    """When on *day* an hour first has enough forecast behind it to be judged."""
+    for slot in forecast.slots:
+        end = slot.start + SLOT
+        if (
+            slot.start.astimezone(tz).date() == day
+            and forecast.energy(end - WINDOW, end) >= MIN_EXPECTED_KWH
+        ):
+            return end
+    return None
 
 
 def nowcast(seen: Seen, forecast: PvForecast, now: datetime) -> Nowcast:

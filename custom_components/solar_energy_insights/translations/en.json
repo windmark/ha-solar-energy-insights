@@ -515,6 +515,15 @@
           "reason_tomorrow": {
             "name": "Why tomorrow differs"
           },
+          "low_kwh": {
+            "name": "Likely low"
+          },
+          "high_kwh": {
+            "name": "Likely high"
+          },
+          "half_hours": {
+            "name": "Half hours"
+          },
           "grey_spell_factor": {
             "name": "Grey spell factor"
           },

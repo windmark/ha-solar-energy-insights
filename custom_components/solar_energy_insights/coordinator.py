@@ -65,7 +65,6 @@ from .core.backtest import (
 )
 from .core.battery import Rate
 from .core.changes import Answers, Change
-from .core.correction import Correction
 from .core.curtailment import Curtailed, Reading, curtailed
 from .core.live import FullScore, NightScore
 from .core.nights import (
@@ -121,7 +120,6 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         self.memory = MemoryStore(hass, entry.entry_id)
         # Set while a setting entity saves its option, so it doesn't reload.
         self.quiet_options = False
-        self.correction = Correction.none()
         # On top of it, for the weather Solcast misses.
         self.sky = Sky.none()
         self.live_nights: NightScore | None = None
@@ -366,13 +364,13 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         return result
 
     def _observe_sky(self) -> None:
-        """Let the weather corrections read the solar counter, against the
-        forecast as corrected per hour."""
+        """Let the weather corrections read the solar counter, against
+        Solcast."""
         capped = self.curtailed is not None and self.curtailed.minutes_at_cap > 0
         self.sky = self.sky.observe(
             dt_util.utcnow(),
             self._solar_counter_kwh(),
-            self.correction.apply(self.raw_forecast(), self.tz),
+            self.raw_forecast(),
             self.tz,
             capped=capped,
         )
