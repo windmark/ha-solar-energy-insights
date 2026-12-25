@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Changed
+
+- The solar forecast is steadier: the last two days' miss only ever lowers it, instead of
+  also raising it after good days, and it no longer switches on and off from day to day.
+- Once the panels make enough to tell, their last hour alone corrects the rest of today.
+- Solar today: the forecast shows its likely range, and "so far", the chart and the week use
+  the same forecast as the headline.
+- Can I trust the forecast: shows how much following the last days cuts Solcast's miss.
+
+### Removed
+
+- The per-hour correction to Solcast, and `factors_by_hour` on the Solcast correction gain
+  sensor.
+
 ## [0.63.0] - 2026-12-24
 
 - Internal changes only.
