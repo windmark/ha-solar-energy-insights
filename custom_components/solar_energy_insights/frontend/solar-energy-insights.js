@@ -3395,8 +3395,7 @@
       const today = frozen("today"),
         tomorrow = frozen("tomorrow");
       const days = (S["06:00"] || {}).days || 0;
-      // What the integration learned about Solcast on this roof, hour by hour:
-      // up where the roof makes more than Solcast says, down where less.
+      // How following the last days' miss does against Solcast as it is
       const correction = () => {
         if ((this._config || {}).correction === false) return "";
         const id = own("forecast_correction");
@@ -3427,57 +3426,21 @@
               (learned / 14) * 100,
             )}%;background:${C.typical}"></div></div>` +
             sub(
-              "Learning: each morning’s forecast is held against what the panels made. The correction is shown, and used if it helps, after 14 mornings.",
+              "Learning: each morning’s forecast is held against what the panels made. After 14 mornings, grey days lower the next forecast if that helps.",
             )
           );
-        const f = a.factors_by_hour || [];
-        const hours = [];
-        for (let h = 5; h <= 21; h++) hours.push(h);
-        const Wd = 340,
-          H = 70,
-          mid = 34,
-          scale = 60,
-          bw = Wd / hours.length;
-        const bars = hours
-          .map((h, k) => {
-            const d = Math.max(
-              -mid + 2,
-              Math.min(mid - 2, ((f[h] ?? 1) - 1) * scale),
-            );
-            return `<rect x="${(k * bw + 2).toFixed(1)}" y="${(d > 0
-              ? mid - d
-              : mid
-            ).toFixed(1)}" width="${(bw - 4).toFixed(1)}" height="${Math.max(
-              Math.abs(d),
-              1,
-            ).toFixed(1)}" rx="2" fill="${d >= 0 ? C.ok : C.heavy}" opacity="${
-              active ? 1 : 0.4
-            }"/>`;
-          })
-          .join("");
-        const svg = `<svg viewBox="0 0 ${Wd} ${H}" style="width:100%;display:block;margin-top:6px" role="img" aria-label="Solcast's correction by hour">
-  <line x1="0" y1="${mid}" x2="${Wd}" y2="${mid}" stroke="${
-    C.faint
-  }" stroke-dasharray="3 3"/>${bars}
-  <text x="0" y="${H - 1}" fill="${
-    C.muted
-  }" font-size="10">5 h</text><text x="${Wd}" y="${H - 1}" fill="${
-    C.muted
-  }" font-size="10" text-anchor="end">21 h</text></svg>`;
-        const g = isNaN(gain) ? "–" : Math.round(gain);
+        const k1 = (v) => (parseFloat(v) || 0).toFixed(1);
+        const misses = `${k1(
+          a.corrected_error_kwh,
+        )} kWh a day against Solcast’s ${k1(a.raw_error_kwh)}`;
         return (
           title +
-          svg +
           sub(
-            `<span style="color:${
-              C.ok
-            }">Up</span>: your roof makes more than Solcast says · <span style="color:${
-              C.heavy
-            }">down</span>: less. ${
-              active
-                ? `In use: it cuts Solcast’s miss by ${g} % on days it was not learned from.`
-                : `Not in use: on your days it doesn’t beat Solcast as it is (${g} %).`
-            }`,
+            active
+              ? `After grey days the morning forecast is lowered by the last two days’ miss. That cuts the miss by ${
+                  isNaN(gain) ? "–" : Math.round(gain)
+                } %: ${misses}.`
+              : `Following the last two days doesn’t beat Solcast on your days: ${misses}.`,
           )
         );
       };
@@ -5541,7 +5504,7 @@
           select: {
             mode: "dropdown",
             options: [
-              { value: "auto", label: "As Solcast is set up" },
+              { value: "auto", label: "This integration's forecast" },
               { value: "estimate", label: "Estimate (P50)" },
               { value: "estimate10", label: "Low (P10)" },
               { value: "estimate90", label: "High (P90)" },
@@ -5554,7 +5517,7 @@
       view: "First view, until one is picked on the card",
       hours: "Hours shown, as from-to, e.g. 7-17 (empty: from the sun)",
       window_entity: "Or a sensor with start and end hours as attributes",
-      forecast_field: "Solcast's forecast field",
+      forecast_field: "Forecast shown",
     },
     stub: { view: "strings", forecast_field: "auto" },
   };
@@ -5895,7 +5858,8 @@
       }
       const fcE = E.solcast_today ? states[E.solcast_today] : null;
       const fcTotal = parseFloat(fcE?.state);
-      // The integration's own forecast: Solcast with this roof's corrections
+      // The integration's own forecast, Solcast lowered for the weather it
+      // misses, unless one of Solcast's fields was picked on the card
       const SEI =
         states[
           own(
@@ -5904,12 +5868,16 @@
           )
         ];
       const seiKwh = parseFloat(SEI?.state),
-        useSei = seiKwh >= 0;
+        useSei =
+          seiKwh >= 0 && (!cfg.forecast_field || cfg.forecast_field === "auto");
       const FK = forecastField(cfg, states);
-      const det = (fcE?.attributes?.detailedForecast || []).map((p) => ({
-        s: new Date(p.period_start).getTime(),
-        v: (p[FK] ?? p.pv_estimate) || 0,
-      }));
+      const own30 = useSei ? SEI.attributes?.half_hours || [] : [];
+      const det = own30.length
+        ? own30.map(([t, kw]) => ({ s: new Date(t).getTime(), v: kw || 0 }))
+        : (fcE?.attributes?.detailedForecast || []).map((p) => ({
+            s: new Date(p.period_start).getTime(),
+            v: (p[FK] ?? p.pv_estimate) || 0,
+          }));
       let soFar = 0,
         toCome = 0;
       det.forEach((p) => {
@@ -5935,8 +5903,13 @@
           )} % so far</span>`;
       const snapA = attr(own("morning_forecast"), "today") || {};
       const snap = snapA.d === today ? snapA : {};
-      const p10 = parseFloat(fcE?.attributes?.estimate10),
-        p90 = parseFloat(fcE?.attributes?.estimate90);
+      const range = (name, solcast) =>
+        parseFloat(
+          (useSei ? SEI.attributes?.[name] : null) ??
+            fcE?.attributes?.[solcast],
+        );
+      const p10 = range("low_kwh", "estimate10"),
+        p90 = range("high_kwh", "estimate90");
       const fcShow = useSei ? seiKwh : fcTotal,
         comeShow = useSei
           ? parseFloat(SEI.attributes?.remaining_kwh) || 0
@@ -5948,9 +5921,6 @@
             )} · ${SEI.attributes.reason}`
           : "";
       const fcSub = [
-        p10 > 0 && p90 > 0
-          ? `likely ${p10.toFixed(0)}–${p90.toFixed(0)} kWh`
-          : "",
         snap.mo > 0 && Math.abs(fcTotal - snap.mo) / snap.mo >= 0.05
           ? `06:00 said ${snap.mo.toFixed(1)}`
           : "",
@@ -5979,7 +5949,11 @@
             K.sub
           };margin-top:4px">Forecast <b style="color:${
             C.text
-          };font-weight:500">${fcShow.toFixed(1)} kWh</b>${onTrack}</div>`
+          };font-weight:500">${fcShow.toFixed(1)} kWh</b>${
+            p90 > 0 && comeShow >= 0.1
+              ? `, likely ${Math.round(p10 || 0)}–${Math.round(p90)}`
+              : ""
+          }${onTrack}</div>`
         : ""
     }
     ${
@@ -6279,16 +6253,20 @@
         const days = ids
           .map((id, i) => {
             const e = id && states[id];
-            const v = parseFloat(e?.state);
+            // Today and tomorrow as the integration has them
+            const mine = useSei
+              ? [seiKwh, parseFloat(SEI.attributes?.tomorrow_kwh)][i]
+              : NaN;
+            const v = mine >= 0 ? mine : parseFloat(e?.state);
             const d = new Date(now);
             d.setDate(d.getDate() + i);
             return isNaN(v)
               ? null
               : {
                   v,
-                  mid: parseFloat(e.attributes?.estimate),
-                  lo: parseFloat(e.attributes?.estimate10),
-                  hi: parseFloat(e.attributes?.estimate90),
+                  mid: parseFloat(e?.attributes?.estimate),
+                  lo: i === 0 ? p10 : parseFloat(e?.attributes?.estimate10),
+                  hi: i === 0 ? p90 : parseFloat(e?.attributes?.estimate90),
                   lab:
                     i === 0
                       ? "Today"

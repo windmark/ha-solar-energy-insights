@@ -380,16 +380,21 @@ check(
     "Recent nights replayed",
   ),
 );
-const factors = Array.from({ length: 24 }, (_, h) => (h < 12 ? 1.15 : 0.9));
 hass.states["sensor.solar_energy_insights_forecast_correction"] = {
   state: "18",
-  attributes: { active: true, days: 40, factors_by_hour: factors },
+  attributes: {
+    active: true,
+    days: 40,
+    raw_error_kwh: 4.5,
+    corrected_error_kwh: 3.7,
+  },
 };
 const trusted = text(await html("forecast-trust", {}));
 check(
   "forecast trust: what was learned about Solcast on the roof",
   trusted.includes("Solcast on your roof") &&
-    trusted.includes("cuts Solcast’s miss by 18 %"),
+    trusted.includes("cuts the miss by 18 %") &&
+    trusted.includes("3.7 kWh a day against Solcast’s 4.5"),
 );
 check(
   "forecast trust: the correction can go",
@@ -399,7 +404,7 @@ check(
 );
 hass.states["sensor.solar_energy_insights_forecast_correction"] = {
   state: "unknown",
-  attributes: { active: false, days: 5, factors_by_hour: [] },
+  attributes: { active: false, days: 5 },
 };
 check(
   "forecast trust: still learning",
