@@ -117,3 +117,12 @@ async def test_the_solar_forecast_is_solcast_until_a_correction_earns_its_place(
     assert 0 < forecast.attributes["remaining_kwh"] <= float(forecast.state)
     assert forecast.attributes["reason"] == "none"
     assert forecast.attributes["grey_spell_factor"] == 1.0
+    assert (
+        forecast.attributes["low_kwh"]
+        <= float(forecast.state)
+        <= forecast.attributes["high_kwh"]
+    )
+    half_hours = forecast.attributes["half_hours"]
+    assert sum(kw for _, kw in half_hours) / 2 == pytest.approx(
+        float(forecast.state), abs=0.05
+    )

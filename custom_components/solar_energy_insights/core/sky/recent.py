@@ -1,15 +1,17 @@
-"""Grey spells: the forecast scaled by how the last days came out.
+"""Grey spells: the forecast lowered by how the last days came out.
 
 What Solcast misses in winter, low stratus above all, lasts for days: the
 weather under an inversion barely changes until a front clears it. So the last
-days' miss is the best simple guess at the next one. How far to follow it is
-learned for each lead time, today's forecast and tomorrow's, with every day
-judged only on what was known before it. A lead time is used only where that
-beats the forecast as it is.
+days' miss is the best simple guess at the next one. It only ever lowers: after
+days that made more than forecast, raising the next one did worse.
+
+There is nothing to tune, only whether to use it, for each lead time: today's
+forecast and tomorrow's. Every past day is judged on what was known before it,
+and a lead time is used while that beats Solcast as it is.
 
 The days are judged on the forecast saved each morning. Tomorrow's forecast is
-made a day earlier than that, so its lead is learned from the same mornings,
-read one day further back.
+made a day earlier than that, so its lead is judged on the same mornings, read
+one day further back.
 """
 
 from __future__ import annotations
@@ -28,14 +30,10 @@ SPAN_DAYS = 2
 WITHIN_DAYS = 4
 # Pulls the recent ratio towards 1, in kWh of agreement.
 PRIOR_KWH = 2.0
-# How much of the recent miss is taken over.
-WEIGHTS = (0.0, 0.25, 0.5, 0.75, 1.0)
-# The factor stays within these bounds.
-LIMITS = (0.3, 1.3)
+# The factor stays within these bounds: it never raises the forecast.
+LIMITS = (0.3, 1.0)
 # Days judged at a lead time before it may be used.
 MIN_DAYS = 14
-# It must cut the error on those days by this share to be used.
-MIN_GAIN = 0.10
 # Lead times, in days: today's forecast, and tomorrow's.
 LEADS = 2
 
@@ -44,10 +42,8 @@ type Daily = Mapping[date, float]
 
 @dataclass(frozen=True, slots=True)
 class Lead:
-    """How much of the recent miss is taken over at one lead time, the factor
-    that gives now, and how it scored on past days."""
+    """The factor at one lead time, and how it scored on past days."""
 
-    weight: float
     factor: float
     days: int
     raw_error_kwh: float | None
@@ -56,10 +52,9 @@ class Lead:
     @property
     def active(self) -> bool:
         return (
-            self.weight > 0
-            and self.raw_error_kwh is not None
+            self.raw_error_kwh is not None
             and self.corrected_error_kwh is not None
-            and self.corrected_error_kwh < self.raw_error_kwh * (1 - MIN_GAIN)
+            and self.corrected_error_kwh < self.raw_error_kwh
         )
 
     @property
@@ -70,7 +65,7 @@ class Lead:
 
 
 def _unused(days: int = 0) -> Lead:
-    return Lead(0.0, 1.0, days, None, None)
+    return Lead(1.0, days, None, None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,12 +96,22 @@ class RecentWeather:
         lead = self.leads[ahead]
         return lead.factor if lead.active else 1.0
 
-    def apply(self, forecast: PvForecast, tz: tzinfo) -> PvForecast:
+    def apply(
+        self, forecast: PvForecast, tz: tzinfo, until: datetime | None = None
+    ) -> PvForecast:
+        """Lower the forecast, on *until*'s day only up to that moment."""
         if not self.active:
             return forecast
 
         def factor(start: datetime) -> float:
-            return self.factor(start.astimezone(tz).date())
+            day = start.astimezone(tz).date()
+            if (
+                until is not None
+                and start >= until
+                and day == until.astimezone(tz).date()
+            ):
+                return 1.0
+            return self.factor(day)
 
         return forecast.scaled(factor)
 
@@ -125,22 +130,14 @@ def ratio(forecast: Daily, actual: Daily, before: date) -> float | None:
     return (made + PRIOR_KWH) / (expected + PRIOR_KWH)
 
 
-def _factor(weight: float, recent: float) -> float:
+def _factor(recent: float) -> float:
     low, high = LIMITS
-    return min(max(1 + weight * (recent - 1), low), high)
-
-
-def _left_out(
-    table: Mapping[float, list[float]], totals: Mapping[float, float], k: int
-) -> float:
-    """Day *k*'s error with the weight that did best on the other days."""
-    best = min(WEIGHTS, key=lambda weight: totals[weight] - table[weight][k])
-    return table[best][k]
+    return min(max(recent, low), high)
 
 
 def _lead(forecast: Daily, actual: Daily, ahead: int, today: date) -> Lead:
-    """Learn and judge one lead time: each day's forecast was made *ahead*
-    days before it, when only the days before that were known."""
+    """Judge one lead time: each day's forecast was made *ahead* days before
+    it, when only the days before that were known."""
     judged = []
     for day in sorted(set(forecast) & set(actual)):
         if day >= today:
@@ -151,20 +148,13 @@ def _lead(forecast: Daily, actual: Daily, ahead: int, today: date) -> Lead:
     if len(judged) < MIN_DAYS:
         return _unused(len(judged))
 
-    def errors(weight: float) -> list[float]:
-        return [abs(f * _factor(weight, r) - a) for f, a, r in judged]
-
-    table = {weight: errors(weight) for weight in WEIGHTS}
-    totals = {weight: sum(e) for weight, e in table.items()}
-    held_out = [_left_out(table, totals, k) for k in range(len(judged))]
-    weight = min(WEIGHTS, key=totals.__getitem__)
     recent = ratio(forecast, actual, today)
     return Lead(
-        weight=weight,
-        factor=_factor(weight, recent) if recent is not None else 1.0,
+        factor=_factor(recent) if recent is not None else 1.0,
         days=len(judged),
-        raw_error_kwh=totals[0.0] / len(judged),
-        corrected_error_kwh=sum(held_out) / len(held_out),
+        raw_error_kwh=sum(abs(f - a) for f, a, _ in judged) / len(judged),
+        corrected_error_kwh=sum(abs(f * _factor(r) - a) for f, a, r in judged)
+        / len(judged),
     )
 
 

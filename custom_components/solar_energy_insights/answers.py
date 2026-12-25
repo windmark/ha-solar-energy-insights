@@ -8,7 +8,6 @@ import logging
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
-import numpy as np
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import statistics_during_period
 from homeassistant.const import (
@@ -25,7 +24,7 @@ from .const import (
     NIGHT_ANSWER_HOUR,
     SHORT_TERM_DAYS,
 )
-from .core import correction, live
+from .core import live
 from .core.backtest import (
     LASTED_ABOVE_FLOOR_PCT,
     Calibration,
@@ -33,7 +32,6 @@ from .core.backtest import (
     Score,
 )
 from .core.changes import Answers, Change, detect, keep
-from .core.correction import Correction
 from .core.forecast import PvForecast, Slot
 from .core.live import FullScore, NightAnswer, NightScore
 from .core.nights import (
@@ -316,10 +314,10 @@ class AnswersMixin(ReadingsMixin):
         self.live_full = live.score_full(predicted_full, actual_full)
         solar = self.config_entry.options.get(CONF_SOLAR_ENERGY)
         if not solar:
-            self.correction, self.sky = Correction.none(), Sky.none()
+            self.sky = Sky.none()
             return
         if not memory.forecasts:
-            self.correction, self.sky = Correction.none(), Sky.none()
+            self.sky = Sky.none()
             return
         oldest = date.fromisoformat(min(memory.forecasts))
         made = await get_instance(self.hass).async_add_executor_job(
@@ -354,16 +352,9 @@ class AnswersMixin(ReadingsMixin):
                 Slot(datetime.fromisoformat(t), p50, p10, p90)
                 for t, p50, p10, p90 in slots
             )
-            forecasts[day] = np.array(saved.hourly(day, self.tz))
-            actual[day] = np.array([hourly[(day, h)] for h in range(24)])
-        self.correction = correction.learn(forecasts, actual)
-        # The weather corrections start from the forecast as corrected per hour.
-        factors = self.correction.factors if self.correction.active else 1.0
-        self.sky = self.sky.learned(
-            {day: float((f * factors).sum()) for day, f in forecasts.items()},
-            {day: float(a.sum()) for day, a in actual.items()},
-            today,
-        )
+            forecasts[day] = sum(saved.hourly(day, self.tz))
+            actual[day] = sum(hourly[(day, h)] for h in range(24))
+        self.sky = self.sky.learned(forecasts, actual, today)
 
     @property
     def score(self) -> Score | None:

@@ -31,6 +31,7 @@ from .appliance import appliances
 from .const import CONF_FEED_IN_CAP, CONF_SOLAR_ENERGY, DOMAIN
 from .coordinator import InsightsConfigEntry, InsightsCoordinator
 from .core.achievements.facts import MAX_SPIKE_SHARE, MIN_SPIKE_HOURS, DayFacts
+from .core.forecast import Quantile
 from .core.history import (
     RATIO_DAYS,
     SIZING_DAYS,
@@ -325,13 +326,12 @@ STATUS: tuple[InsightsStatusDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         native_unit_of_measurement=PERCENTAGE,
         suggested_display_precision=0,
-        value_fn=lambda c: _r(c.correction.improvement_pct, 1),
+        value_fn=lambda c: _r(c.sky.today.improvement_pct, 1),
         attrs_fn=lambda c: {
-            "active": c.correction.active,
-            "days": c.correction.days,
-            "raw_error_kwh": _r(c.correction.raw_error_kwh),
-            "corrected_error_kwh": _r(c.correction.corrected_error_kwh),
-            "factors_by_hour": [round(float(f), 2) for f in c.correction.factors],
+            "active": c.sky.today.active,
+            "days": c.sky.today.days,
+            "raw_error_kwh": _r(c.sky.today.raw_error_kwh),
+            "corrected_error_kwh": _r(c.sky.today.corrected_error_kwh),
         },
     ),
     InsightsStatusDescription(
@@ -345,22 +345,32 @@ STATUS: tuple[InsightsStatusDescription, ...] = (
 )
 
 
-def _day_kwh(c: InsightsCoordinator, ahead: int, *, solcast: bool = False) -> float:
+def _day_kwh(
+    c: InsightsCoordinator,
+    ahead: int,
+    *,
+    solcast: bool = False,
+    quantile: Quantile = Quantile.P50,
+) -> float:
     """The forecast for today (or *ahead* days on), in kWh: as the plan uses
     it, or Solcast's own."""
     start = datetime.combine(
         dt_util.now(c.tz).date() + timedelta(days=ahead), time(), c.tz
     )
     pv = c.raw_forecast() if solcast else c.forecast()
-    return round(pv.energy(start, start + timedelta(days=1)), 2)
+    return round(pv.energy(start, start + timedelta(days=1), quantile), 2)
 
 
 def _forecast_attrs(c: InsightsCoordinator) -> dict[str, Any]:
     now = dt_util.now(c.tz)
     today = now.date()
     midnight = datetime.combine(today + timedelta(days=1), time(), c.tz)
+    forecast = c.forecast()
     return {
-        "remaining_kwh": round(c.forecast().energy(now, midnight), 2),
+        "remaining_kwh": round(forecast.energy(now, midnight), 2),
+        # The likely range. The top is Solcast's own: fog can lift after all.
+        "low_kwh": _day_kwh(c, 0, quantile=Quantile.P10),
+        "high_kwh": _day_kwh(c, 0, solcast=True, quantile=Quantile.P90),
         "tomorrow_kwh": _day_kwh(c, 1),
         "solcast_kwh": _day_kwh(c, 0, solcast=True),
         "solcast_tomorrow_kwh": _day_kwh(c, 1, solcast=True),
@@ -369,10 +379,16 @@ def _forecast_attrs(c: InsightsCoordinator) -> dict[str, Any]:
         # The full working is in diagnostics: kept out of the recorder here.
         "grey_spell_factor": round(c.sky.factor(today), 2),
         "fog_now_ratio": _r(c.sky.nowcast.ratio) if c.sky.nowcast.active else None,
+        # Today's half hours, for the chart: start and kW.
+        "half_hours": [
+            [slot.start.isoformat(), round(slot.p50, 3)]
+            for slot in forecast.slots
+            if slot.start.astimezone(c.tz).date() == today
+        ],
     }
 
 
-# Solcast with this roof's corrections: what the plan works from.
+# Solcast lowered for the weather it misses: what the plan works from.
 FORECAST_TODAY = InsightsStatusDescription(
     key="forecast_today",
     translation_key="forecast_today",
@@ -500,6 +516,8 @@ class InsightsSensor(InsightsEntity, SensorEntity):
 
 
 class InsightsStatusSensor(InsightsEntity, SensorEntity):
+    _unrecorded_attributes = frozenset({"half_hours"})
+
     entity_description: InsightsStatusDescription
 
     @property
