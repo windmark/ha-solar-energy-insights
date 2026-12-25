@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.64.0] - 2026-12-25
+
 ### Changed
 
 - The solar forecast is steadier: the last two days' miss only ever lowers it, instead of
