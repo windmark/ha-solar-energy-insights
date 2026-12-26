@@ -304,9 +304,82 @@
     return out;
   };
 
+  /* Today's total of one counter, for every card that shows it: the daily
+     counter as it reads now, or without one the hours added up, which lag up to
+     an hour. Null while there is neither. */
+  const todayTotals = function (hass) {
+    const live = todayLive(hass && hass.states);
+    const ids = hid();
+    const lacking = Object.keys(live).some(function (k) {
+      return live[k] === null && ids[k] && ids[k].length;
+    });
+    const hours = lacking ? todayHours(hass) : null;
+    const total = function (k) {
+      if (live[k] !== null && live[k] !== undefined) return live[k];
+      const a = hours && hours[k];
+      return a
+        ? a.reduce(function (s, v) {
+            return s + (v || 0);
+          }, 0)
+        : null;
+    };
+    return { total: total, waiting: lacking && !hours };
+  };
+
+  /* The integration's own forecast: its attributes, and the half hours of today
+     and tomorrow in kW as {t, v, lo, hi}, Solcast's where it has none. The high
+     end stays Solcast's: fog can lift after all. */
+  const ownForecast = function (states) {
+    const s = (states || {})[
+      own("forecast_today", "sensor.solar_energy_insights_solar_forecast_today")
+    ];
+    return (s && s.attributes) || {};
+  };
+  const forecastSlots = function (states) {
+    const E = (config() || {}).entities || {};
+    const A = ownForecast(states);
+    const mine = {};
+    (A.half_hours || []).forEach(function (p) {
+      mine[new Date(p[0]).getTime()] = +p[1] || 0;
+    });
+    const next =
+      A.solcast_tomorrow_kwh > 0 && A.tomorrow_kwh >= 0
+        ? A.tomorrow_kwh / A.solcast_tomorrow_kwh
+        : 1;
+    const read = function (id, valueOf) {
+      const s = id && (states || {})[id];
+      return ((s && s.attributes && s.attributes.detailedForecast) || []).map(
+        function (p) {
+          const t = new Date(p.period_start).getTime();
+          const p50 = p.pv_estimate || 0;
+          const v = valueOf(t, p50);
+          return {
+            t: t,
+            v: v,
+            lo: (p.pv_estimate10 ?? p50) * (p50 > 0 ? v / p50 : 1),
+            hi: Math.max(p.pv_estimate90 ?? p50, v),
+          };
+        },
+      );
+    };
+    return read(E.solcast_today, function (t, p50) {
+      return t in mine ? mine[t] : p50;
+    })
+      .concat(
+        read(E.solcast_tomorrow, function (t, p50) {
+          return p50 * next;
+        }),
+      )
+      .sort(function (a, b) {
+        return a.t - b.t;
+      });
+  };
+
   /* Energy-dashboard solar forecast (all configured forecasts summed), cached 30 min */
   const loadFc = function (hass) {
     const g = G();
+    // Today by the integration's own forecast: fcHourly puts it in
+    g.ownFc = ownForecast(hass && hass.states).half_hours || g.ownFc;
     const fday = isoDay(new Date());
     if (!g.fc) {
       const kept = devGet("sei:forecast", fday);
@@ -348,6 +421,17 @@
   const fcHourly = function (hours, d) {
     const r0 = dayRange(d);
     const arr = new Array(24).fill(null);
+    const mine = (G().ownFc || []).filter(function (p) {
+      const t = new Date(p[0]).getTime();
+      return t >= r0[0].getTime() && t < r0[1].getTime();
+    });
+    if (mine.length) {
+      mine.forEach(function (p) {
+        const hr = new Date(p[0]).getHours();
+        arr[hr] = (arr[hr] || 0) + (+p[1] || 0) / 2;
+      });
+      return arr;
+    }
     let any = false;
     Object.entries(hours || {}).forEach(function (kv) {
       const ms = +kv[0];
@@ -888,6 +972,9 @@
     loadHourly,
     todayHours,
     todayLive,
+    todayTotals,
+    ownForecast,
+    forecastSlots,
     devGet,
     devSet,
     within,
@@ -2468,12 +2555,8 @@
         "display:flex;align-items:center;justify-content:flex-start;justify-self:stretch;width:100%;box-sizing:border-box;text-align:left;gap:12px";
       const pill = (txt, c) =>
         `<span style="font-size:12px;color:${c[0]};background:${c[1]};border-radius:8px;padding:3px 9px;white-space:nowrap">${txt}</span>`;
-      // Today's energy from the configured counters, hour by hour.
-      const today = SDX.todayHours(hass);
-      const dayTotal = (k) => {
-        const a = today?.[k];
-        return a ? a.reduce((s, v) => s + (v || 0), 0) : null;
-      };
+      // Today's energy from the configured counters, as Today's energy has it.
+      const dayTotal = SDX.todayTotals(hass).total;
       const house = dayTotal("house");
       const imported = dayTotal("imp");
       const own =
@@ -4875,15 +4958,7 @@
         W.powerSpan = +remembered("sei_power_span", "24", ["4", "24"]);
       const fcIds = [E.solcast_today, E.solcast_tomorrow].filter(Boolean);
       const forecastAll = () =>
-        fcIds
-          .flatMap((id) => states[id]?.attributes?.detailedForecast || [])
-          .map((p) => ({
-            t: new Date(p.period_start).getTime() + 900e3,
-            v: p.pv_estimate || 0,
-            lo: p.pv_estimate10 ?? p.pv_estimate ?? 0,
-            hi: p.pv_estimate90 ?? p.pv_estimate ?? 0,
-          }))
-          .sort((a, b) => a.t - b.t);
+        SD.forecastSlots(states).map((p) => ({ ...p, t: p.t + 900e3 }));
       const plan = ws("plan", "solar_energy_insights/plan", 60);
       const socNow = IDS.soc ? parseFloat(states[IDS.soc]?.state) : NaN;
 
@@ -7642,12 +7717,7 @@
         num(tomorrow ? attr(mine, "tomorrow_kwh") : val(mine)) ??
         num(val((tomorrow ? ENT.solcast_tomorrow : ENT.solcast_today) || ""));
       const forecast = fc ?? (tomorrow ? null : plan.day?.pv_kwh ?? null);
-      // Today's hours, read once for this card and the Today's energy card.
-      const hours = tomorrow ? null : todayHours(hass);
-      const madeToday =
-        hours && hours.solar
-          ? hours.solar.reduce((s, v) => s + (v || 0), 0)
-          : null;
+      const madeToday = tomorrow ? null : todayTotals(hass).total("solar");
       const n1 = (v) => (v >= 10 ? Math.round(v) : (+v).toFixed(1));
       let sLabel, sValue, sNote, sBar;
       if (!tomorrow && madeToday !== null) {
@@ -7949,24 +8019,11 @@
       const cfg = el._config || {};
       const SD = window.SolarDash;
       const { W, C } = SD.ui(el, hass, states);
-      // A daily counter is read live. Only a counter without one adds up the
-      // hourly statistics, the same hours as the Now card's: these lag up to an hour.
-      const live = todayLive(states);
-      const HID = hid();
-      const needHours = Object.keys(live).some(
-        (k) => live[k] === null && HID[k] && HID[k].length,
-      );
-      const r = needHours ? todayHours(hass) : {};
-      const total = (k) =>
-        live[k] !== null
-          ? live[k]
-          : r && r[k]
-            ? r[k].reduce((s, v) => s + (v || 0), 0)
-            : null;
+      const { total, waiting } = todayTotals(hass);
       const title = `<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span style="font-size:17px;font-weight:600;color:${
         C.text
       }">${cfg.title || "Today's energy"}</span>`;
-      if (!r)
+      if (waiting)
         return `${title}</div><div style="font-size:12px;color:${C.muted};margin-top:10px">Reading today's counters…</div>`;
       const house = total("house"),
         imp = total("imp") || 0,
@@ -9112,9 +9169,11 @@
       const k = diffD(t, d);
       if (k > 6) return null;
       const E = (cfg() || {}).entities || {};
-      const v = num(
-        k === 1 ? E.solcast_tomorrow : (E.solcast_days || [])[k - 2],
-      );
+      const own = window.SolarDash?.ownForecast?.(st).tomorrow_kwh;
+      const v =
+        k === 1 && own >= 0
+          ? own
+          : num(k === 1 ? E.solcast_tomorrow : (E.solcast_days || [])[k - 2]);
       return v === null ? null : { v, src: "solcast" };
     }
     if (d === t) {
