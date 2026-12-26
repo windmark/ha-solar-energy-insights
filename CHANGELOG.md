@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.66.0] - 2026-12-26
+
 ### Fixed
 
 - At a glance and the Daytime card count today up to now, like the other cards, instead of
