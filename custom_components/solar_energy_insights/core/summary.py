@@ -363,7 +363,8 @@ class _Words:
             else "this morning expected no full battery"
         )
         why = (
-            f"{kwh(abs(sun))} kWh {'less' if sun < 0 else 'more'} sun than forecast"
+            f"{kwh(abs(sun))} kWh {'less' if sun < 0 else 'more'} sun"
+            " than forecast so far"
             if fits and sun is not None
             else ""
         )
