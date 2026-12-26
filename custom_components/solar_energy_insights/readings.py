@@ -46,6 +46,7 @@ from .const import (
     CONF_ROUND_TRIP,
     CONF_SOLAR_ENERGY,
     CONF_SOLAR_FROM,
+    CONF_SOLAR_TODAY,
     CONF_SOLCAST_SITES,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
@@ -423,6 +424,11 @@ class ReadingsMixin:
 
     def _solar_counter_kwh(self) -> float | None:
         entity_id = self.config_entry.options.get(CONF_SOLAR_ENERGY)
+        return energy_kwh(self.hass.states.get(entity_id) if entity_id else None)
+
+    def solar_today_kwh(self) -> float | None:
+        """What the panels made today, by the daily counter if one is set."""
+        entity_id = self.config_entry.options.get(CONF_SOLAR_TODAY)
         return energy_kwh(self.hass.states.get(entity_id) if entity_id else None)
 
     @property
