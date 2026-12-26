@@ -1833,9 +1833,12 @@
     "#8be36a",
     "#ffd60a",
   ];
-  // Solcast's half-hour estimates for today and tomorrow, in kW.
+  // The integration's forecast for today and tomorrow in kW, half-hourly, or
+  // Solcast's until the cards' script is there.
   const forecastData = (ids) =>
-    `const out = [];
+    `const SD = window.SolarDash;
+if (SD && SD.forecastSlots && SD.config()) return SD.forecastSlots(hass.states).map((p) => [p.t + 900e3, p.v]);
+const out = [];
 for (const id of ${JSON.stringify(ids)}) {
   const f = hass.states[id]?.attributes?.detailedForecast || [];
   f.forEach((e) => out.push([new Date(e.period_start).getTime() + 900e3, +e.pv_estimate]));

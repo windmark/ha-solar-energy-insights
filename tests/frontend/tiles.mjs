@@ -503,6 +503,49 @@ check(
       mine.includes("Solcast 38.5 · grey spell"),
     mine,
   );
+  // Every other card goes by the same total and the same forecast
+  const SD = window.SolarDash;
+  const day = states["sensor.solcast_today"].attributes.detailedForecast;
+  const shown = new Date(
+    day[Math.floor(day.length / 2)].period_start,
+  ).getTime();
+  states[OWN].attributes.solcast_tomorrow_kwh = 18;
+  states[OWN].attributes.half_hours.push([new Date(shown).toISOString(), 0.7]);
+  const theirs = states["sensor.solcast_tomorrow"].attributes.detailedForecast;
+  const mineNow = SD.forecastSlots(states);
+  const noon = theirs[Math.floor(theirs.length / 2)];
+  check(
+    "one forecast: tomorrow scaled to the integration's own total",
+    Math.abs(
+      mineNow.find((p) => p.t === new Date(noon.period_start).getTime()).v -
+        noon.pv_estimate / 2,
+    ) < 1e-9,
+  );
+  check(
+    "one forecast: today by the integration's half hours",
+    mineNow.find((p) => p.t === shown).v === 0.7,
+  );
+  states[OWN].attributes.half_hours.pop();
+  await SD.loadFc(hass);
+  const today = [
+    midnight.getFullYear(),
+    String(midnight.getMonth() + 1).padStart(2, "0"),
+    String(midnight.getDate()).padStart(2, "0"),
+  ].join("-");
+  check(
+    "one forecast: History's hours of today too",
+    Math.abs(SD.fcHourly({}, today)[0] - 10.7) < 1e-9,
+  );
+  check(
+    "one total: today's counter as it reads now",
+    SD.todayTotals(hass).total("solar") === 21.4,
+  );
+  const top = text(html(await card("glance")));
+  check(
+    "one total: at a glance has Solar today's kWh",
+    top.includes("21 / 24 kWh") || top.includes("Tomorrow"),
+    top,
+  );
   states[OWN] = st(21.4, { ...states[OWN].attributes, remaining_kwh: 0 });
   const done = text(html(await card("solar-today")));
   check(
