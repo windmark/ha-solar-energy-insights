@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed
+
+- At a glance and the Daytime card count today up to now, like the other cards, instead of
+  only the finished hours.
+- The Power chart, and today's forecast in History, draw the same forecast as Solar today.
+- The battery's reason says the sun is compared with the forecast "so far".
+
 ## [0.65.0] - 2026-12-26
 
 ### Fixed
