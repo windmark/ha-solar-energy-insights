@@ -5921,7 +5921,7 @@
             )} · ${SEI.attributes.reason}`
           : "";
       const fcSub = [
-        snap.mo > 0 && Math.abs(fcTotal - snap.mo) / snap.mo >= 0.05
+        snap.mo > 0 && Math.abs(fcShow - snap.mo) / snap.mo >= 0.05
           ? `06:00 said ${snap.mo.toFixed(1)}`
           : "",
         seiWhy,
@@ -5944,17 +5944,23 @@
       };font-weight:400;margin-left:5px;letter-spacing:0">kWh today</span></div>
       <div style="flex-shrink:0;margin-top:6px">${vsYday}</div></div>
     ${
-      fcShow > 0
+      useSei && comeShow < 0.1 && !isNaN(pct)
         ? `<div style="font-size:14px;color:${
             K.sub
-          };margin-top:4px">Forecast <b style="color:${
-            C.text
-          };font-weight:500">${fcShow.toFixed(1)} kWh</b>${
-            p90 > 0 && comeShow >= 0.1
-              ? `, likely ${Math.round(p10 || 0)}–${Math.round(p90)}`
-              : ""
-          }${onTrack}</div>`
-        : ""
+          };margin-top:4px"><span style="color:${pc}">${
+            pct >= 100 ? "+" : ""
+          }${Math.round(pct - 100)} %</span> against the forecast</div>`
+        : fcShow > 0
+          ? `<div style="font-size:14px;color:${
+              K.sub
+            };margin-top:4px">Forecast <b style="color:${
+              C.text
+            };font-weight:500">${fcShow.toFixed(1)} kWh</b>${
+              p90 > 0 && comeShow >= 0.1
+                ? `, likely ${Math.round(p10 || 0)}–${Math.round(p90)}`
+                : ""
+            }${onTrack}</div>`
+          : ""
     }
     ${
       fcSub
@@ -7626,10 +7632,15 @@
         }
       }
 
-      // Solar: today's so far against Solcast, or tomorrow's forecast.
-      const fc = num(
-        val((tomorrow ? ENT.solcast_tomorrow : ENT.solcast_today) || ""),
+      // Solar: today's so far of what it comes to, or tomorrow's forecast.
+      // By the integration's own forecast, else Solcast's
+      const mine = own(
+        "forecast_today",
+        "sensor.solar_energy_insights_solar_forecast_today",
       );
+      const fc =
+        num(tomorrow ? attr(mine, "tomorrow_kwh") : val(mine)) ??
+        num(val((tomorrow ? ENT.solcast_tomorrow : ENT.solcast_today) || ""));
       const forecast = fc ?? (tomorrow ? null : plan.day?.pv_kwh ?? null);
       // Today's hours, read once for this card and the Today's energy card.
       const hours = tomorrow ? null : todayHours(hass);

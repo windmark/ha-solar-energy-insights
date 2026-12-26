@@ -345,6 +345,10 @@ STATUS: tuple[InsightsStatusDescription, ...] = (
 )
 
 
+# Forecast energy by which the panels are surely awake.
+SUN_UP_KWH = 0.05
+
+
 def _day_kwh(
     c: InsightsCoordinator,
     ahead: int,
@@ -361,6 +365,23 @@ def _day_kwh(
     return round(pv.energy(start, start + timedelta(days=1), quantile), 2)
 
 
+def _today_kwh(
+    c: InsightsCoordinator, *, solcast: bool = False, quantile: Quantile = Quantile.P50
+) -> float:
+    """What today comes to, in kWh: made so far and the forecast from here.
+    The whole day's forecast where nothing counts what was made today."""
+    now = dt_util.now(c.tz)
+    start = datetime.combine(now.date(), time(), c.tz)
+    made = c.solar_today_kwh()
+    if made is None:
+        return _day_kwh(c, 0, solcast=solcast, quantile=quantile)
+    if c.raw_forecast().energy(start, now) < SUN_UP_KWH:
+        # Some counters keep yesterday's total until the panels wake.
+        made = 0.0
+    pv = c.raw_forecast() if solcast else c.forecast()
+    return round(made + pv.energy(now, start + timedelta(days=1), quantile), 2)
+
+
 def _forecast_attrs(c: InsightsCoordinator) -> dict[str, Any]:
     now = dt_util.now(c.tz)
     today = now.date()
@@ -369,8 +390,8 @@ def _forecast_attrs(c: InsightsCoordinator) -> dict[str, Any]:
     return {
         "remaining_kwh": round(forecast.energy(now, midnight), 2),
         # The likely range. The top is Solcast's own: fog can lift after all.
-        "low_kwh": _day_kwh(c, 0, quantile=Quantile.P10),
-        "high_kwh": _day_kwh(c, 0, solcast=True, quantile=Quantile.P90),
+        "low_kwh": _today_kwh(c, quantile=Quantile.P10),
+        "high_kwh": _today_kwh(c, solcast=True, quantile=Quantile.P90),
         "tomorrow_kwh": _day_kwh(c, 1),
         "solcast_kwh": _day_kwh(c, 0, solcast=True),
         "solcast_tomorrow_kwh": _day_kwh(c, 1, solcast=True),
@@ -388,14 +409,15 @@ def _forecast_attrs(c: InsightsCoordinator) -> dict[str, Any]:
     }
 
 
-# Solcast lowered for the weather it misses: what the plan works from.
+# What today comes to: made so far, and from here Solcast lowered for the
+# weather it misses, as the plan works from.
 FORECAST_TODAY = InsightsStatusDescription(
     key="forecast_today",
     translation_key="forecast_today",
     device_class=SensorDeviceClass.ENERGY,
     native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
     suggested_display_precision=1,
-    value_fn=lambda c: _day_kwh(c, 0),
+    value_fn=_today_kwh,
     attrs_fn=_forecast_attrs,
 )
 

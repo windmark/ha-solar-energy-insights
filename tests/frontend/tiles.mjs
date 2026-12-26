@@ -503,6 +503,14 @@ check(
       mine.includes("Solcast 38.5 · grey spell"),
     mine,
   );
+  states[OWN] = st(21.4, { ...states[OWN].attributes, remaining_kwh: 0 });
+  const done = text(html(await card("solar-today")));
+  check(
+    "solar today: once the sun is down, how the day did",
+    done.includes("+100 % against the forecast") &&
+      !done.includes("Forecast 21.4"),
+    done,
+  );
   delete states[OWN];
   const set = await card("solar-today", {
     hours: "7-17",

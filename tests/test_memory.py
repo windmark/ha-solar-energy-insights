@@ -101,6 +101,36 @@ async def test_the_solcast_correction_says_how_far_it_has_got(
     assert state(home, f"sensor.{PREFIX}battery_full_at") not in ("unavailable",)
 
 
+@pytest.mark.parametrize(
+    ("hour", "counter", "made"),
+    ((13, 6.0, 6.0), (4, 31.0, 0.0)),
+    ids=["a dull morning is not added back", "yesterday's total is not counted"],
+)
+async def test_todays_forecast_is_what_was_made_and_what_is_to_come(
+    home: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    hour: int,
+    counter: float,
+    made: float,
+) -> None:
+    await record_house(home, recent(14), evening_load)
+    freezer.move_to(local(DAY, hour))
+    set_states(home, peak_kw=9)
+    home.states.async_set(
+        "sensor.solar_today", str(counter), {"unit_of_measurement": "kWh"}
+    )
+
+    await setup_entry(home, {const.CONF_SOLAR_TODAY: "sensor.solar_today"})
+
+    forecast = home.states.get(f"sensor.{PREFIX}solar_forecast_today")
+    assert forecast is not None
+    assert float(forecast.state) == pytest.approx(
+        made + forecast.attributes["remaining_kwh"], abs=0.02
+    )
+    low, high = (forecast.attributes[k] for k in ("low_kwh", "high_kwh"))
+    assert made < low < float(forecast.state) < high
+
+
 async def test_the_solar_forecast_is_solcast_until_a_correction_earns_its_place(
     home: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:

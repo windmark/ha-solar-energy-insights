@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- Solar forecast today, and its likely range, are what was made so far plus what is still to
+  come. A dull morning no longer counts as if it had been sunny.
+- At a glance: Solar today goes by the same forecast instead of Solcast's.
+
 ## [0.64.0] - 2026-12-25
 
 ### Changed
