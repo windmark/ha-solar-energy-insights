@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.65.0] - 2026-12-26
+
 ### Fixed
 
 - Solar forecast today, and its likely range, are what was made so far plus what is still to
