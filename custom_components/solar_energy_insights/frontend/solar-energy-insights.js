@@ -7592,7 +7592,7 @@
     function (states, hass) {
       const el = this;
       const cfg = el._config || {};
-      const { C, val, num, hm, ws, waiting } = window.SolarDash.ui(
+      const { C, val, attr, num, hm, ws, waiting } = window.SolarDash.ui(
         el,
         hass,
         states,

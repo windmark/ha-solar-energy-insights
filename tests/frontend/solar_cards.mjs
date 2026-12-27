@@ -798,6 +798,31 @@ check(
   (glanceRaw.match(/class="b"/g) || []).length === 3 &&
     !glanceRaw.includes("xMidYMax slice"),
 );
+// After sunset the solar tile turns to tomorrow, whatever hour the tests run at
+{
+  const states = data.states;
+  const OWN = "sensor.solar_energy_insights_solar_forecast_today";
+  const SUMMARY = Object.keys(states).find((id) => id.endsWith("_summary"));
+  const day = states[SUMMARY],
+    before = states[OWN],
+    getHours = Date.prototype.getHours;
+  Date.prototype.getHours = () => 20;
+  states[SUMMARY] = { ...day, state: "evening" };
+  states[OWN] = { state: "5.6", attributes: { tomorrow_kwh: 7.8 } };
+  const evening = await draw("glance");
+  check(
+    "glance: tomorrow's forecast in the evening",
+    evening.includes("Tomorrow") && evening.includes("7.8 kWh"),
+  );
+  delete states[OWN];
+  check(
+    "glance: and without the integration's own forecast",
+    (await draw("glance")).includes("Tomorrow"),
+  );
+  if (before) states[OWN] = before;
+  states[SUMMARY] = day;
+  Date.prototype.getHours = getHours;
+}
 const liveHass = {
   ...hass,
   states: {
