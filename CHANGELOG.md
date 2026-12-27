@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.67.0] - 2026-12-27
+
 ### Fixed
 
 - At a glance showed "attr is not defined" instead of its tiles in the evening.
