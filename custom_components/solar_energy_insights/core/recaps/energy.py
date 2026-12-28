@@ -30,7 +30,7 @@ TIERS = ("bronze", "silver", "gold")
 
 def hero(s: Story) -> Slide:
     t = s.totals
-    since = s.days[0].day
+    since = s.sunny[0].day
     value = s.money(t)
     labels: tuple[str, ...]
     values: tuple[float | None, ...]
@@ -46,8 +46,8 @@ def hero(s: Story) -> Slide:
         )
         eyebrow = f"Your roof in {name}"
     else:
-        labels = tuple(str(f.day.day) for f in s.days)
-        values = tuple(round(f.solar_kwh or 0.0, 1) for f in s.days)
+        labels = tuple(str(f.day.day) for f in s.sunny)
+        values = tuple(round(f.solar_kwh or 0.0, 1) for f in s.sunny)
         text = f"of sun, and {pct(t.covered)} of what the house used was your own."
         if value is not None:
             text += f" Worth {money(sum(value), s.x.currency)}."
@@ -210,7 +210,7 @@ def streak(s: Story) -> Slide | None:
 
 def bursts(s: Story) -> Slide | None:
     """Half the sun comes on few days."""
-    made = sorted((f.solar_kwh or 0.0 for f in s.days), reverse=True)
+    made = sorted((f.solar_kwh or 0.0 for f in s.sunny), reverse=True)
     half, so_far, n = sum(made) / 2, 0.0, 0
     while so_far < half:
         so_far += made[n]
@@ -282,7 +282,7 @@ def last_year(s: Story) -> Slide | None:
         text,
         Bars((round(b), round(a)), (str(year), str(year + 1)), "kWh", 1),
         note=f"Over the {len(pairs)} days known in both years."
-        if len(pairs) < len(s.days)
+        if len(pairs) < len(s.sunny)
         else None,
         about="history",
     )
@@ -492,7 +492,7 @@ SURPRISES: tuple[Callable[[Story], str | None], ...] = (
 
 def week(s: Story) -> Slide:
     t, first, last = s.totals, s.span.first, s.span.last
-    by_day = {f.day: round(f.solar_kwh or 0.0, 1) for f in s.days}
+    by_day = {f.day: round(f.solar_kwh or 0.0, 1) for f in s.sunny}
     days = [first + timedelta(days=k) for k in range(7)]
     top = max(by_day, key=lambda d: by_day[d])
     surprise = next(said for tell in SURPRISES if (said := tell(s)))

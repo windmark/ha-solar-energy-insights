@@ -56,7 +56,7 @@ class Extras:
 class Story:
     span: Span
     today: date
-    # The period's days with solar known, oldest first; never empty.
+    # The period's days, oldest first; at least one has its solar known.
     days: Sequence[DayFacts]
     # Every day before the period.
     earlier: Sequence[DayFacts]
@@ -72,9 +72,15 @@ class Story:
         return self.span.period is Period.YEAR
 
     @property
+    def sunny(self) -> list[DayFacts]:
+        """The days whose solar is known. A day without it still counts for
+        what the house and the battery did."""
+        return [f for f in self.days if f.solar_kwh is not None]
+
+    @property
     def whole(self) -> list[DayFacts]:
-        """The days the recorder didn't miss a part of."""
-        return [f for f in self.days if f.house_complete is not False]
+        """The sunny days the recorder didn't miss a part of."""
+        return [f for f in self.sunny if f.house_complete is not False]
 
     @property
     def missing(self) -> int:
@@ -113,7 +119,7 @@ def story(
 ) -> Story | None:
     """The period's story, or None with nothing to tell. *history* is every day
     known, oldest first."""
-    days = [f for f in history if span.holds(f.day) and f.solar_kwh is not None]
+    days = [f for f in history if span.holds(f.day)]
     for k in range(1, min(STRAY_DAYS, len(days))):
         if days[k].day - days[k - 1].day > timedelta(days=STRAY_DAYS):
             days = days[k:]

@@ -235,6 +235,16 @@ def test_a_stray_day_is_not_where_the_year_begins() -> None:
     assert "since 8 May" in told("2026", [stray, *days])["sun"].text
 
 
+def test_a_day_without_its_solar_still_counts_for_the_house() -> None:
+    days = year()
+    known = told("2026", days)
+    k = next(n for n, f in enumerate(days) if f.day == date(2026, 8, 31))
+    days[k] = replace(days[k], solar_kwh=None, export_kwh=None)
+    without = told("2026", days)
+    assert without["streak"].text == known["streak"].text
+    assert without["sun"].note is None
+
+
 def test_missing_days_are_admitted() -> None:
     days = [f for f in year() if f.day not in (date(2026, 8, 3), date(2026, 8, 9))]
     assert told("2026-08", days)["sun"].note == "2 days are missing from the records."
