@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Battery: says "Charging now" while the battery charges, instead of "No more charging today"
+  when no more was expected.
 - The battery's size no longer halves for a night while one of its modules sleeps.
 - Past nights are judged by the reserve they had, not by today's.
 

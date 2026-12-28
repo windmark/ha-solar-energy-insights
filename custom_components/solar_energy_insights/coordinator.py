@@ -141,6 +141,8 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         self.held_pct: float | None = None
         self.soc_steady: tuple[float, datetime] | None = None
         self.soc_awake_pct: float | None = None
+        self.charging_kw: float | None = None
+        self._charge_seen: list[tuple[datetime, float]] = []
         # Solar curtailed at the feed-in cap today; None without a cap or the
         # power readings it needs.
         self.curtailed: Curtailed | None = None
@@ -370,6 +372,7 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         await self.async_load_use()
         previous: Plan | None = self.data
         self._observe_sky()
+        self.note_charging(dt_util.utcnow())
         self.last_inputs = self.inputs()
         result = plan(self.last_inputs)
         self._remember(result)

@@ -29,6 +29,8 @@ from .array import array_of
 from .const import (
     CONF_ARRAY_KWP,
     CONF_BATTERY_CAPACITY,
+    CONF_BATTERY_CHARGED_ENERGY,
+    CONF_BATTERY_DISCHARGED_ENERGY,
     CONF_BATTERY_RESERVE,
     CONF_BATTERY_SOC,
     CONF_CHARGE_LIMIT,
@@ -76,6 +78,11 @@ MIN_PARTIAL_HOUR = timedelta(minutes=15)
 # for this long: then a module is really gone.
 CAPACITY_DROP = 0.9
 CAPACITY_DROP_BELIEVED = timedelta(days=3)
+# Whether the battery charges, from its counters: over about this long, at least
+# this much.
+CHARGING_OVER = timedelta(minutes=8)
+CHARGING_SEEN = timedelta(minutes=30)
+CHARGING_FROM_KW = 0.1
 # A charge limit lowered for part of the day, such as by an automation keeping
 # room for midday, is not what the battery is meant to reach by sunset: the plan
 # uses the highest the limit has been over this long.
@@ -118,6 +125,11 @@ class ReadingsMixin:
     soc_steady: tuple[float, datetime] | None
     # The battery's last level above zero; None while not known.
     soc_awake_pct: float | None
+    # What the battery charges at now, by its counters; 0 while it doesn't, None
+    # while not known.
+    charging_kw: float | None
+    # The counters' net over the last minutes: (when, kWh).
+    _charge_seen: list[tuple[datetime, float]]
 
     @property
     def tz(self) -> tzinfo:
@@ -175,6 +187,30 @@ class ReadingsMixin:
             for row in rows
             if (mean := row.get("mean")) is not None
         }
+
+    def note_charging(self, now: datetime) -> None:
+        """Whether the battery is charging, by what its counters gained over
+        the last minutes: a reading, not part of the plan."""
+        charged, discharged = (
+            energy_kwh(self.hass.states.get(entity_id)) if entity_id else None
+            for entity_id in (
+                self.config_entry.options.get(CONF_BATTERY_CHARGED_ENERGY),
+                self.config_entry.options.get(CONF_BATTERY_DISCHARGED_ENERGY),
+            )
+        )
+        if charged is None:
+            self._charge_seen, self.charging_kw = [], None
+            return
+        net = charged - (discharged or 0.0)
+        seen = [s for s in self._charge_seen if now - s[0] <= CHARGING_SEEN]
+        self._charge_seen = [*seen, (now, net)]
+        before = [s for s in seen if now - s[0] >= CHARGING_OVER]
+        if not before:
+            self.charging_kw = None
+            return
+        at, had = before[-1]
+        kw = (net - had) / ((now - at).total_seconds() / 3600)
+        self.charging_kw = round(kw, 2) if kw >= CHARGING_FROM_KW else 0.0
 
     def _keep_reading(self, key: str, value: float) -> float:
         """Keep a good reading, so it outlives the battery switching off."""

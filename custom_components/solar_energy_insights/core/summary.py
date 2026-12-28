@@ -35,6 +35,8 @@ class Facts:
     sun_up: bool
     soc: float | None
     asleep: bool = False
+    # What the battery charges at right now, kW, as measured; None if unknown.
+    charging_kw: float | None = None
     limit: float = 100.0
     outlook: str | None = None
     replayed: int | None = None
@@ -152,8 +154,10 @@ class _Words:
             else "late"
         )
         self.full = f.soc is not None and f.soc >= f.limit - 0.5
-        # The expected peak is where the battery is now: charging is over.
-        self.done_charging = (
+        self.charging = f.charging_kw is not None and f.charging_kw > 0
+        # The expected peak is where the battery is now: charging is over, unless
+        # the battery is charging. What it does wins over what was expected.
+        no_more = (
             f.sun_up
             and not self.full
             and f.full_at is None
@@ -161,6 +165,8 @@ class _Words:
             and f.soc is not None
             and f.peak <= f.soc + 0.5
         )
+        self.done_charging = no_more and not self.charging
+        self.charging_anyway = no_more and self.charging
         self.next_day = (
             "today" if f.sun_up or self.hour < MORNING_UNTIL_HOUR else "tomorrow"
         )
@@ -391,6 +397,15 @@ class _Words:
                 "warn",
                 "No more charging today",
                 _two(*detail),
+                "battery",
+            )
+        if self.charging_anyway and f.soc is not None:
+            return Row(
+                "Battery",
+                "mdi:battery-charging-50",
+                "warn",
+                "Charging now",
+                _two(f"{_round(f.soc)}% now", "little more expected today"),
                 "battery",
             )
         if self.full:

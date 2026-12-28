@@ -9,6 +9,7 @@ from freezegun.api import FrozenDateTimeFactory
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 from pytest_homeassistant_custom_component.components.recorder.common import (
     async_wait_recording_done,
@@ -400,3 +401,35 @@ async def test_a_sleeping_module_does_not_halve_the_battery(
     # An added module counts at once.
     set_states(home, capacity_wh=15360)
     assert coordinator.battery().capacity_kwh == 15.36
+
+
+async def test_charging_is_read_from_the_counters(
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    def counters(charged: float, discharged: float) -> None:
+        for name, kwh in (("charged", charged), ("discharged", discharged)):
+            home.states.async_set(
+                f"sensor.{name}", str(kwh), {"unit_of_measurement": "kWh"}
+            )
+
+    set_states(home)
+    counters(100.0, 90.0)
+    entry = await setup_entry(
+        home,
+        {
+            const.CONF_BATTERY_CHARGED_ENERGY: "sensor.charged",
+            const.CONF_BATTERY_DISCHARGED_ENERGY: "sensor.discharged",
+        },
+    )
+    coordinator = entry.runtime_data
+    assert coordinator.charging_kw is None
+
+    freezer.tick(timedelta(minutes=10))
+    counters(100.1, 90.0)
+    coordinator.note_charging(dt_util.utcnow())
+    assert coordinator.charging_kw == 0.6
+    # In and out alike is not charging.
+    freezer.tick(timedelta(minutes=10))
+    counters(100.2, 90.1)
+    coordinator.note_charging(dt_util.utcnow())
+    assert coordinator.charging_kw == 0.0
