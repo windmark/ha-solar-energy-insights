@@ -4,15 +4,31 @@ core/recaps."""
 
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.components.recorder import get_instance
+from homeassistant.components.recorder.statistics import statistics_during_period
+from homeassistant.const import UnitOfEnergy, UnitOfTemperature
 from homeassistant.util import dt as dt_util
 
-from .const import EVENT_ACHIEVEMENT, RECAP_HOUR
+from .const import (
+    BACKFILL_DAYS,
+    CONF_BATTERY_CHARGED_ENERGY,
+    CONF_BATTERY_DISCHARGED_ENERGY,
+    CONF_HOUSE_ENERGY,
+    CONF_INVERTER_TEMPERATURE,
+    EVENT_ACHIEVEMENT,
+    RECAP_HOUR,
+)
 from .core.achievements import moments
+from .core.nights import plausible
 from .core.recaps import (
+    Earned,
     Extras,
     Period,
+    Readings,
     Slide,
     Span,
     headline,
@@ -22,6 +38,7 @@ from .core.recaps import (
     spans,
     tell,
 )
+from .roof import string_infos
 
 if TYPE_CHECKING:
     from datetime import date
@@ -32,6 +49,8 @@ if TYPE_CHECKING:
 class Recaps:
     def __init__(self, coordinator: InsightsCoordinator) -> None:
         self.c = coordinator
+        self._readings: Readings | None = None
+        self._read_on: date | None = None
 
     def _today(self) -> date:
         return dt_util.as_local(dt_util.utcnow()).date()
@@ -73,7 +92,7 @@ class Recaps:
                 first.key,
                 str(first.period),
                 first.short,
-                headline(self._slides(first)),
+                headline(self._tell(first, Readings())),
                 " and ".join(s.short for s in rest),
             ),
         )
@@ -86,7 +105,8 @@ class Recaps:
         span = span_from(key)
         if span is None:
             return None
-        slides = self._slides(span)
+        readings = await self._async_read()
+        slides = await self.c.hass.async_add_executor_job(self._tell, span, readings)
         if not slides:
             return None
         return {
@@ -95,7 +115,72 @@ class Recaps:
             "slides": [slide_dict(s) for s in slides],
         }
 
-    def _slides(self, span: Span) -> list[Slide]:
+    async def _async_read(self) -> Readings:
+        """The hourly readings the day facts don't keep: read when a recap is
+        opened, and again on another day."""
+        if self._readings is None or self._read_on != self._today():
+            self._readings = await self._async_series()
+            self._read_on = self._today()
+        # The roof check already has the strings', up to the last hour.
+        return replace(
+            self._readings,
+            strings=tuple(string_infos(self.c.config_entry)),
+            hours=dict(self.c.roof.hours),
+        )
+
+    async def _async_series(self) -> Readings:
+        entry = self.c.config_entry
+        entity = {
+            key: str(entry.data.get(key) or entry.options.get(key) or "")
+            for key in (
+                CONF_HOUSE_ENERGY,
+                CONF_BATTERY_CHARGED_ENERGY,
+                CONF_BATTERY_DISCHARGED_ENERGY,
+                CONF_INVERTER_TEMPERATURE,
+            )
+        }
+        rows = await get_instance(self.c.hass).async_add_executor_job(
+            statistics_during_period,
+            self.c.hass,
+            dt_util.utcnow() - timedelta(days=BACKFILL_DAYS),
+            None,
+            {e for e in entity.values() if e},
+            "hour",
+            {
+                "energy": UnitOfEnergy.KILO_WATT_HOUR,
+                "temperature": UnitOfTemperature.CELSIUS,
+            },
+            {"change", "max"},
+        )
+
+        def local(found: dict[datetime, float]) -> dict[datetime, float]:
+            return {t.astimezone(self.c.tz): v for t, v in found.items()}
+
+        def energy(key: str) -> dict[datetime, float]:
+            return local(
+                plausible(
+                    {
+                        dt_util.utc_from_timestamp(r["start"]): v
+                        for r in rows.get(entity[key], [])
+                        if (v := r.get("change")) is not None
+                    }
+                )
+            )
+
+        return Readings(
+            house_kwh=energy(CONF_HOUSE_ENERGY),
+            charged_kwh=energy(CONF_BATTERY_CHARGED_ENERGY),
+            discharged_kwh=energy(CONF_BATTERY_DISCHARGED_ENERGY),
+            inverter_c=local(
+                {
+                    dt_util.utc_from_timestamp(r["start"]): v
+                    for r in rows.get(entity[CONF_INVERTER_TEMPERATURE], [])
+                    if (v := r.get("max")) is not None
+                }
+            ),
+        )
+
+    def _tell(self, span: Span, readings: Readings) -> list[Slide]:
         trophies = self.c.achievements.trophies
         return tell(
             span,
@@ -108,12 +193,13 @@ class Recaps:
                 level=None
                 if trophies is None
                 else f"level {trophies.level.level}, {trophies.level.name}",
-                badges=()
+                earned=()
                 if trophies is None
                 else tuple(
-                    (f"{b.badge.name} ({tier})", on)
+                    Earned(b.badge.name, tier, on)
                     for b in trophies.badges
-                    for tier, on in zip(moments.TIERS, b.earned_on, strict=False)
+                    for tier, on in enumerate(b.tier_days)
                 ),
+                readings=readings,
             ),
         )
