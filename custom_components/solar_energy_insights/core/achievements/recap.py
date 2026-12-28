@@ -13,6 +13,7 @@ from typing import Any, NamedTuple
 
 from .facts import DayFacts
 from .game import score
+from .totals import best_day, kept_kwh, nights
 
 # A day that is the best in fewer days than this is not news.
 MIN_GAP_DAYS = 7
@@ -33,24 +34,18 @@ def last_week(
     week = [f for f in days if monday <= f.day <= sunday]
     if len(week) < 4:
         return None
-    nights = [f for f in week if f.night_lasted is not None]
-    sunny = [f for f in week if f.solar_kwh is not None]
-    best = max(sunny, key=lambda f: f.solar_kwh or 0.0) if sunny else None
-    kept = [
-        (f.solar_kwh or 0.0) - (f.export_kwh or 0.0)
-        for f in week
-        if f.solar_kwh is not None and f.export_kwh is not None
-    ]
+    best, kept = best_day(week), kept_kwh(week)
+    lasted, known = nights(week)
     return {
         "from": monday.isoformat(),
         "until": sunday.isoformat(),
         "days": len(week),
-        "nights": len(nights),
-        "nights_lasted": sum(1 for f in nights if f.night_lasted),
+        "nights": known,
+        "nights_lasted": lasted,
         "best_day": None if best is None else best.day.isoformat(),
         "best_kwh": None if best is None else round(best.solar_kwh or 0.0, 1),
-        "kept_kwh": round(sum(kept), 1) if kept else None,
-        "saved": round(sum(kept) * price, 2) if kept and price is not None else None,
+        "kept_kwh": kept,
+        "saved": None if kept is None or price is None else round(kept * price, 2),
         "badges": sorted({name for name, on in earned if monday <= on <= sunday}),
     }
 
