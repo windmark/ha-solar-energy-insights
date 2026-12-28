@@ -114,6 +114,7 @@ your own data and has its settings in the visual editor.
 | Scenario lab                                   | Would a bigger battery or a heat pump pay?                |
 | Would a bigger battery pay?                    | Each size and offer, replayed over your real hours        |
 | Battery over time                              | Cycles and round trip, month by month                     |
+| Solar recap, New solar recap                   | Weeks, months and years told in slides                    |
 | Solar moments, level, streaks, records, badges | Achievements, if turned on                                |
 | Today's energy                                 | Where the house's power came from, and the solar's        |
 | Solar pages                                    | Buttons between a dashboard's pages                       |

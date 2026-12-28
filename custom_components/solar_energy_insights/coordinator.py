@@ -89,6 +89,7 @@ from .core.summary import CHARGE_BOUNDS, FILL_BOUNDS, Call, call
 from .core.trials import holds
 from .forecast_checkpoints import Checkpoints
 from .memory import MemoryStore
+from .recaps import Recaps
 from .scenario_lab import ScenarioLab
 from .signals import Signals
 
@@ -135,6 +136,7 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         self.live_nights: NightScore | None = None
         self.live_full: FullScore | None = None
         self.achievements = Achievements(self)
+        self.recaps = Recaps(self)
         self.checkpoints = Checkpoints(self)
         self.scenario_lab = ScenarioLab(self)
         self.signals = Signals(hass, entry)
@@ -356,6 +358,10 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
             await self.achievements.async_update()
         except Exception:
             _LOGGER.exception("Could not update achievements")
+        try:
+            self.recaps.update()
+        except Exception:
+            _LOGGER.exception("Could not ready the recaps")
         try:
             await self.checkpoints.async_update()
         except Exception:

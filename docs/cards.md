@@ -19,6 +19,8 @@ settings in the visual editor; every setting is optional.
 | [Would a bigger battery pay?](#would-a-bigger-battery-pay) | Each size and offer, replayed over your real hours        |
 | [Battery over time](#battery-over-time)                    | Cycles and round trip, month by month                     |
 | [Solar moments](#solar-moments)                            | What did I just achieve?                                  |
+| [Solar recap](#solar-recap)                                | How did the week, month and year go?                      |
+| [New solar recap](#new-solar-recap)                        | Is there a new one to look at?                            |
 | [Solar level](#solar-level)                                | My level, today's score and quest                         |
 | [Solar streaks](#solar-streaks)                            | How long have I kept it up?                               |
 | [Solar records](#solar-records)                            | My best days                                              |
@@ -439,8 +441,7 @@ type: custom:solar-energy-insights-battery-over-time
 
 <img src="images/moments.png" width="380" alt="Solar moments card">
 
-What was just achieved (a level, a badge tier, a record, a quest met, a month's
-recap), each with a line on why, from when it happened until a day later.
+What was just achieved (a level, a badge tier, a record, a quest met), each with a line on why, from when it happened until a day later.
 Several at once, or one after another, each keep their own time. With nothing
 new the card hides itself, so put it at the top of a view.
 
@@ -458,6 +459,69 @@ type: custom:solar-energy-insights-moments
 hours: 24
 max: 3
 navigation_path: solar-achievements # optional
+```
+
+</details>
+
+## Solar recap
+
+<img src="images/recap.png" width="380" alt="Solar recap card">
+
+A week, a month or a year told in a few slides, one thing on each: how much sun,
+the best and the darkest day, what it was worth, how good the forecast was, one
+tip. A slide with nothing to say is left out. Next, Back or a swipe goes through
+them, and earlier recaps wait under it, with this month and this year so far.
+Needs achievements switched on, which keep the days it is told from.
+
+Give it a page of its own. `?recap=2026-12` after the page's address opens that
+one, so a notification can lead straight to it: the
+[announcement blueprint](achievements.md) does so with its **Recap page** set.
+
+**In the card editor**
+
+- **Opens with**: the newest month or year, or this one so far.
+- **Show earlier recaps under it**
+- **"Details" on … opens**: the pages with your own cards, for the "See the
+  details" link on each kind of slide.
+
+<details>
+<summary>YAML</summary>
+
+```yaml
+type: custom:solar-energy-insights-recap
+show: newest # or year, month
+archive: true
+page_solar: /my-dashboard/solar # optional, as are the others
+page_history: /my-dashboard/history
+page_forecast: /my-dashboard/forecast
+page_health: /my-dashboard/health
+page_achievements: /my-dashboard/achievements
+```
+
+</details>
+
+## New solar recap
+
+<img src="images/new-recap.png" width="380" alt="New solar recap card">
+
+For the top of your solar page: last week in one look, or a new month or year to
+open, for a few days after it got ready at 9 in the morning. Hidden otherwise,
+and once you put it away with the cross.
+
+**In the card editor**
+
+- **The page with the Solar recap card**: where a tap goes.
+- **Show each for**: days, 4 by default.
+- **Show last week's too**
+
+<details>
+<summary>YAML</summary>
+
+```yaml
+type: custom:solar-energy-insights-new-recap
+navigation_path: /my-dashboard/recap
+days: 4
+weeks: true
 ```
 
 </details>

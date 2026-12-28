@@ -34,7 +34,7 @@ def blueprint() -> Blueprint:
 def test_the_blueprint_is_valid_and_listens_for_achievements() -> None:
     bp = blueprint()
 
-    assert set(bp.inputs) == {"notify_device", "kinds"}
+    assert set(bp.inputs) == {"notify_device", "kinds", "recap_page"}
     assert bp.data["triggers"][0]["event_type"] == const.EVENT_ACHIEVEMENT
 
 

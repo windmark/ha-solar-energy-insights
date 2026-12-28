@@ -270,25 +270,93 @@ async def test_an_update_waits_for_one_still_running(
     assert "night_lasted" in achievements.memory.facts[yesterday]
 
 
-async def test_a_month_is_recapped_once_it_closes(
+async def test_a_month_is_told_the_morning_after_it_closes(
     home: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
-    may = [date(2026, 5, 1) + timedelta(days=n) for n in range(31)]
+    may = [date(2026, 5, 1) + timedelta(days=n) for n in range(30)]
     await history(home, may)
-    freezer.move_to(local(date(2026, 6, 1), 9))
+    freezer.move_to(local(date(2026, 5, 31), 9))
+    set_states(home)
+    entry = await setup_entry(home, ON)
+    events: list[Event] = []
+    home.bus.async_listen(const.EVENT_ACHIEVEMENT, events.append)
+
+    def recaps() -> list[Any]:
+        return [e.data["key"] for e in events if e.data["kind"] == "recap"]
+
+    async def at(day: date, hour: int) -> None:
+        freezer.move_to(local(day, hour, 10))
+        async_fire_time_changed(home)
+        await home.async_block_till_done(wait_background_tasks=True)
+
+    await history(home, [date(2026, 5, 31)])
+    await at(date(2026, 6, 1), 0)
+    assert recaps() == []
+    await at(date(2026, 6, 1), 9)
+    await at(date(2026, 6, 1), 10)
+    assert recaps() == ["2026-05"]
+
+    ready = {r["key"]: r["ready_at"] for r in entry.runtime_data.recaps.listed()}
+    assert ready["2026-05"] is not None
+    # Over before the first recaps were told: no news.
+    assert ready["2026-W21"] is None
+
+    # Kept, so a restart doesn't tell it again.
+    assert "2026-05" in entry.runtime_data.memory.memory.as_dict()["recaps"]
+
+
+async def test_recaps_over_the_websocket(
+    home: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    await history(home, recent(60))
+    set_states(home)
+    await setup_entry(home, ON)
+    client = await hass_ws_client(home)
+
+    await client.send_json_auto_id({"type": f"{const.DOMAIN}/recaps"})
+    listed = (await client.receive_json())["result"]["recaps"]
+    assert "2026-05" in [r["key"] for r in listed]
+
+    await client.send_json_auto_id({"type": f"{const.DOMAIN}/recap", "key": "2026-05"})
+    told = (await client.receive_json())["result"]
+    assert (told["name"], told["closed"]) == ("May 2026", True)
+    assert told["slides"][0]["key"] == "sun"
+
+    for key in ("1999", "nonsense"):
+        await client.send_json_auto_id({"type": f"{const.DOMAIN}/recap", "key": key})
+        assert (await client.receive_json())["error"]["code"] == "not_found"
+
+
+async def test_without_achievements_there_are_no_recaps(
+    home: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    set_states(home)
+    await setup_entry(home)
+    client = await hass_ws_client(home)
+    await client.send_json_auto_id({"type": f"{const.DOMAIN}/recaps"})
+    assert (await client.receive_json())["error"]["code"] == "disabled"
+
+
+async def test_the_year_speaks_for_its_december(
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    days = [date(2026, 10, 1) + timedelta(days=n) for n in range(91)]
+    await history(home, days)
+    freezer.move_to(local(date(2026, 12, 31), 9))
     set_states(home)
     await setup_entry(home, ON)
     events: list[Event] = []
     home.bus.async_listen(const.EVENT_ACHIEVEMENT, events.append)
 
-    # June's first day closes: May is over.
-    await history(home, [date(2026, 6, 1)])
-    freezer.move_to(local(date(2026, 6, 2), 0, 10))
+    await history(home, [date(2026, 12, 31)])
+    freezer.move_to(local(date(2027, 1, 1), 9, 10))
     async_fire_time_changed(home)
     await home.async_block_till_done(wait_background_tasks=True)
 
     recaps = [e.data for e in events if e.data["kind"] == "recap"]
-    assert [r["month"] for r in recaps] == ["2026-05"]
+    assert [r["key"] for r in recaps] == ["2026"]
+    assert recaps[0]["title"] == "Your 2026 on the roof"
+    assert "December is ready too." in recaps[0]["message"]
 
 
 async def test_a_quest_that_can_never_be_judged_expires(

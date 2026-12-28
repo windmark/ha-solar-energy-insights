@@ -401,6 +401,151 @@ check(
       text(card.shadowRoot.innerHTML).includes("Night owl, silver"),
   );
 }
+// Recaps: a banner while one is new, and the story with its archive.
+{
+  const DAY = 86400e3;
+  const slide = (big, extra = {}) => ({
+    key: big,
+    tone: "sun",
+    eyebrow: "Eyebrow " + big,
+    big,
+    text: "Text " + big + ".",
+    about: "history",
+    ...extra,
+  });
+  const chart = {
+    values: [1, null, 3.4],
+    labels: ["Mon", "Tue", "Wed"],
+    unit: "kWh",
+    mark: 2,
+  };
+  const RECAPS = {
+    2026: { name: "2026", period: "year", slides: [slide("1,707")] },
+    "2026-12": {
+      name: "December 2026",
+      period: "month",
+      slides: [slide("220 kWh", { chart }), slide("<b>28</b>")],
+    },
+    "2026-W52": {
+      name: "Week 52",
+      period: "week",
+      slides: [slide("37 kWh", { chart })],
+    },
+  };
+  let ready = {};
+  const asked = [];
+  const recapHass = {
+    ...hass,
+    callWS: async (q) => {
+      asked.push(q);
+      if (q.type === "solar_energy_insights/recaps")
+        return {
+          recaps: Object.entries(RECAPS).map(([key, r]) => ({
+            key,
+            name: r.name,
+            period: r.period,
+            ready_at:
+              key in ready
+                ? new Date(Date.now() - ready[key] * DAY).toISOString()
+                : null,
+          })),
+        };
+      if (q.type === "solar_energy_insights/recap" && RECAPS[q.key])
+        return { key: q.key, closed: true, ...RECAPS[q.key] };
+      throw new Error("Nothing is known of that time");
+    },
+  };
+  const draw = async (tag, config = {}, address = "") => {
+    for (const k of Object.keys(window.__sei))
+      if (k.startsWith("recap") && k !== "recapsAway") delete window.__sei[k];
+    window.location = { search: address };
+    const card = new (registry.get(tag))();
+    card.setConfig(config);
+    card.hass = recapHass;
+    for (let k = 0; k < 6; k++) await settle();
+    return card;
+  };
+  const press = async (card, type, dataset, dx = 0) => {
+    const at = (x) => ({
+      clientX: x,
+      clientY: 5,
+      composedPath: () => dataset.map((d) => ({ dataset: d })),
+    });
+    for (const f of card.listeners.pointerdown || []) f(at(100));
+    for (const f of card.listeners[type] || []) f(at(100 + dx));
+    for (let k = 0; k < 10; k++) await settle();
+  };
+  const said = (card) => text(card.shadowRoot.innerHTML);
+  const BANNER = "solar-energy-insights-new-recap";
+  const STORY = "solar-energy-insights-recap";
+
+  let card = await draw(BANNER);
+  check("no new recap, no banner", card.hidden === true);
+  ready = { "2026-W52": 1 };
+  card = await draw(BANNER);
+  check(
+    "a new week shows itself",
+    !card.hidden && said(card).includes("37 kWh"),
+    said(card),
+  );
+  card = await draw(BANNER, { weeks: false });
+  check("weeks can be left out", card.hidden === true);
+  ready = { "2026-W52": 1, "2026-12": 0.1, 2026: 0.1 };
+  card = await draw(BANNER, { navigation_path: "/home/recap" });
+  check(
+    "a new year speaks for its month",
+    said(card).includes("Your 2026 on the roof") &&
+      said(card).includes("December too") &&
+      said(card).includes("Open"),
+    said(card),
+  );
+  await press(card, "click", [{ recapDo: "away", recapKey: "2026" }]);
+  check(
+    "put away, the next one shows",
+    said(card).includes("Your December on the roof"),
+    said(card),
+  );
+  ready = { "2026-12": 9 };
+  card = await draw(BANNER);
+  check("after a few days the banner is gone", card.hidden === true);
+
+  card = await draw(STORY, { page_history: "/home/history" });
+  check(
+    "the story opens with the newest month or year",
+    said(card).includes("1,707") &&
+      said(card).includes("See the details") &&
+      said(card).includes("Weeks"),
+    said(card),
+  );
+  await press(card, "pointerup", [{ recapKey: "2026-12" }]);
+  check(
+    "the archive opens another",
+    said(card).includes("220 kWh") && said(card).includes("1 of 2"),
+    said(card),
+  );
+  await press(card, "pointerup", [{ recapStep: "1" }]);
+  check("Next goes on", said(card).includes("2 of 2"), said(card));
+  check(
+    "a slide's text is shown, not run",
+    card.shadowRoot.innerHTML.includes("&lt;b&gt;28"),
+  );
+  await press(card, "pointerup", [{ recapSlide: "" }], 80);
+  check("a swipe goes back", said(card).includes("1 of 2"), said(card));
+
+  card = await draw(STORY, { archive: false }, "?recap=2026-12");
+  check(
+    "a notification's address opens its recap",
+    said(card).includes("220 kWh") && !said(card).includes("Weeks"),
+    said(card),
+  );
+  card = await draw(STORY, {}, "?recap=1999");
+  check(
+    "an unknown recap says so, and the archive still works",
+    said(card).includes("Nothing is known") && said(card).includes("December"),
+    said(card),
+  );
+  window.location = { search: "" };
+}
 check(
   "every card can be previewed in the card picker",
   window.customCards
@@ -408,3 +553,5 @@ check(
     .every((c) => c.preview === true),
 );
 console.log("ok");
+// The unknown recap would be asked for again and again.
+process.exit(0);
