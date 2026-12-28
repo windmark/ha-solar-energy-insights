@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping
-from dataclasses import replace
+from dataclasses import astuple, replace
 from datetime import date, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any
 
@@ -69,7 +69,7 @@ from .const import (
     DEFAULT_ROUND_TRIP_PCT,
     DEFAULT_SOLAR_FROM_KW,
 )
-from .core.array import Array
+from .core.array import Array, Plane
 from .core.battery import Battery, held_floor
 from .core.faults import NO_ANSWER, SWITCHED_OFF, codes_in
 from .core.forecast import PvForecast, Slot
@@ -626,13 +626,22 @@ class ReadingsMixin:
 
     @property
     def array(self) -> Array:
-        """The array as Solcast's sites describe it, or its size set by hand."""
+        """The array as Solcast's sites describe it, or its size set by hand.
+        While Solcast is still starting, as it last described them: without its
+        directions, badges and the level would drop for a while."""
         kwp = self.config_entry.options.get(CONF_ARRAY_KWP)
-        return array_of(
-            self.hass,
-            self.config_entry.options.get(CONF_SOLCAST_SITES) or [],
-            float(kwp) if kwp else None,
-        )
+        sites = list(self.config_entry.options.get(CONF_SOLCAST_SITES) or [])
+        array = array_of(self.hass, sites, float(kwp) if kwp else None)
+        kept = self.memory.memory.roof
+        if len(array.planes) >= len(sites):
+            planes = [list(astuple(p)) for p in array.planes]
+            if planes and kept != {"sites": sites, "planes": planes}:
+                self.memory.memory.roof = {"sites": sites, "planes": planes}
+                self.memory.async_save_later()
+        elif kept.get("sites") == sites:
+            planes_then = tuple(Plane(*p) for p in kept["planes"])
+            return replace(array, planes=planes_then)
+        return array
 
     def forecast(self) -> PvForecast:
         """Solcast, moved by what the panels do and the weather it misses."""
