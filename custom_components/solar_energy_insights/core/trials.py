@@ -52,11 +52,9 @@ class Trial:
 
     @property
     def used(self) -> bool:
-        return (
-            self.gain_pct is not None
-            and self.luck_pct is not None
-            and self.gain_pct > max(self.luck_pct, LEAST_GAIN_PCT)
-        )
+        if self.gain_pct is None or self.luck_pct is None:
+            return False
+        return bool(self.gain_pct > max(self.luck_pct, LEAST_GAIN_PCT))
 
     def adds(self, hour: int, value: float | None) -> float:
         """What the signal's value now says of the next hours."""
