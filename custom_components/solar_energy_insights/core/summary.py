@@ -27,6 +27,10 @@ SOLAR_FROM_HOUR = 18
 CHARGE_BOUNDS = (0.2, 0.7)
 FILL_BOUNDS = (0.3, 0.7)
 CHANCE_MARGIN = 0.05
+# A likely range this wide says more than its middle, in points.
+WIDE_PCT = 10
+# The battery is at its reserve up to this far above it, in points.
+AT_RESERVE_PCT = 0.5
 
 HEADLINE_MAX = 25
 CLAUSE_MAX = 45
@@ -65,6 +69,9 @@ class Facts:
     # What the battery charges at right now, kW, as measured; None if unknown.
     charging_kw: float | None = None
     limit: float = 100.0
+    # The battery's reserve, and what it holds above it, kWh.
+    reserve: float | None = None
+    usable: float | None = None
     outlook: str | None = None
     replayed: int | None = None
     recent_nights: int | None = None
@@ -119,6 +126,8 @@ class Row:
     detail: tuple[str, ...] = ()
     # Where a tap leads on the Solar page.
     target: str = ""
+    # What a small tile says beside the number it shows itself; empty: main.
+    note: str = ""
     # Before a recent change, and since when and why it changed.
     was: str | None = None
     change: str | None = None
@@ -131,6 +140,7 @@ class Row:
             "main": self.main,
             "detail": list(self.detail),
             "target": self.target,
+            "note": self.note or self.main,
             "was": self.was,
             "change": self.change,
         }
@@ -186,6 +196,12 @@ class _Words:
             else "late"
         )
         self.full = f.soc is not None and f.soc >= f.limit - 0.5
+        # At or under the reserve there is nothing left to use.
+        self.empty = (
+            f.soc is not None
+            and f.reserve is not None
+            and f.soc <= f.reserve + AT_RESERVE_PCT
+        )
         self.charging = f.charging_kw is not None and f.charging_kw > 0
         self.fills = f.fills
         if f.fills is not None and (f.full_at is None) == (f.fills is Call.YES):
@@ -432,6 +448,9 @@ class _Words:
         )
         return what, why
 
+    def reserve_reached(self) -> str:
+        return "Reserve reached" if (self.f.reserve or 0) >= 1 else "Empty"
+
     def battery(self) -> Row:
         f = self.f
         drift = self.drift()
@@ -454,6 +473,11 @@ class _Words:
                 "No more charging today",
                 _two(*detail),
                 "battery",
+                self.reserve_reached()
+                if self.empty
+                else f"Done charging, {_round(f.sunset_pct)}% by sunset"
+                if sinks and f.sunset_pct is not None
+                else "",
             )
         if self.charging_anyway and f.soc is not None:
             return Row(
@@ -465,18 +489,23 @@ class _Words:
                 "battery",
             )
         if self.full:
+            limited = f.limit < 99.5
+            main = f"At the {_round(f.limit)}% limit" if limited else "Full now"
+            spare = f.free and f.free_until
             return Row(
                 "Battery",
                 "mdi:battery-check",
                 "good",
-                "Full now",
+                main,
                 _two(
-                    f"free power until {self.hm(f.free_until)}"
-                    if f.free and f.free_until
-                    else "",
+                    f"free power until {self.hm(f.free_until)}" if spare else "",
                     at_sunset,
                 ),
                 "battery",
+                f"{main if limited else 'Full'}, free power until"
+                f" {self.hm(f.free_until)}"
+                if spare
+                else "",
             )
         if self.fills is Call.MAYBE:
             return self.may_fill("Battery", "battery", at_sunset)
@@ -484,11 +513,14 @@ class _Words:
         if f.full_at is None and (
             f.charges is Call.MAYBE or (f.charges is Call.YES and level)
         ):
+            high = None if f.peak_high is None else _round(f.peak_high)
             return Row(
                 "Battery",
                 "mdi:battery-charging-50",
                 "warn",
-                "May charge a bit more",
+                "May charge a bit more"
+                if high is None or f.soc is None or high <= _round(f.soc)
+                else f"May reach {high}% today",
                 _two("" if f.soc is None else f"{_round(f.soc)}% now", self.range()),
                 "battery",
             )
@@ -531,6 +563,7 @@ class _Words:
             f"Peaks at {peak}%{later}",
             _two(*detail),
             "battery",
+            f"Peaks at {peak}% {self.next_day}",
         )
 
     def may_fill(self, label: str, target: str, other: str) -> Row:
@@ -546,6 +579,7 @@ class _Words:
             f"May fill{when}",
             _two(self.range(), other),
             target,
+            "" if label == "Battery" else f"battery may fill{when.removesuffix(day)}",
         )
 
     def battery_now(self) -> Row:
@@ -565,6 +599,14 @@ class _Words:
             else "warn"
         )
         level = "–" if f.soc is None else str(_round(f.soc))
+        main = f"{level}% now{', asleep' if f.asleep else ''}"
+        left = "" if f.usable is None else f"{kwh(f.usable)} kWh left to use"
+        now = ""
+        if self.charging:
+            main, now, left = "Charging now", main, ""
+        elif self.empty:
+            now, left = f"{level}% now", ""
+            main = self.reserve_reached() + (", asleep" if f.asleep else "")
         need = (
             f"a heavy night needs {_round(f.needed)}%"
             if f.needed is not None and f.needed_for == "now"
@@ -574,9 +616,10 @@ class _Words:
             "Battery",
             "mdi:home-battery-outline",
             tone,
-            f"{level}% now{', asleep' if f.asleep else ''}",
-            _two(need),
+            main,
+            _two(now or left, need),
             "battery",
+            left,
         )
 
     def next_battery(self, label: str) -> Row:
@@ -592,7 +635,10 @@ class _Words:
                 f"Full ~{self.hm(f.full_at)}{when}",
                 _two(self.solar_from(), self.cloudy_note()),
                 "forecast",
+                f"battery full ~{self.hm(f.full_at)}",
             )
+        low, high = f.peak_cloudy, f.peak_high
+        wide = low is not None and high is not None and high - low >= WIDE_PCT
         peak = "–" if f.peak is None else str(_round(f.peak))
         later = " tomorrow" if self.next_day == "tomorrow" else ""
         return Row(
@@ -602,6 +648,7 @@ class _Words:
             f"Peaks at {peak}%{later}",
             _two(self.solar_from(), self.cloudy_note()),
             "forecast",
+            f"battery {self.range()}" if wide else f"battery peaks at {peak}%",
         )
 
     def window_spare(self) -> str:

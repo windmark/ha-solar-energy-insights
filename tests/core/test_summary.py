@@ -126,7 +126,7 @@ def test_what_the_battery_does_is_said_as_surely_as_it_is_known() -> None:
     yes = summarize(replace(now, charges=Call.YES, peak=34, peak_high=39))
 
     assert row(no, "Battery").main == "No more charging today"
-    assert row(maybe, "Battery").main == "May charge a bit more"
+    assert row(maybe, "Battery").main == "May reach 36% today"
     assert row(maybe, "Battery").detail == ("28% now", "likely 28–36%")
     assert row(maybe, "Heavy loads").main == "No spare sun today"
     assert row(yes, "Battery").main == "Peaks at 34%"
@@ -148,6 +148,73 @@ def test_a_battery_that_fills_on_some_days_only_may_fill() -> None:
     assert row(yes, "Battery").main == "Full ~13:40"
     assert row(yes, "Battery").detail[0] == "likely by ~14:30"
     assert row(split, "Battery").main == "May fill today"
+
+
+def note(s: Any, label: str) -> str:
+    """What the small tile says."""
+    return row(s, label).as_dict()["note"]
+
+
+def test_the_battery_tile_by_day() -> None:
+    noon = facts(12, 50, soc=62.0, reserve=10.0, peak=100, peak_high=100)
+    sure = replace(noon, charges=Call.YES, fills=Call.YES, full_at=at(13, 40))
+    full = replace(noon, soc=100.0, full_at=at(12, 50))
+    free: dict[str, Any] = {"free": True, "free_until": at(14, 50)}
+    over = replace(
+        noon, charges=Call.NO, fills=Call.NO, soc=26.0, peak=26, sunset_pct=17
+    )
+
+    for situation, said in (
+        (sure, "Full ~13:40"),
+        (replace(sure, fills=Call.MAYBE), "May fill ~13:40"),
+        (replace(over, charges=Call.YES, peak=34), "Peaks at 34% today"),
+        (replace(over, charges=Call.MAYBE, peak_high=36), "May reach 36% today"),
+        (replace(over, charging_kw=0.4), "Charging now"),
+        (over, "Done charging, 17% by sunset"),
+        (replace(over, soc=10.0, peak=10, sunset_pct=10), "Reserve reached"),
+        (full, "Full now"),
+        (replace(full, **free), "Full, free power until 14:50"),
+        (replace(full, soc=80.0, limit=80.0), "At the 80% limit"),
+        (
+            replace(full, soc=80.0, limit=80.0, **free),
+            "At the 80% limit, free power until 14:50",
+        ),
+    ):
+        assert note(summarize(situation), "Battery") == said
+
+
+def test_the_battery_tile_after_sunset_never_repeats_its_number() -> None:
+    evening = facts(20, soc=72.0, reserve=10.0, usable=6.35)
+    empty = replace(evening, soc=10.0, usable=0.0)
+
+    for situation, said in (
+        (evening, "6.3 kWh left to use"),
+        (empty, "Reserve reached"),
+        # A little under it is no other story.
+        (replace(empty, soc=8.0), "Reserve reached"),
+        (replace(empty, asleep=True), "Reserve reached, asleep"),
+        (replace(empty, soc=0.0, reserve=0.0), "Empty"),
+        (replace(empty, charging_kw=1.2), "Charging now"),
+    ):
+        assert note(summarize(situation), "Battery") == said
+    assert row(summarize(empty), "Battery").main == "Reserve reached"
+    assert row(summarize(empty), "Battery").detail[0] == "10% now"
+
+
+def test_the_tomorrow_tile_is_as_sure_as_the_plan() -> None:
+    full_at = at(13, 40, DAY + timedelta(days=1))
+    dull = facts(
+        20, peak=14, peak_cloudy=10, peak_high=45, charges=Call.YES, fills=Call.NO
+    )
+    bright = replace(dull, peak=100, peak_high=100, full_at=full_at)
+
+    for situation, said in (
+        (dull, "battery likely 10–45%"),
+        (replace(dull, peak_high=18), "battery peaks at 14%"),
+        (replace(bright, fills=Call.YES), "battery full ~13:40"),
+        (replace(bright, fills=Call.MAYBE), "battery may fill ~13:40"),
+    ):
+        assert note(summarize(situation), "Tomorrow") == said
 
 
 def test_in_the_evening_tomorrow_may_fill() -> None:

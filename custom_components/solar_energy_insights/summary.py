@@ -50,6 +50,12 @@ def facts_for(c: InsightsCoordinator, p: Plan) -> Facts:
         asleep="soc_pct" in c.remembered,
         charging_kw=c.charging_kw,
         limit=p.charge_limit_pct,
+        reserve=battery.floor_pct if battery else None,
+        usable=max(battery.soc_pct - battery.floor_pct, 0.0)
+        / 100
+        * battery.capacity_kwh
+        if battery
+        else None,
         outlook=None if night is None else str(night.outlook),
         replayed=None if night is None else len(night.outcomes),
         recent_nights=recent.get("recent_nights"),

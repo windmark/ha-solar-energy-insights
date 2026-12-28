@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed
+
+- Solar at a glance: the battery tile no longer repeats its number in the evening. It says what
+  is left to use, or that the reserve is reached.
+- By day it is as sure as the plan: "May fill" or "May reach 36% today" where that isn't certain,
+  "Full, free power until 14:50", and the level by sunset once charging is over. So is the
+  Tomorrow tile.
+- A battery held at a charge limit says "At the 80% limit" instead of "Full now".
+
 ## [0.70.0] - 2026-12-28
 
 ### Fixed
