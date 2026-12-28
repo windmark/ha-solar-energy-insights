@@ -914,9 +914,11 @@
     if (el && el.requestUpdate) (W.cards = W.cards || new Set()).add(el);
     // A failed request keeps the last good answer, so tiles show slightly older
     // data instead of an error while it retries.
-    const ws = (key, type, maxAgeS) => {
+    const ws = (key, type, maxAgeS, params) => {
+      const keptAs =
+        "sei:ws:" + type + (params ? ":" + JSON.stringify(params) : "");
       if (!W[key]) {
-        const kept = devGet("sei:ws:" + type);
+        const kept = devGet(keptAs);
         if (kept !== undefined) W[key] = { t: 0, data: kept };
       }
       const c = W[key];
@@ -927,10 +929,10 @@
       if (due && hass?.callWS) {
         W[key] = { ...(c || {}), t: Date.now(), pending: true };
         watchConnection(hass);
-        within(hass.callWS({ type }), 30e3)
+        within(hass.callWS({ type, ...(params || {}) }), 30e3)
           .then((d) => {
             W[key] = { t: Date.now(), data: d };
-            devSet("sei:ws:" + type, d);
+            devSet(keptAs, d);
           })
           .catch((e) => {
             const before = W[key] || {};
@@ -1137,6 +1139,14 @@
     ["later", "Later"],
     ["complete", "Complete"],
   ];
+  // Where a recap's slides lead for the details, as set in its editor.
+  const RECAP_PAGES = [
+    ["page_solar", "“Details” on battery and tips opens"],
+    ["page_history", "“Details” on energy and money opens"],
+    ["page_forecast", "“Details” on the forecast opens"],
+    ["page_health", "“Details” on the roof opens"],
+    ["page_achievements", "“Details” on badges and streaks opens"],
+  ];
   const FORMS = {
     now: {
       schema: [
@@ -1289,6 +1299,53 @@
         navigation_path: "Tap opens",
       },
       stub: { hours: 24, max: 3 },
+    },
+    recap: {
+      schema: [
+        {
+          name: "show",
+          selector: {
+            select: {
+              mode: "dropdown",
+              options: [
+                { value: "newest", label: "The newest month or year" },
+                { value: "year", label: "This year so far" },
+                { value: "month", label: "This month so far" },
+              ],
+            },
+          },
+        },
+        { name: "archive", selector: { boolean: {} } },
+        ...RECAP_PAGES.map(([name]) => ({
+          name,
+          selector: { text: {} },
+        })),
+      ],
+      labels: {
+        show: "Opens with",
+        archive: "Show earlier recaps under it",
+        ...Object.fromEntries(RECAP_PAGES),
+      },
+      stub: { show: "newest", archive: true },
+    },
+    newRecap: {
+      schema: [
+        { name: "navigation_path", selector: { text: {} } },
+        {
+          name: "days",
+          selector: {
+            number: { min: 1, max: 14, step: 1, unit_of_measurement: "days" },
+          },
+        },
+        { name: "weeks", selector: { boolean: {} } },
+      ],
+      labels: {
+        navigation_path:
+          "The page with the Solar recap card, such as /my-dashboard/recap",
+        days: "Show each for",
+        weeks: "Show last week's too",
+      },
+      stub: { days: 4, weeks: true },
     },
     records: {
       schema: [{ name: "year_ago", selector: { boolean: {} } }],
@@ -2090,6 +2147,448 @@
     }`;
     },
     FORMS.moments,
+  );
+
+  const goTo = (path) => {
+    if (!path || !window.history) return;
+    window.history.pushState(null, "", path);
+    window.dispatchEvent(
+      new CustomEvent("location-changed", { detail: { replace: false } }),
+    );
+  };
+  const escHtml = (s) =>
+    String(s ?? "").replace(
+      /[&<>"]/g,
+      (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
+    );
+  // A recap's slides are solid colour: [background, ink].
+  const RECAP_TONES = {
+    sun: ["#f4b92f", "#2a1c00"],
+    sky: ["#2b66c9", "#ffffff"],
+    night: ["#2a2966", "#ffffff"],
+    home: ["#1b7a50", "#ffffff"],
+    money: ["#0a6b67", "#ffffff"],
+    roof: ["#b4492a", "#ffffff"],
+    plum: ["#6f2a66", "#ffffff"],
+  };
+  const recapTone = (t) => RECAP_TONES[t] || RECAP_TONES.sky;
+
+  // Bars in the slide's own ink, the one that matters at full strength.
+  const recapBars = (chart, ink, height) => {
+    const { values, labels, unit, mark } = chart;
+    const top = Math.max(...values.map((v) => v ?? 0), 0.001);
+    const few = values.length <= 12;
+    const f = (v) =>
+      v >= 1000
+        ? `${(v / 1000).toFixed(1)}k`
+        : v >= 10 || Number.isInteger(v)
+          ? v.toFixed(0)
+          : v.toFixed(1);
+    return `<div role="img" aria-label="${escHtml(
+      values.map((v, k) => `${labels[k]} ${v ?? "?"} ${unit}`).join(", "),
+    )}" style="display:flex;align-items:flex-end;gap:${few ? 6 : 2}px">${values
+      .map(
+        (v, k) => `<div style="flex:1;min-width:0;text-align:center">
+        <div style="font-size:11px;line-height:16px;height:16px;opacity:${
+          k === mark ? 1 : 0.75
+        }">${v === null ? "" : few ? f(v) : k === mark ? f(v) : ""}</div>
+        <div style="height:${height}px;display:flex;align-items:flex-end"><div style="width:100%;height:${
+          v === null ? 0 : Math.max((v / top) * 100, 1.5).toFixed(1)
+        }%;background:${ink};opacity:${
+          k === mark ? 1 : 0.38
+        };border-radius:4px 4px 0 0"></div></div>
+        <div style="font-size:11px;line-height:18px;height:18px;opacity:.75;overflow:visible">${
+          few || k === 0 || (k + 1) % 5 === 0 ? escHtml(labels[k]) : ""
+        }</div></div>`,
+      )
+      .join("")}</div>`;
+  };
+  // Rows of hours by month, darker where more is lost.
+  const recapHeat = (grid, ink) => {
+    const top = Math.max(...grid.rows.flatMap((r) => r.values), 0.001);
+    return `<div role="img" aria-label="${escHtml(
+      grid.rows.map((r) => r.label).join(", "),
+    )}" style="display:grid;grid-template-columns:34px repeat(${
+      grid.labels.length
+    },1fr);gap:2px;font-size:11px;align-items:center">${grid.rows
+      .map(
+        (r) =>
+          `<div style="opacity:.8">${escHtml(r.label)}</div>${r.values
+            .map(
+              (v) =>
+                `<div style="height:14px;border-radius:3px;background:${ink};opacity:${(
+                  0.1 +
+                  0.9 * Math.max(v / top, 0)
+                ).toFixed(2)}"></div>`,
+            )
+            .join("")}`,
+      )
+      .join("")}<div></div>${grid.labels
+      .map(
+        (l) => `<div style="opacity:.8;text-align:center">${escHtml(l)}</div>`,
+      )
+      .join("")}</div>`;
+  };
+  const recapSlide = (s, extra = "") => {
+    const [, ink] = recapTone(s.tone);
+    const n = String(s.big).length;
+    const size = n <= 8 ? 54 : n <= 13 ? 42 : n <= 20 ? 34 : 28;
+    return `<div style="font-size:15px;font-weight:600;opacity:.85;white-space:normal">${escHtml(
+      s.eyebrow,
+    )}</div>
+    <div style="font-size:${size}px;font-weight:800;line-height:1.05;letter-spacing:-0.02em;margin-top:10px;white-space:normal;text-wrap:balance">${escHtml(
+      s.big,
+    )}</div>
+    <div style="font-size:17px;line-height:1.4;margin-top:12px;white-space:normal;text-wrap:pretty">${escHtml(
+      s.text,
+    )}</div>${
+      s.note
+        ? `<div style="font-size:13px;line-height:1.4;margin-top:8px;opacity:.78;white-space:normal">${escHtml(
+            s.note,
+          )}</div>`
+        : ""
+    }${extra}
+    <div style="margin-top:auto;padding-top:18px">${
+      s.chart ? recapBars(s.chart, ink, 96) : ""
+    }${s.grid ? recapHeat(s.grid, ink) : ""}</div>`;
+  };
+  // The new recaps this device put away; with a key, that one too.
+  const recapsPutAway = (key) => {
+    const W = (window.__sei = window.__sei || {});
+    try {
+      W.recapsAway =
+        JSON.parse(window.localStorage.getItem("solarDash.recapsAway")) ||
+        W.recapsAway;
+    } catch {}
+    W.recapsAway = W.recapsAway || [];
+    if (key) {
+      W.recapsAway = [...W.recapsAway.slice(-20), key];
+      try {
+        window.localStorage.setItem(
+          "solarDash.recapsAway",
+          JSON.stringify(W.recapsAway),
+        );
+      } catch {}
+    }
+    return W.recapsAway;
+  };
+  // December rather than December 2026: a new recap is always the last one.
+  const shortName = (x) =>
+    x.period === "month" ? x.name.replace(/ \d{4}$/, "") : x.name;
+  const RECAP_EXAMPLE = {
+    key: "example",
+    name: "June",
+    period: "month",
+    closed: true,
+    slides: [
+      {
+        key: "sun",
+        tone: "sun",
+        eyebrow: "June",
+        big: "1,240 kWh",
+        text: "of sun, and 97 % of what the house used was your own.",
+        chart: {
+          values: [38, 52, 47, 12, 41, 55, 49],
+          labels: ["1", "2", "3", "4", "5", "6", "7"],
+          unit: "kWh",
+          mark: 5,
+        },
+      },
+    ],
+  };
+
+  defineCard(
+    "solar-energy-insights-recap",
+    "Solar recap",
+    "Your weeks, months and years told in a few slides, with the earlier ones to look back on.",
+    function (states, hass) {
+      const el = this;
+      const { W, C, ws, waiting } = window.SolarDash.ui(this, hass, states);
+      const cfg = this._config || {};
+      const preview = this.preview === true;
+      const all = ws("recaps", "solar_energy_insights/recaps", 900);
+      const list = (all && all.recaps) || [];
+      const S = (el.__recap = el.__recap || { at: 0 });
+
+      // A notification or the banner names the recap in the address. A new
+      // address counts once: after it, the picker decides.
+      const asked = window.location
+        ? new URLSearchParams(window.location.search || "").get("recap")
+        : null;
+      if (asked !== S.asked) {
+        S.asked = asked;
+        if (asked) {
+          S.key = asked;
+          S.at = 0;
+        }
+      }
+      const now = new Date();
+      const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
+        2,
+        "0",
+      )}`;
+      const first =
+        cfg.show === "year"
+          ? String(now.getFullYear())
+          : cfg.show === "month"
+            ? month
+            : (list.find((x) => x.period !== "week") || list[0] || {}).key;
+      const key = S.key || first;
+
+      if (!el.__recapTaps) {
+        el.__recapTaps = true;
+        const step = (by) => {
+          const st = el.__recap;
+          st.at = Math.max(0, Math.min((st.n || 1) - 1, st.at + by));
+          el.requestUpdate();
+        };
+        let down = null;
+        el.addEventListener("pointerdown", (ev) => {
+          down = { x: ev.clientX, y: ev.clientY };
+        });
+        el.addEventListener("pointerup", (ev) => {
+          const d = down;
+          down = null;
+          if (!d) return;
+          const dx = ev.clientX - d.x;
+          const dy = ev.clientY - d.y;
+          const on = (name) =>
+            ev
+              .composedPath()
+              .find((n) => n.dataset && n.dataset[name] !== undefined);
+          // A swipe over the slide, or a tap on a button.
+          if (Math.abs(dx) > 40 && Math.abs(dx) > 1.5 * Math.abs(dy)) {
+            if (on("recapSlide")) step(dx < 0 ? 1 : -1);
+            return;
+          }
+          if (Math.abs(dx) > 10 || Math.abs(dy) > 10) return;
+          const st = el.__recap;
+          const by = on("recapStep");
+          if (by) return step(Number(by.dataset.recapStep));
+          const to = on("recapGo");
+          if (to) return goTo(to.dataset.recapGo);
+          const pick = on("recapKey");
+          if (pick) {
+            st.key = pick.dataset.recapKey;
+            st.at = 0;
+            el.requestUpdate();
+          }
+        });
+      }
+
+      if (!all && !preview)
+        return `<div style="padding:18px 20px">${waiting(
+          "recaps",
+          "your recaps",
+        )}</div>`;
+      const slot = "recap:" + key;
+      const told = key
+        ? ws(slot, "solar_energy_insights/recap", 3600, { key })
+        : null;
+      const shown = told || (preview ? RECAP_EXAMPLE : null);
+
+      let story;
+      if (shown) {
+        const slides = shown.slides;
+        S.n = slides.length;
+        S.at = Math.min(S.at, slides.length - 1);
+        const s = slides[S.at];
+        const [bg, ink] = recapTone(s.tone);
+        const page = cfg["page_" + s.about];
+        const button = (label, by, off) =>
+          `<button ${
+            off ? "disabled" : `data-recap-step="${by}"`
+          } style="font:inherit;font-size:15px;font-weight:600;color:${ink};background:${ink}${
+            by > 0 ? "2e" : "00"
+          };border:none;border-radius:22px;min-height:44px;padding:0 20px;opacity:${
+            off ? 0.35 : 1
+          };cursor:pointer">${label}</button>`;
+        story = `<div data-recap-slide style="background:${bg};color:${ink};padding:16px 20px 12px;min-height:484px;box-sizing:border-box;display:flex;flex-direction:column;touch-action:pan-y;user-select:none;-webkit-user-select:none">
+      <div style="display:flex;gap:4px;margin-bottom:22px" aria-hidden="true">${slides
+        .map(
+          (_, k) =>
+            `<div style="flex:1;height:3px;border-radius:2px;background:${ink};opacity:${
+              k <= S.at ? 1 : 0.28
+            }"></div>`,
+        )
+        .join("")}</div>
+      ${recapSlide(
+        s,
+        page
+          ? `<div style="margin-top:12px"><button data-recap-go="${escHtml(
+              page,
+            )}" style="font:inherit;font-size:14px;font-weight:600;color:${ink};background:none;border:none;border-bottom:1px solid ${ink};padding:0;min-height:28px;cursor:pointer">See the details</button></div>`
+          : "",
+      )}
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:16px">${button(
+        "Back",
+        -1,
+        S.at === 0,
+      )}<span style="font-size:13px;opacity:.8">${S.at + 1} of ${
+        slides.length
+      }</span>${button("Next", 1, S.at === slides.length - 1)}</div></div>`;
+      } else {
+        story = `<div style="padding:18px 20px;white-space:normal">${
+          key
+            ? waiting(slot, "this recap")
+            : `<div style="font-size:14px;color:${C.muted}">Your first recap comes when a week closes.</div>`
+        }</div>`;
+      }
+
+      let archive = "";
+      if (cfg.archive !== false && list.length) {
+        const running = [
+          { key: String(now.getFullYear()), period: "year", name: "This year" },
+          { key: month, period: "month", name: "This month" },
+        ];
+        const chip = (x, label) =>
+          `<button data-recap-key="${escHtml(x.key)}" ${
+            x.key === key ? 'aria-current="true"' : ""
+          } style="font:inherit;font-size:14px;min-height:36px;padding:0 14px;border-radius:18px;border:none;cursor:pointer;background:${
+            x.key === key ? C.text : C.track
+          };color:${
+            x.key === key
+              ? "var(--ha-card-background, var(--card-background-color, #1c1c1e))"
+              : C.text
+          }">${escHtml(label)}</button>`;
+        const group = (title, items) =>
+          items.length
+            ? `<div style="font-size:13px;color:${
+                C.muted
+              };margin:16px 0 8px">${title}</div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px">${items.join(
+          "",
+        )}</div>`
+            : "";
+        const of = (p) => list.filter((x) => x.period === p);
+        const thisYear = String(now.getFullYear());
+        archive = `<div style="padding:4px 20px 20px">
+        ${group(
+          "So far",
+          running.map((x) => chip(x, x.name)),
+        )}
+        ${group(
+          "Years",
+          of("year").map((x) => chip(x, x.name)),
+        )}
+        ${group(
+          "Months",
+          of("month").map((x) => chip(x, x.name.replace(" " + thisYear, ""))),
+        )}
+        ${group(
+          "Weeks",
+          of("week").map((x) => chip(x, x.name.replace("Week ", ""))),
+        )}</div>`;
+      }
+      return story + archive;
+    },
+    FORMS.recap,
+    "padding:0;overflow:hidden",
+  );
+
+  defineCard(
+    "solar-energy-insights-new-recap",
+    "New solar recap",
+    "Shows a recap for a few days after it got ready, hidden otherwise: last week in one look, a new month or year to open.",
+    function (states, hass) {
+      const el = this;
+      const { ws } = window.SolarDash.ui(this, hass, states);
+      const cfg = this._config || {};
+      const days = Number(cfg.days) > 0 ? Number(cfg.days) : 4;
+      const all = ws("recaps", "solar_energy_insights/recaps", 900);
+      const now = Date.now();
+      const put = recapsPutAway();
+      const RANK = { year: 2, month: 1, week: 0 };
+      const fresh = ((all && all.recaps) || [])
+        .filter((x) => {
+          const t = new Date(x.ready_at || NaN).getTime();
+          return (
+            now - t < days * 86400e3 &&
+            !put.includes(x.key) &&
+            (x.period !== "week" || cfg.weeks !== false)
+          );
+        })
+        .sort((a, b) => RANK[b.period] - RANK[a.period]);
+      const x = fresh[0];
+      const told = x
+        ? ws("recap:" + x.key, "solar_energy_insights/recap", 3600, {
+            key: x.key,
+          })
+        : this.preview === true
+          ? RECAP_EXAMPLE
+          : null;
+      if (!told) return null;
+
+      if (!el.__recapTap) {
+        el.__recapTap = true;
+        el.addEventListener("click", (ev) => {
+          const at = ev
+            .composedPath()
+            .find((n) => n.dataset && n.dataset.recapDo);
+          if (!at) return;
+          const { recapDo, recapKey } = at.dataset;
+          if (recapDo === "away") {
+            recapsPutAway(recapKey);
+            el.requestUpdate();
+            return;
+          }
+          const path = (el._config || {}).navigation_path;
+          if (path)
+            goTo(
+              path +
+                (path.includes("?") ? "&" : "?") +
+                "recap=" +
+                encodeURIComponent(recapKey),
+            );
+        });
+      }
+      const s = told.slides[0];
+      const [bg, ink] = recapTone(s.tone);
+      const week = told.period === "week";
+      const away = `<button data-recap-do="away" data-recap-key="${escHtml(
+        told.key,
+      )}" aria-label="Hide" style="flex:none;font:inherit;color:${ink};background:none;border:none;width:44px;height:44px;margin:-10px -12px 0 0;cursor:pointer"><ha-icon icon="mdi:close" style="--mdc-icon-size:20px"></ha-icon></button>`;
+      const open = cfg.navigation_path
+        ? `data-recap-do="open" data-recap-key="${escHtml(
+            told.key,
+          )}" role="button" tabindex="0"`
+        : "";
+      const top = (title) =>
+        `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px"><div style="font-size:15px;font-weight:600;opacity:.85;white-space:normal">${escHtml(
+          title,
+        )}</div>${away}</div>`;
+      const wrap = (inner) =>
+        `<div style="background:${bg};color:${ink};padding:16px 20px 16px">${inner}</div>`;
+      if (week)
+        return wrap(`${top(s.eyebrow)}
+      <div ${open} style="${open ? "cursor:pointer" : ""}">
+      <div style="font-size:42px;font-weight:800;line-height:1.05;letter-spacing:-0.02em">${escHtml(
+        s.big,
+      )}</div>
+      <div style="font-size:15px;line-height:1.4;margin:8px 0 14px;white-space:normal;text-wrap:pretty">${escHtml(
+        s.text,
+      )}</div>${s.chart ? recapBars(s.chart, ink, 56) : ""}</div>`);
+      const rest = fresh.slice(1).filter((y) => y.period !== "week");
+      return wrap(`${top("New recap")}
+      <div ${open} style="${open ? "cursor:pointer" : ""}">
+      <div style="font-size:36px;font-weight:800;line-height:1.1;letter-spacing:-0.02em;white-space:normal">Your ${escHtml(
+        shortName(told),
+      )} on the roof</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:12px">
+        <div style="font-size:15px;white-space:normal">${
+          told.slides.length
+        } slides${
+          rest.length
+            ? `, and ${escHtml(rest.map(shortName).join(", "))} too`
+            : ""
+        }</div>${
+          open
+            ? `<div style="flex:none;font-size:15px;font-weight:600;background:${ink}24;border-radius:22px;line-height:44px;padding:0 20px">Open</div>`
+            : ""
+        }</div></div>`);
+    },
+    FORMS.newRecap,
+    "padding:0;overflow:hidden",
   );
 
   defineCard(
