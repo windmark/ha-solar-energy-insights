@@ -70,6 +70,7 @@ from .const import (
     CONF_HOUSE_TODAY,
     CONF_IMPORT_POSITIVE,
     CONF_INVERTER,
+    CONF_INVERTER_TEMPERATURE,
     CONF_LOOKBACK,
     CONF_MAX_CHARGE,
     CONF_MAX_POWER,
@@ -222,6 +223,7 @@ OPTIONS_SCHEMA = vol.Schema(
         ),
         vol.Optional(CONF_SOLAR_ENERGY): _sensor(SensorDeviceClass.ENERGY),
         vol.Optional(CONF_OUTDOOR_TEMPERATURE): _sensor(SensorDeviceClass.TEMPERATURE),
+        vol.Optional(CONF_INVERTER_TEMPERATURE): _sensor(SensorDeviceClass.TEMPERATURE),
         vol.Required(CONF_LOOKBACK, default=DEFAULT_LOOKBACK_MIN): _number(
             30, 120, 15, "min"
         ),
@@ -556,7 +558,12 @@ PAGES: dict[str, tuple[str, ...]] = {
         CONF_SIGNALS,
     ),
     "strings": (CONF_ARRAY_KWP,),
-    "features": (CONF_ACHIEVEMENTS, CONF_LOOKBACK, CONF_OUTDOOR_TEMPERATURE),
+    "features": (
+        CONF_ACHIEVEMENTS,
+        CONF_LOOKBACK,
+        CONF_OUTDOOR_TEMPERATURE,
+        CONF_INVERTER_TEMPERATURE,
+    ),
     "counters": (
         CONF_SOLAR_ENERGY,
         CONF_SOLAR_POWER,

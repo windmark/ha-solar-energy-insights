@@ -39,6 +39,7 @@ from .const import (
     CONF_HOUSE_ENERGY,
     CONF_HOUSE_TODAY,
     CONF_INVERTER,
+    CONF_INVERTER_TEMPERATURE,
     CONF_SOLAR_ENERGY,
     CONF_SOLAR_POWER,
     CONF_SOLAR_TODAY,
@@ -76,6 +77,7 @@ POWEROCEAN_OPTION_KEYS: dict[str, tuple[str, ...]] = {
     CONF_BATTERY_CONNECTED: ("bms_connected",),
     CONF_FAULT_CODES: ("active_faults",),
     CONF_SOLAR_POWER: ("solar_power",),
+    CONF_INVERTER_TEMPERATURE: ("inverter_temperature",),
     # The cap in force, which is where the inverter curtails.
     CONF_FEED_IN_CAP: ("feed_in_power_max",),
 }

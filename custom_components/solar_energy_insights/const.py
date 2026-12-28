@@ -60,6 +60,8 @@ CONF_INVERTER: Final = "inverter"
 CONF_USE_SOLCAST: Final = "use_solcast"
 # For a heat pump in the scenario lab: the hour's outdoor temperature.
 CONF_OUTDOOR_TEMPERATURE: Final = "outdoor_temperature"
+# How hot the inverter gets, for the recaps.
+CONF_INVERTER_TEMPERATURE: Final = "inverter_temperature"
 # Entities that might explain what the estimate misses, recorded to find out.
 CONF_SIGNALS: Final = "signals"
 # Whether the inverter still talks to the battery.
