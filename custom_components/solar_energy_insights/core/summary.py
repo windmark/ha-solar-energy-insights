@@ -167,6 +167,9 @@ class Summary:
     home_sub: str
     soc: float | None = None
     asleep: bool = False
+    # Why the battery can't be used or read now: "asleep", "disconnected",
+    # "switched off" or "no reading"; None while it works.
+    battery_state: str | None = None
     # What is wrong, by the tile it shows on: its words and its tone.
     faults: dict[str, dict[str, str]] = field(default_factory=dict)
 
@@ -180,6 +183,7 @@ class Summary:
             "home": {"main": self.home_main, "sub": self.home_sub},
             "soc": self.soc,
             "asleep": self.asleep,
+            "battery_state": self.battery_state,
             "faults": self.faults,
         }
 
@@ -525,6 +529,37 @@ class _Words:
             _two(*(x.text for x in found[1:])),
         )
 
+    def battery_state(self) -> str | None:
+        f = self.f
+        if f.lost:
+            return "switched off" if f.switched_off else "disconnected"
+        if self.asleep and not self.charging:
+            return "asleep"
+        return "no reading" if f.silent else None
+
+    def home(self, rows: list[Row]) -> tuple[str, str]:
+        """The one line for a page about the whole house. What is wrong comes
+        first, then the battery by day and the night after it."""
+        battery, tonight = rows[0], rows[1]
+        wrong = self.outage()
+        if wrong is None:
+            wrong = self.out_of_reach() or self.trouble()
+        if self.phase == "day":
+            main = battery.note if self.asleep and battery.note else battery.main
+            told = (tonight.main, rows[2].main)
+        else:
+            main = tonight.main
+            if self.asleep and main == "On the grid now":
+                main = "On the grid, battery asleep"
+            next_day = rows[2].note or rows[2].main
+            if self.next_day not in next_day:
+                next_day += f" {self.next_day}"
+            loads = rows[3].main.removesuffix(" tomorrow")
+            told = (_upper(next_day), f"{loads[0].lower()}{loads[1:]}")
+        if wrong is not None and wrong.main != main:
+            return wrong.main, f"{main} · {told[0]}"
+        return main, " · ".join(told)
+
     def battery_by_day(self) -> Row:
         if (lost := self.out_of_reach()) is not None:
             return lost
@@ -726,14 +761,16 @@ class _Words:
         wide = low is not None and high is not None and high - low >= WIDE_PCT
         peak = "–" if f.peak is None else str(_round(f.peak))
         later = " tomorrow" if self.next_day == "tomorrow" else ""
+        likely = self.range() if wide else ""
+        note = self.cloudy_note()
         return Row(
             label,
             "mdi:battery-charging-50",
             "warn",
-            f"Peaks at {peak}%{later}",
-            _two(self.solar_from(), self.cloudy_note()),
+            f"{_upper(likely)}{later}" if likely else f"Peaks at {peak}%{later}",
+            _two(self.solar_from(), "" if note == likely else note),
             "forecast",
-            f"battery {self.range()}" if wide else f"battery peaks at {peak}%",
+            f"battery {likely}" if likely else f"battery peaks at {peak}%",
         )
 
     def window_spare(self) -> str:
@@ -937,6 +974,10 @@ def _night_text(was: dict[str, Any], hm: Any) -> str | None:
     return None
 
 
+def _upper(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
 def _two(*clauses: str) -> tuple[str, ...]:
     """At most two clauses, the empty ones dropped."""
     return tuple(c for c in clauses if c)[:2]
@@ -965,10 +1006,7 @@ def summarize(f: Facts) -> Summary:
     ring = {"lasts": "good", "borderline": "warn", "grid": "bad"}.get(
         f.outlook or "", "neutral"
     )
-    if w.phase == "day":
-        home_main, home_sub = rows[0].main, f"{rows[1].main} · {rows[2].main}"
-    else:
-        home_main, home_sub = rows[1].main, f"{rows[2].main} · {rows[3].main}"
+    home_main, home_sub = w.home(rows)
     label = {"day": "Daytime", "evening": "Evening"}.get(w.phase, "Night")
     return Summary(
         phase=w.phase,
@@ -980,6 +1018,7 @@ def summarize(f: Facts) -> Summary:
         home_sub=home_sub,
         soc=None if f.soc is None else round(f.soc, 1),
         asleep=w.asleep,
+        battery_state=w.battery_state(),
         faults={
             str(where): {"text": fault.text, "tone": fault.tone}
             for where in (Where.NIGHT, Where.SOLAR)

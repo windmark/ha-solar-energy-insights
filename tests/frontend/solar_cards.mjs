@@ -252,6 +252,38 @@ check(
   "until sunrise without appliances shows the house only",
   plain.includes("As usual") && !plain.includes("Both now"),
 );
+{
+  // At the reserve with the night ahead, nothing that runs changes the answer
+  const { night, sunset, costs } = data.plan;
+  const spent = { lasts: false, reserve_at: data.plan.at, grid_kwh: 5.1 };
+  data.plan.night = { ...night, outlook: "grid", typical: spent, heavy: spent };
+  data.plan.sunset = new Date(
+    new Date(data.plan.sunrise).getTime() + 8 * 3600e3,
+  ).toISOString();
+  data.plan.costs = { ...costs, night_grid: 1.57 };
+  const facts = hass.states["sensor.solar_energy_insights_summary"].attributes;
+  facts.battery_state = "asleep";
+  const grid = await draw("until-sunrise");
+  check(
+    "until sunrise: at the reserve, one answer and no chart",
+    grid.includes("On the grid until the sun") &&
+      grid.includes("~5.1 kWh · €1.57 · battery asleep at its reserve") &&
+      !grid.includes("If you run"),
+    grid,
+  );
+  data.plan.night = night;
+  facts.battery_state = "disconnected";
+  const cut = await draw("until-sunrise");
+  check(
+    "until sunrise: a disconnected battery carries nothing",
+    cut.includes("On the grid until the sun") &&
+      cut.includes("battery disconnected") &&
+      !cut.includes("kWh"),
+    cut,
+  );
+  delete facts.battery_state;
+  Object.assign(data.plan, { sunset, costs });
+}
 const two = await draw("until-sunrise", TWO);
 check(
   "with two appliances, a row each and both",
@@ -387,6 +419,15 @@ hass.states["sensor.solar_energy_insights_forecast_correction"] = {
     days: 40,
     raw_error_kwh: 4.5,
     corrected_error_kwh: 3.7,
+    follows: true,
+    estimate_days: 52,
+    trials: {
+      sun: [{ signal: "sensor.a", days: 12, gain_pct: null, used: false }],
+      house: [
+        { signal: "sensor.a", days: 12, gain_pct: null, used: false },
+        { signal: "sensor.b", days: 9, gain_pct: null, used: false },
+      ],
+    },
   },
 };
 const trusted = text(await html("forecast-trust", {}));
@@ -395,6 +436,14 @@ check(
   trusted.includes("Solcast on your roof") &&
     trusted.includes("cuts the miss by 18 %") &&
     trusted.includes("3.7 kWh a day against Solcast’s 4.5"),
+);
+check(
+  "forecast trust: what the day itself teaches, and the signals on trial",
+  trusted.includes("learned from 52 days") &&
+    trusted.includes(
+      "2 signals on trial: 12 of the 30 days needed to judge them.",
+    ),
+  trusted,
 );
 check(
   "forecast trust: the correction can go",

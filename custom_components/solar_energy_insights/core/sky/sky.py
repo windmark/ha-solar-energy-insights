@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta, tzinfo
+from datetime import date, datetime, time, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any
 
 from ..estimate import Learned, moved, sun_features
@@ -143,9 +143,13 @@ class Sky:
         today = now.astimezone(tz).date()
         if self.handover and self.handover.astimezone(tz).date() == today:
             return self.handover
-        if latest.at is None:
-            return None
         start = nowcast.judged_from(forecast, today, tz)
+        if latest.at is None:
+            # Started after the sun was gone: the day was judged without us, and
+            # its hours keep the forecast they had.
+            midnight = datetime.combine(today + timedelta(days=1), time(), tz)
+            over = start is not None and start <= now
+            return start if over and forecast.energy(now, midnight) <= 0 else None
         return latest.at if start is None else min(start, latest.at)
 
     @property
