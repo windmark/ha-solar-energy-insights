@@ -7741,6 +7741,10 @@
         sNote = says(row("Today", "Tomorrow")) || "forecast";
         sBar = { fill: [[pctBar(charge.peak_pct), ENERGY_COLOURS.solar]] };
       }
+      // What the inverter reports as wrong comes before a tile's usual words.
+      const faults = summary?.attributes?.faults || {};
+      const nightFault = faults.night;
+      const solarFault = faults.solar;
       const tap = cfg.tap !== "none";
       const bar = (b) =>
         `<div class="b">${
@@ -7787,8 +7791,8 @@
           "#a9b8ef",
           "Tonight",
           tValue,
-          tNote,
-          tonightRow?.tone,
+          nightFault?.text || tNote,
+          nightFault?.tone || tonightRow?.tone,
           tBar,
           "sunrise",
         ) +
@@ -7797,8 +7801,8 @@
           ENERGY_COLOURS.solar,
           sLabel,
           sValue,
-          sNote,
-          (row("Today", "Tomorrow") || {}).tone,
+          solarFault?.text || sNote,
+          solarFault?.tone || (row("Today", "Tomorrow") || {}).tone,
           sBar,
           "forecast",
         );

@@ -43,6 +43,7 @@ from .const import (
     CONF_BATTERY_RESERVE,
     CONF_BATTERY_SOC,
     CONF_CHARGE_LIMIT,
+    CONF_FAULT_CODES,
     CONF_FEED_IN_CAP,
     CONF_FEED_IN_ENTITY,
     CONF_GRID_POWER,
@@ -152,6 +153,8 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         self.held_pct: float | None = None
         self.battery_lost = False
         self.battery_asleep = False
+        self.battery_switched_off = False
+        self._away_since: datetime | None = None
         self.soc_steady: tuple[float, datetime] | None = None
         self.soc_awake_pct: float | None = None
         # Whether the battery charges more and fills by sunset, as last said.
@@ -557,6 +560,7 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
                 CONF_FEED_IN_ENTITY,
                 CONF_FEED_IN_CAP,
                 CONF_BATTERY_CONNECTED,
+                CONF_FAULT_CODES,
             )
             if (entity_id := self.config_entry.options.get(key))
         ]

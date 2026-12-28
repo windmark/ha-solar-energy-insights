@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- Inverter fault codes: a setting filled in for EcoFlow PowerOcean (Active Fault Codes). Every
+  code the integration names shows on the tile it touches, such as "Power outage", "Battery too
+  cold" or "String 3 overcurrent", and as a Fault row. Modules coming on and the low power mode
+  of an empty night stay quiet.
+- The missing answer of a battery waking up in the morning (521) counts as sleep, until four hours
+  after sunrise.
+
 ## [0.72.0] - 2026-12-28
 
 ### Added

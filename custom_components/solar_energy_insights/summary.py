@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.util import dt as dt_util
 
 from .core.changes import Change
+from .core.faults import NO_ANSWER, OFF_GRID, SWITCHED_OFF, faults_of
 from .core.summary import Facts, Summary, summarize
 from .serialize import charge_needed, costs, needed_for, usual_evening_kwh
 
@@ -38,6 +39,7 @@ def changed(change: Change | None, key: str) -> dict[str, Any] | None:
 def facts_for(c: InsightsCoordinator, p: Plan) -> Facts:
     """Everything the rows are made from, as the sensors report it."""
     night, charge = p.night, p.charge
+    codes = c.fault_codes()
     battery = c.last_inputs.battery if c.last_inputs else None
     money = costs(p, c.price, c.feed_in)
     recent = c.recent_nights()
@@ -49,6 +51,10 @@ def facts_for(c: InsightsCoordinator, p: Plan) -> Facts:
         soc=battery.soc_pct if battery else None,
         asleep=c.battery_asleep,
         lost=c.battery_lost,
+        switched_off=c.battery_switched_off,
+        # The battery's own two are told by whether it is lost.
+        faults=faults_of(codes - {NO_ANSWER, SWITCHED_OFF}),
+        off_grid=not codes.isdisjoint(OFF_GRID),
         silent="soc_pct" in c.remembered,
         charging_kw=c.charging_kw,
         limit=p.charge_limit_pct,

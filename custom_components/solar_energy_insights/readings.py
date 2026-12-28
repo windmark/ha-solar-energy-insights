@@ -18,11 +18,14 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    SUN_EVENT_SUNRISE,
+    SUN_EVENT_SUNSET,
     UnitOfPower,
 )
 from homeassistant.core import (
     State,
 )
+from homeassistant.helpers.sun import get_astral_event_date
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import PowerConverter
@@ -37,6 +40,7 @@ from .const import (
     CONF_BATTERY_RESERVE,
     CONF_BATTERY_SOC,
     CONF_CHARGE_LIMIT,
+    CONF_FAULT_CODES,
     CONF_FEED_IN,
     CONF_FEED_IN_CAP,
     CONF_FEED_IN_ENTITY,
@@ -67,6 +71,7 @@ from .const import (
 )
 from .core.array import Array
 from .core.battery import Battery, held_floor
+from .core.faults import NO_ANSWER, SWITCHED_OFF, codes_in
 from .core.forecast import PvForecast, Slot
 from .core.sky.nowcast import KEEP, Seen, remember
 from .strings import energy_kwh, power_kw
@@ -77,6 +82,9 @@ SLEEPING_READING_PCT = 0.5
 ASLEEP_WITHIN_PCT = 2.0
 # A lost connection is said once it has lasted this long.
 DISCONNECTED_FOR = timedelta(minutes=2)
+# After an empty night the sun wakes the battery one to two hours after sunrise.
+# One still away this long after it isn't asleep.
+OVERSLEPT_AFTER = timedelta(hours=4)
 # The hour in progress counts towards "today so far" once this much of it is seen.
 MIN_PARTIAL_HOUR = timedelta(minutes=15)
 # A battery module that sleeps drops out of the capacity the battery reports, for
@@ -132,6 +140,8 @@ class ReadingsMixin:
     # it is switched off at it, as it is after every empty night.
     battery_lost: bool
     battery_asleep: bool
+    battery_switched_off: bool
+    _away_since: datetime | None
     # The battery's level and since when it has read so, across restarts and
     # spells of being unavailable.
     soc_steady: tuple[float, datetime] | None
@@ -503,20 +513,47 @@ class ReadingsMixin:
             if (value := _number(state)) is not None
         ]
 
+    def fault_codes(self) -> frozenset[int]:
+        entity_id = self.config_entry.options.get(CONF_FAULT_CODES)
+        state = self.hass.states.get(entity_id) if entity_id else None
+        return codes_in(state.state) if state else frozenset()
+
+    def _overslept(self) -> bool:
+        now = dt_util.utcnow()
+        day = dt_util.as_local(now).date()
+        up = get_astral_event_date(self.hass, SUN_EVENT_SUNRISE, day)
+        down = get_astral_event_date(self.hass, SUN_EVENT_SUNSET, day)
+        if up is None or down is None:
+            return False
+        return up + OVERSLEPT_AFTER <= now < down
+
     def _note_connection(self, soc: float, floor: float) -> None:
         """An inverter lets go of a battery that has reached its reserve, until
-        the sun is back. Above the reserve that is no sleep."""
+        the sun is back. Above the reserve, or long after sunrise, that is no
+        sleep."""
+        now = dt_util.utcnow()
+        codes = self.fault_codes()
         entity_id = self.config_entry.options.get(CONF_BATTERY_CONNECTED)
         state = self.hass.states.get(entity_id) if entity_id else None
         off = state is not None and state.state == STATE_OFF
-        at_reserve = soc <= floor + ASLEEP_WITHIN_PCT
-        self.battery_asleep = off and at_reserve
-        self.battery_lost = (
-            off
-            and not at_reserve
-            and state is not None
-            and dt_util.utcnow() - state.last_changed >= DISCONNECTED_FOR
+        away = off or NO_ANSWER in codes
+        switched_off = SWITCHED_OFF in codes
+        if not away and not switched_off:
+            self._away_since = None
+        elif self._away_since is None:
+            self._away_since = state.last_changed if off and state else now
+        self.battery_asleep = (
+            away
+            and not switched_off
+            and soc <= floor + ASLEEP_WITHIN_PCT
+            and not self._overslept()
         )
+        self.battery_lost = (
+            self._away_since is not None
+            and not self.battery_asleep
+            and now - self._away_since >= DISCONNECTED_FOR
+        )
+        self.battery_switched_off = switched_off
 
     def battery(self, *, as_reported: bool = False) -> Battery:
         """The battery now. A battery held above its floor, giving nothing while
