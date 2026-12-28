@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- Battery connected: a setting for the sensor that says whether the inverter reaches the battery,
+  filled in for EcoFlow PowerOcean (BMS Connected). Off at the reserve, the tile says the battery
+  is asleep. Off above it, it says "Disconnected", and tonight counts on nothing from it.
+- A battery whose level can't be read says "No live reading", unless it sleeps at its reserve.
+
 ## [0.71.0] - 2026-12-28
 
 ### Changed

@@ -65,7 +65,11 @@ class Facts:
     tz: tzinfo
     sun_up: bool
     soc: float | None
+    # Switched off at its reserve; out of the inverter's reach above it; and
+    # whether its level is the last one known, with no reading now.
     asleep: bool = False
+    lost: bool = False
+    silent: bool = False
     # What the battery charges at right now, kW, as measured; None if unknown.
     charging_kw: float | None = None
     limit: float = 100.0
@@ -197,11 +201,12 @@ class _Words:
         )
         self.full = f.soc is not None and f.soc >= f.limit - 0.5
         # At or under the reserve there is nothing left to use.
-        self.empty = (
+        self.empty = f.asleep or (
             f.soc is not None
             and f.reserve is not None
             and f.soc <= f.reserve + AT_RESERVE_PCT
         )
+        self.asleep = f.asleep or (f.silent and self.empty)
         self.charging = f.charging_kw is not None and f.charging_kw > 0
         self.fills = f.fills
         if f.fills is not None and (f.full_at is None) == (f.fills is Call.YES):
@@ -451,6 +456,31 @@ class _Words:
     def reserve_reached(self) -> str:
         return "Reserve reached" if (self.f.reserve or 0) >= 1 else "Empty"
 
+    def out_of_reach(self) -> Row | None:
+        """The battery can't be read or used: that comes before its plan."""
+        f = self.f
+        if not f.lost and not (f.silent and not self.asleep):
+            return None
+        level = "" if f.soc is None else f"last seen at {_round(f.soc)}%"
+        return Row(
+            "Battery",
+            "mdi:battery-off-outline" if f.lost else "mdi:battery-unknown",
+            "bad" if f.lost else "warn",
+            "Battery disconnected" if f.lost else "No live reading",
+            _two(level, "it gives no power" if f.lost else "planned from that"),
+            "battery",
+            "Disconnected" if f.lost else "",
+        )
+
+    def battery_by_day(self) -> Row:
+        if (lost := self.out_of_reach()) is not None:
+            return lost
+        row = self.battery()
+        if not self.asleep or self.charging:
+            return row
+        said = row.note or row.main
+        return replace(row, note=f"Asleep, {said[0].lower()}{said[1:]}")
+
     def battery(self) -> Row:
         f = self.f
         drift = self.drift()
@@ -584,6 +614,8 @@ class _Words:
 
     def battery_now(self) -> Row:
         f = self.f
+        if (lost := self.out_of_reach()) is not None:
+            return lost
         enough = (
             f.soc >= f.needed
             if f.needed is not None and f.soc is not None and f.needed_for == "now"
@@ -599,14 +631,14 @@ class _Words:
             else "warn"
         )
         level = "–" if f.soc is None else str(_round(f.soc))
-        main = f"{level}% now{', asleep' if f.asleep else ''}"
+        main = f"{level}% now{', asleep' if self.asleep else ''}"
         left = "" if f.usable is None else f"{kwh(f.usable)} kWh left to use"
         now = ""
         if self.charging:
             main, now, left = "Charging now", main, ""
         elif self.empty:
             now, left = f"{level}% now", ""
-            main = self.reserve_reached() + (", asleep" if f.asleep else "")
+            main = self.reserve_reached() + (", asleep" if self.asleep else "")
         need = (
             f"a heavy night needs {_round(f.needed)}%"
             if f.needed is not None and f.needed_for == "now"
@@ -861,7 +893,7 @@ def summarize(f: Facts) -> Summary:
     """The rows for the moment, in the order they are shown."""
     w = _Words(f)
     if w.phase == "day":
-        rows = [w.battery(), w.tonight(), w.loads(False), w.surplus()]
+        rows = [w.battery_by_day(), w.tonight(), w.loads(False), w.surplus()]
     else:
         label = "Today" if w.next_day == "today" else "Tomorrow"
         rows = [
@@ -892,5 +924,5 @@ def summarize(f: Facts) -> Summary:
         home_main=home_main,
         home_sub=home_sub,
         soc=None if f.soc is None else round(f.soc, 1),
-        asleep=f.asleep,
+        asleep=w.asleep,
     )

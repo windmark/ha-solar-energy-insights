@@ -15,6 +15,7 @@ from homeassistant.components.recorder.history import (
     state_changes_during_period,
 )
 from homeassistant.const import (
+    STATE_OFF,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     UnitOfPower,
@@ -31,6 +32,7 @@ from .const import (
     CONF_ARRAY_KWP,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_CHARGED_ENERGY,
+    CONF_BATTERY_CONNECTED,
     CONF_BATTERY_DISCHARGED_ENERGY,
     CONF_BATTERY_RESERVE,
     CONF_BATTERY_SOC,
@@ -73,6 +75,8 @@ from .strings import energy_kwh, power_kw
 # if it fell asleep at that floor: its last level above zero was this close to it.
 SLEEPING_READING_PCT = 0.5
 ASLEEP_WITHIN_PCT = 2.0
+# A lost connection is said once it has lasted this long.
+DISCONNECTED_FOR = timedelta(minutes=2)
 # The hour in progress counts towards "today so far" once this much of it is seen.
 MIN_PARTIAL_HOUR = timedelta(minutes=15)
 # A battery module that sleeps drops out of the capacity the battery reports, for
@@ -124,6 +128,10 @@ class ReadingsMixin:
     # The level the battery is held at above its floor, giving nothing; None
     # while it is not.
     held_pct: float | None
+    # Whether the inverter has lost the battery above its reserve, and whether
+    # it is switched off at it, as it is after every empty night.
+    battery_lost: bool
+    battery_asleep: bool
     # The battery's level and since when it has read so, across restarts and
     # spells of being unavailable.
     soc_steady: tuple[float, datetime] | None
@@ -495,6 +503,21 @@ class ReadingsMixin:
             if (value := _number(state)) is not None
         ]
 
+    def _note_connection(self, soc: float, floor: float) -> None:
+        """An inverter lets go of a battery that has reached its reserve, until
+        the sun is back. Above the reserve that is no sleep."""
+        entity_id = self.config_entry.options.get(CONF_BATTERY_CONNECTED)
+        state = self.hass.states.get(entity_id) if entity_id else None
+        off = state is not None and state.state == STATE_OFF
+        at_reserve = soc <= floor + ASLEEP_WITHIN_PCT
+        self.battery_asleep = off and at_reserve
+        self.battery_lost = (
+            off
+            and not at_reserve
+            and state is not None
+            and dt_util.utcnow() - state.last_changed >= DISCONNECTED_FOR
+        )
+
     def battery(self, *, as_reported: bool = False) -> Battery:
         """The battery now. A battery held above its floor, giving nothing while
         the grid supplies the house, is empty: its floor is where it is held.
@@ -524,8 +547,12 @@ class ReadingsMixin:
             # Some inverters report 0 % while the battery sleeps at its reserve;
             # it cannot be below a floor it never discharges past.
             soc = floor
+        self._note_connection(soc, floor)
         held = (
-            held_floor(soc, floor, self._unchanged_for(reading), self._import_kw())
+            # What can't be reached gives nothing.
+            soc
+            if self.battery_lost
+            else held_floor(soc, floor, self._unchanged_for(reading), self._import_kw())
             if reading is not None
             else None
         )

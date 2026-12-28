@@ -62,6 +62,8 @@ CONF_USE_SOLCAST: Final = "use_solcast"
 CONF_OUTDOOR_TEMPERATURE: Final = "outdoor_temperature"
 # Entities that might explain what the estimate misses, recorded to find out.
 CONF_SIGNALS: Final = "signals"
+# Whether the inverter still talks to the battery.
+CONF_BATTERY_CONNECTED: Final = "battery_connected"
 # The most the grid takes: export above it is curtailed.
 CONF_FEED_IN_CAP: Final = "feed_in_cap"
 # For when Solcast's sites don't say the array's size.

@@ -201,6 +201,33 @@ def test_the_battery_tile_after_sunset_never_repeats_its_number() -> None:
     assert row(summarize(empty), "Battery").detail[0] == "10% now"
 
 
+def test_a_battery_out_of_reach_says_so_day_and_night() -> None:
+    for hour in (12, 20):
+        now = facts(hour, soc=72.0, reserve=10.0, usable=6.35, full_at=at(14))
+        lost = summarize(replace(now, lost=True, reserve=72.0, usable=0.0))
+        silent = summarize(replace(now, silent=True))
+
+        assert row(lost, "Battery").main == "Battery disconnected"
+        assert row(lost, "Battery").tone == "bad"
+        assert row(lost, "Battery").detail[0] == "last seen at 72%"
+        assert note(lost, "Battery") == "Disconnected"
+        assert note(silent, "Battery") == "No live reading"
+
+
+def test_a_battery_asleep_in_the_morning_still_says_what_is_coming() -> None:
+    morning = facts(8, 30, soc=10.0, reserve=10.0, usable=0.0, peak=14, peak_high=36)
+    asleep = replace(morning, asleep=True, charges=Call.MAYBE, fills=Call.NO)
+
+    assert note(summarize(asleep), "Battery") == "Asleep, may reach 36% today"
+    awake = summarize(replace(asleep, charging_kw=0.3))
+    assert note(awake, "Battery") == "May reach 36% today"
+    just_above = facts(22, soc=11.0, reserve=10.0, usable=0.1, asleep=True)
+    assert note(summarize(just_above), "Battery") == "Reserve reached, asleep"
+    # No reading at the reserve is the same sleep, as other inverters show it.
+    night = facts(22, soc=10.0, reserve=10.0, usable=0.0, silent=True)
+    assert note(summarize(night), "Battery") == "Reserve reached, asleep"
+
+
 def test_the_tomorrow_tile_is_as_sure_as_the_plan() -> None:
     full_at = at(13, 40, DAY + timedelta(days=1))
     dull = facts(

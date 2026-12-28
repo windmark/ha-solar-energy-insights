@@ -22,6 +22,7 @@ from .const import (
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_CHARGED_ENERGY,
     CONF_BATTERY_CHARGED_TODAY,
+    CONF_BATTERY_CONNECTED,
     CONF_BATTERY_DISCHARGED_ENERGY,
     CONF_BATTERY_DISCHARGED_TODAY,
     CONF_BATTERY_ENERGY,
@@ -53,6 +54,8 @@ if TYPE_CHECKING:
 POWEROCEAN = "ef_powerocean_tcpmodbus"
 SOLCAST = "solcast_solar"
 STRINGS = (1, 2, 3)
+# Where the settings' entities live.
+DOMAINS = ("sensor", "number", "binary_sensor")
 # Solcast's rooftop site sensors: unique ids "solcast_solcast_api_<site>".
 ROOFTOP_PREFIX = "solcast_solcast_api_"
 # PowerOcean unique ids end in _<key>; preferred first.
@@ -69,6 +72,7 @@ POWEROCEAN_OPTION_KEYS: dict[str, tuple[str, ...]] = {
     CONF_BATTERY_CHARGED_TODAY: ("bat_charged_today",),
     CONF_BATTERY_DISCHARGED_TODAY: ("bat_discharged_today",),
     CONF_BATTERY_ENERGY: ("bat_remaining",),
+    CONF_BATTERY_CONNECTED: ("bms_connected",),
     CONF_SOLAR_POWER: ("solar_power",),
     # The cap in force, which is where the inverter curtails.
     CONF_FEED_IN_CAP: ("feed_in_power_max",),
@@ -142,7 +146,7 @@ def from_profile(
     installation of the integration."""
     found: dict[str, str] = {}
     for e in _entries(hass, p.platform):
-        if e.domain not in ("sensor", "number"):
+        if e.domain not in DOMAINS:
             continue
         if entry_id is not None and e.config_entry_id != entry_id:
             continue
@@ -189,7 +193,7 @@ def powerocean(
     anchor = registry.async_get(near) if near else None
     found: dict[str, str] = {}
     for entry in _entries(hass, POWEROCEAN):
-        if entry.domain not in ("sensor", "number"):
+        if entry.domain not in DOMAINS:
             continue
         if anchor is not None and entry.config_entry_id != anchor.config_entry_id:
             continue
