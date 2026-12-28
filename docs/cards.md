@@ -19,6 +19,7 @@ settings in the visual editor; every setting is optional.
 | [Would a bigger battery pay?](#would-a-bigger-battery-pay) | Each size and offer, replayed over your real hours        |
 | [Battery over time](#battery-over-time)                    | Cycles and round trip, month by month                     |
 | [Solar moments](#solar-moments)                            | What did I just achieve?                                  |
+| [Roof check](#roof-check)                                  | Is every string alive and well?                           |
 | [Solar recap](#solar-recap)                                | How did the week, month and year go?                      |
 | [New solar recap](#new-solar-recap)                        | Is there a new one to look at?                            |
 | [Solar level](#solar-level)                                | My level, today's score and quest                         |
@@ -459,6 +460,45 @@ type: custom:solar-energy-insights-moments
 hours: 24
 max: 3
 navigation_path: solar-achievements # optional
+```
+
+</details>
+
+## Roof check
+
+<img src="images/roof.png" width="380" alt="Roof check card">
+
+Whether every string is alive and keeps its voltage. Strings of the same panels
+on the same roof see the same sky, so the ratio of their voltages hardly moves.
+When a panel section fails, one string's voltage steps away from its usual value
+and stays there: the dot leaves the green part. Needs each string's power;
+their voltages for the rest.
+
+Four things raise an alert, each with what to do about it:
+
+- a string without voltage while the others work
+- a string at least 2 % below its usual voltage on three bright days in a row
+- a battery the inverter hasn't reached for an hour, with sun to wake it
+- high grid voltage that stopped the inverter on two days or more in a month and
+  cost at least 1 kWh
+
+Each is told once, also under **Settings → Repairs**, and goes away by itself.
+The **Needs attention** sensor is on meanwhile. For a notification, use the
+[Tell me what needs attention](../blueprints/automation/solar_energy_insights/tell_me_what_needs_attention.yaml)
+blueprint.
+
+**In the card editor**
+
+- **Show each string**
+- **Hide it while all is well**
+
+<details>
+<summary>YAML</summary>
+
+```yaml
+type: custom:solar-energy-insights-roof
+strings: true
+only_trouble: false
 ```
 
 </details>

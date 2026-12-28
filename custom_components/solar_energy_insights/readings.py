@@ -141,7 +141,7 @@ class ReadingsMixin:
     battery_lost: bool
     battery_asleep: bool
     battery_switched_off: bool
-    _away_since: datetime | None
+    away_since: datetime | None
     # The battery's level and since when it has read so, across restarts and
     # spells of being unavailable.
     soc_steady: tuple[float, datetime] | None
@@ -539,9 +539,9 @@ class ReadingsMixin:
         away = off or NO_ANSWER in codes
         switched_off = SWITCHED_OFF in codes
         if not away and not switched_off:
-            self._away_since = None
-        elif self._away_since is None:
-            self._away_since = state.last_changed if off and state else now
+            self.away_since = None
+        elif self.away_since is None:
+            self.away_since = state.last_changed if off and state else now
         self.battery_asleep = (
             away
             and not switched_off
@@ -549,9 +549,9 @@ class ReadingsMixin:
             and not self._overslept()
         )
         self.battery_lost = (
-            self._away_since is not None
+            self.away_since is not None
             and not self.battery_asleep
-            and now - self._away_since >= DISCONNECTED_FOR
+            and now - self.away_since >= DISCONNECTED_FOR
         )
         self.battery_switched_off = switched_off
 

@@ -58,6 +58,7 @@ own device with:
 | Entity             | Meaning                                                                                                    |
 | ------------------ | ---------------------------------------------------------------------------------------------------------- |
 | Best start         | The start until sunset that takes the most from free sun; attributes: kWh, hours, free and now shares in % |
+| Needs attention    | On while something is wrong that you can do something about; `alerts` says what, and what to do            |
 | Good time to start | On while starting now takes at least half the run from free sun, about as much as the best start           |
 
 Free sun is sun to spare once the battery is full, which would otherwise be

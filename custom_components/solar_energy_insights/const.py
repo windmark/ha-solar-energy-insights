@@ -71,6 +71,7 @@ CONF_FEED_IN_CAP: Final = "feed_in_cap"
 # For when Solcast's sites don't say the array's size.
 CONF_ARRAY_KWP: Final = "array_kwp"
 EVENT_ACHIEVEMENT: Final = f"{DOMAIN}_achievement"
+EVENT_ALERT: Final = f"{DOMAIN}_alert"
 BACKFILL_DAYS: Final = 400
 # Closed days are rebuilt this far back each day: last night ends this morning.
 REBUILD_DAYS: Final = 3

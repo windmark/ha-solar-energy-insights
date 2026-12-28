@@ -164,7 +164,10 @@
           "string_panel_w_pv3": "PV3: watts per panel (optional)",
           "string_power_pv1": "PV1 power",
           "string_power_pv2": "PV2 power",
-          "string_power_pv3": "PV3 power"
+          "string_power_pv3": "PV3 power",
+          "string_voltage_pv1": "PV1 voltage (optional)",
+          "string_voltage_pv2": "PV2 voltage (optional)",
+          "string_voltage_pv3": "PV3 voltage (optional)"
         },
         "data_description": {
           "array_kwp": "The panels' DC size. Read from Solcast's rooftop sites ({solcast_kwp}), with where each one faces; set it here only if Solcast's sites do not give it. Set here, it always wins over Solcast's.",
@@ -179,7 +182,10 @@
           "string_panel_w_pv3": "The watts on the panels' label, for example 420. Together with the number of panels this gives string PV3's size, which the dashboard uses to compare strings fairly. Leave both empty if you don't know.",
           "string_power_pv1": "String 1's power, for its share of the solar. Leave empty if there is no string 1.",
           "string_power_pv2": "String 2's power, for its share of the solar. Leave empty if there is no string 2.",
-          "string_power_pv3": "String 3's power, for its share of the solar. Leave empty if there is no string 3."
+          "string_power_pv3": "String 3's power, for its share of the solar. Leave empty if there is no string 3.",
+          "string_voltage_pv1": "String 1's voltage. With it, the Roof check notices a string that lost part of its voltage, such as from a failed panel section, and tells a switched-off string from a snowed-in one.",
+          "string_voltage_pv2": "String 2's voltage. With it, the Roof check notices a string that lost part of its voltage, such as from a failed panel section, and tells a switched-off string from a snowed-in one.",
+          "string_voltage_pv3": "String 3's voltage. With it, the Roof check notices a string that lost part of its voltage, such as from a failed panel section, and tells a switched-off string from a snowed-in one."
         },
         "sections": {
           "comparisons": {
@@ -634,6 +640,9 @@
       },
       "appliance_good_time": {
         "name": "Good time to start"
+      },
+      "needs_attention": {
+        "name": "Needs attention"
       }
     },
     "select": {
@@ -821,6 +830,10 @@
           "gone": "That counter is no longer there, or already in use."
         }
       }
+    },
+    "alert": {
+      "title": "{title}",
+      "description": "{message}\n\n**What to do:** {action}\n\nThis goes away by itself once it is solved."
     }
   },
   "selector": {

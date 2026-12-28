@@ -546,6 +546,67 @@ check(
   );
   window.location = { search: "" };
 }
+// The roof check: quiet while all is well.
+{
+  const strings = [
+    {
+      n: 1,
+      name: "PV1",
+      life: "working",
+      drift: { off_pct: 0.02, volts: 352.1 },
+    },
+    {
+      n: 2,
+      name: "PV2",
+      life: "working",
+      drift: { off_pct: -4.1, volts: 246.4 },
+    },
+    { n: 3, name: "PV3", life: "dead", drift: null },
+  ];
+  const alert = {
+    key: "string_volts_2",
+    title: "PV2 lost 4 % of its voltage",
+    message: "What is <wrong>.",
+    action: "What to do.",
+    since: "2026-10-03T12:00:00+02:00",
+  };
+  const roof = async (alerts, config = {}) => {
+    delete window.__sei.roof;
+    const card = new (registry.get("solar-energy-insights-roof"))();
+    card.setConfig(config);
+    card.hass = {
+      ...hass,
+      callWS: async (q) =>
+        q.type === "solar_energy_insights/roof" ? { alerts, strings } : {},
+    };
+    for (let k = 0; k < 6; k++) await settle();
+    return card;
+  };
+  let card = await roof([]);
+  const calm = text(card.shadowRoot.innerHTML);
+  check(
+    "each string says how it is",
+    calm.includes("All well") &&
+      calm.includes("352 V, as usual") &&
+      calm.includes("246 V, 4.1 % under its usual") &&
+      calm.includes("No string like it") &&
+      calm.includes("No voltage"),
+    calm,
+  );
+  card = await roof([], { only_trouble: true });
+  check("hidden while all is well, if asked", card.hidden === true);
+  card = await roof([alert], { only_trouble: true, strings: false });
+  const said = text(card.shadowRoot.innerHTML);
+  check(
+    "trouble says what to do",
+    said.includes("1 thing to do") &&
+      said.includes("What to do.") &&
+      said.includes("&lt;wrong&gt;") &&
+      said.includes("Since 3 Oct") &&
+      !said.includes("PV1"),
+    said,
+  );
+}
 check(
   "every card can be previewed in the card picker",
   window.customCards

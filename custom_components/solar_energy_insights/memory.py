@@ -42,13 +42,19 @@ class Memory:
     # Closed weeks, months and years, by key: when each recap got ready, None
     # for those already over when the first ones were told.
     recaps: dict[str, str | None] = field(default_factory=dict)
+    # Alerts by key: {"since", "told", "ended", …}; a told one isn't told again.
+    alerts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # The usual voltage ratio of a string pair, held while an alert is open.
+    usual_volts: dict[str, float] = field(default_factory=dict)
+    # Day → solar lost to high grid voltage, kWh.
+    grid_stops: dict[str, float] = field(default_factory=dict)
     facts_version: int = 0
     # The counters the facts were built from; None if saved before it was kept.
     facts_from: list[str] | None = None
 
     def prune(self, today: date) -> None:
         oldest = (today - timedelta(days=KEEP_DAYS)).isoformat()
-        for book in (self.forecasts, self.days, self.nights):
+        for book in (self.forecasts, self.days, self.nights, self.grid_stops):
             for key in [k for k in book if k < oldest]:
                 del book[key]
 
@@ -62,6 +68,9 @@ class Memory:
             "announced": self.announced,
             "moments": self.moments,
             "recaps": self.recaps,
+            "alerts": self.alerts,
+            "usual_volts": self.usual_volts,
+            "grid_stops": self.grid_stops,
             "facts_version": self.facts_version,
             "facts_from": self.facts_from,
             "battery": self.battery,
@@ -84,6 +93,9 @@ class Memory:
             announced=data.get("announced"),
             moments=list(data.get("moments") or []),
             recaps=dict(data.get("recaps") or {}),
+            alerts=dict(data.get("alerts") or {}),
+            usual_volts=dict(data.get("usual_volts") or {}),
+            grid_stops=dict(data.get("grid_stops") or {}),
             facts_version=int(data.get("facts_version") or 0),
             facts_from=data.get("facts_from"),
             battery={k: float(v) for k, v in (data.get("battery") or {}).items()},

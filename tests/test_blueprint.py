@@ -38,6 +38,38 @@ def test_the_blueprint_is_valid_and_listens_for_achievements() -> None:
     assert bp.data["triggers"][0]["event_type"] == const.EVENT_ACHIEVEMENT
 
 
+async def test_the_attention_blueprint_makes_a_valid_automation(
+    hass: HomeAssistant,
+) -> None:
+    path = BLUEPRINT.with_name("tell_me_what_needs_attention.yaml")
+    bp = Blueprint(
+        load_yaml_dict(str(path)),
+        expected_domain="automation",
+        schema=BLUEPRINT_SCHEMA,
+    )
+    assert set(bp.inputs) == {"notify_device", "page"}
+    assert bp.data["triggers"][0]["event_type"] == const.EVENT_ALERT
+    assert await async_setup_component(hass, "automation", {})
+    inputs = BlueprintInputs(
+        bp,
+        {
+            "use_blueprint": {
+                "path": f"solar_energy_insights/{path.name}",
+                "input": {"notify_device": "abc123"},
+            }
+        },
+    )
+    inputs.validate()
+    with patch(
+        "homeassistant.components.device_automation.action.async_validate_action_config",
+        side_effect=lambda _hass, config: config,
+    ):
+        config = await async_validate_config_item(
+            hass, "attention", {"alias": "Attention", **inputs.async_substitute()}
+        )
+    assert config is not None
+
+
 def announced_kinds() -> set[str]:
     """Every "kind" a moment in moments.py is made with."""
     tree = ast.parse(Path(moments.__file__).read_text())

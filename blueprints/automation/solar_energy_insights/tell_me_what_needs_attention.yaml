@@ -1,0 +1,58 @@
+blueprint:
+  name: Tell me what needs attention
+  description: >-
+    Sends a notification when Solar Energy Insights finds something you can do
+    something about: a dead string, a string that lost part of its voltage, a
+    battery that doesn't come back, or grid voltage that costs you solar. Each
+    is told once, with what to do, and the notification goes away when it is
+    solved.
+  domain: automation
+  source_url: https://github.com/windmark/ha-solar-energy-insights/blob/main/blueprints/automation/solar_energy_insights/tell_me_what_needs_attention.yaml
+  input:
+    notify_device:
+      name: Phone
+      description: A device with the Home Assistant app to send to.
+      selector:
+        device:
+          filter:
+            - integration: mobile_app
+    page:
+      name: Page
+      description: >-
+        Tapping the notification opens it: the path of a view with the Roof check
+        card, such as /my-dashboard/health.
+      default: /config/repairs
+      selector:
+        text:
+
+mode: queued
+max: 10
+
+variables:
+  page: !input page
+
+triggers:
+  - trigger: event
+    event_type: solar_energy_insights_alert
+
+actions:
+  - choose:
+      - conditions: "{{ trigger.event.data.state == 'on' }}"
+        sequence:
+          - domain: mobile_app
+            type: notify
+            device_id: !input notify_device
+            title: "{{ trigger.event.data.title }}"
+            message: "{{ trigger.event.data.message }} {{ trigger.event.data.action }}"
+            data:
+              tag: "solar-{{ trigger.event.data.key }}"
+              # The first is for iOS, the second for Android.
+              url: "{{ page }}"
+              clickAction: "{{ page }}"
+    default:
+      - domain: mobile_app
+        type: notify
+        device_id: !input notify_device
+        message: clear_notification
+        data:
+          tag: "solar-{{ trigger.event.data.key }}"

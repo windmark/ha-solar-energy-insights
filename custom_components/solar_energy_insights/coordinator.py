@@ -90,6 +90,7 @@ from .core.trials import holds
 from .forecast_checkpoints import Checkpoints
 from .memory import MemoryStore
 from .recaps import Recaps
+from .roof import Roof
 from .scenario_lab import ScenarioLab
 from .signals import Signals
 
@@ -137,6 +138,7 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         self.live_full: FullScore | None = None
         self.achievements = Achievements(self)
         self.recaps = Recaps(self)
+        self.roof = Roof(self)
         self.checkpoints = Checkpoints(self)
         self.scenario_lab = ScenarioLab(self)
         self.signals = Signals(hass, entry)
@@ -156,7 +158,7 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         self.battery_lost = False
         self.battery_asleep = False
         self.battery_switched_off = False
-        self._away_since: datetime | None = None
+        self.away_since: datetime | None = None
         self.soc_steady: tuple[float, datetime] | None = None
         self.soc_awake_pct: float | None = None
         # Whether the battery charges more and fills by sunset, as last said.
@@ -363,6 +365,10 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         except Exception:
             _LOGGER.exception("Could not ready the recaps")
         try:
+            await self.roof.async_update()
+        except Exception:
+            _LOGGER.exception("Could not check the roof")
+        try:
             await self.checkpoints.async_update()
         except Exception:
             _LOGGER.exception("Could not judge the forecast checkpoints")
@@ -451,6 +457,10 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         self.evening_used_kwh = self._evening_used(self.last_inputs)
         self._note_answers(result)
         self._note_solar_day(result)
+        try:
+            self.roof.watch()
+        except Exception:
+            _LOGGER.exception("Could not look for trouble")
         # Only when it starts: not again on each restart or reload during it.
         if result.free_power and previous is not None and not previous.free_power:
             self.hass.bus.async_fire(EVENT_FREE_POWER, {})

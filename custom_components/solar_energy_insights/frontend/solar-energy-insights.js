@@ -1012,6 +1012,19 @@
   } catch (x) {}
 
   /* Real cards rather than button-card templates: taps and redraws work the ordinary way. */
+  const esc = (s) =>
+    String(s ?? "").replace(
+      /[&<>"]/g,
+      (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
+    );
+  // To another page of the dashboard, as a tap on a tile does.
+  const goTo = (path) => {
+    if (!path || !window.history) return;
+    window.history.pushState(null, "", path);
+    window.dispatchEvent(
+      new CustomEvent("location-changed", { detail: { replace: false } }),
+    );
+  };
   const CARD_STYLE =
     "display:block;background:var(--ha-card-background, var(--card-background-color, #1c1c1e));border-radius:18px;border:none;box-shadow:none;" +
     "padding:18px 20px 20px;color:var(--primary-text-color, #e5e5e7);text-align:left;white-space:nowrap;" +
@@ -1346,6 +1359,17 @@
         weeks: "Show last week's too",
       },
       stub: { days: 4, weeks: true },
+    },
+    roof: {
+      schema: [
+        { name: "strings", selector: { boolean: {} } },
+        { name: "only_trouble", selector: { boolean: {} } },
+      ],
+      labels: {
+        strings: "Show each string",
+        only_trouble: "Hide it while all is well",
+      },
+      stub: { strings: true, only_trouble: false },
     },
     records: {
       schema: [{ name: "year_ago", selector: { boolean: {} } }],
@@ -2073,12 +2097,7 @@
       if (cfg.navigation_path && !el.__momTap) {
         el.__momTap = true;
         el.addEventListener("click", () => {
-          const path = (el._config || {}).navigation_path;
-          if (!path || !window.history) return;
-          window.history.pushState(null, "", path);
-          window.dispatchEvent(
-            new CustomEvent("location-changed", { detail: { replace: false } }),
-          );
+          goTo((el._config || {}).navigation_path);
         });
       }
       const TIER = { bronze: "#cd7f32", silver: "#c0c0c8", gold: "#f5b83d" };
@@ -2096,11 +2115,6 @@
         if (min < 60) return `${min} min ago`;
         return `${Math.round(min / 60)} h ago`;
       };
-      const esc = (s) =>
-        String(s ?? "").replace(
-          /[&<>"]/g,
-          (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
-        );
       const rows = shown
         .slice(0, most)
         .map(
@@ -2149,18 +2163,6 @@
     FORMS.moments,
   );
 
-  const goTo = (path) => {
-    if (!path || !window.history) return;
-    window.history.pushState(null, "", path);
-    window.dispatchEvent(
-      new CustomEvent("location-changed", { detail: { replace: false } }),
-    );
-  };
-  const escHtml = (s) =>
-    String(s ?? "").replace(
-      /[&<>"]/g,
-      (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
-    );
   // A recap's slides are solid colour: [background, ink].
   const RECAP_TONES = {
     sun: ["#f4b92f", "#2a1c00"],
@@ -2184,7 +2186,7 @@
         : v >= 10 || Number.isInteger(v)
           ? v.toFixed(0)
           : v.toFixed(1);
-    return `<div role="img" aria-label="${escHtml(
+    return `<div role="img" aria-label="${esc(
       values.map((v, k) => `${labels[k]} ${v ?? "?"} ${unit}`).join(", "),
     )}" style="display:flex;align-items:flex-end;gap:${few ? 6 : 2}px">${values
       .map(
@@ -2198,7 +2200,7 @@
           k === mark ? 1 : 0.38
         };border-radius:4px 4px 0 0"></div></div>
         <div style="font-size:11px;line-height:18px;height:18px;opacity:.75;overflow:visible">${
-          few || k === 0 || (k + 1) % 5 === 0 ? escHtml(labels[k]) : ""
+          few || k === 0 || (k + 1) % 5 === 0 ? esc(labels[k]) : ""
         }</div></div>`,
       )
       .join("")}</div>`;
@@ -2206,14 +2208,14 @@
   // Rows of hours by month, darker where more is lost.
   const recapHeat = (grid, ink) => {
     const top = Math.max(...grid.rows.flatMap((r) => r.values), 0.001);
-    return `<div role="img" aria-label="${escHtml(
+    return `<div role="img" aria-label="${esc(
       grid.rows.map((r) => r.label).join(", "),
     )}" style="display:grid;grid-template-columns:34px repeat(${
       grid.labels.length
     },1fr);gap:2px;font-size:11px;align-items:center">${grid.rows
       .map(
         (r) =>
-          `<div style="opacity:.8">${escHtml(r.label)}</div>${r.values
+          `<div style="opacity:.8">${esc(r.label)}</div>${r.values
             .map(
               (v) =>
                 `<div style="height:14px;border-radius:3px;background:${ink};opacity:${(
@@ -2224,26 +2226,24 @@
             .join("")}`,
       )
       .join("")}<div></div>${grid.labels
-      .map(
-        (l) => `<div style="opacity:.8;text-align:center">${escHtml(l)}</div>`,
-      )
+      .map((l) => `<div style="opacity:.8;text-align:center">${esc(l)}</div>`)
       .join("")}</div>`;
   };
   const recapSlide = (s, extra = "") => {
     const [, ink] = recapTone(s.tone);
     const n = String(s.big).length;
     const size = n <= 8 ? 54 : n <= 13 ? 42 : n <= 20 ? 34 : 28;
-    return `<div style="font-size:15px;font-weight:600;opacity:.85;white-space:normal">${escHtml(
+    return `<div style="font-size:15px;font-weight:600;opacity:.85;white-space:normal">${esc(
       s.eyebrow,
     )}</div>
-    <div style="font-size:${size}px;font-weight:800;line-height:1.05;letter-spacing:-0.02em;margin-top:10px;white-space:normal;text-wrap:balance">${escHtml(
+    <div style="font-size:${size}px;font-weight:800;line-height:1.05;letter-spacing:-0.02em;margin-top:10px;white-space:normal;text-wrap:balance">${esc(
       s.big,
     )}</div>
-    <div style="font-size:17px;line-height:1.4;margin-top:12px;white-space:normal;text-wrap:pretty">${escHtml(
+    <div style="font-size:17px;line-height:1.4;margin-top:12px;white-space:normal;text-wrap:pretty">${esc(
       s.text,
     )}</div>${
       s.note
-        ? `<div style="font-size:13px;line-height:1.4;margin-top:8px;opacity:.78;white-space:normal">${escHtml(
+        ? `<div style="font-size:13px;line-height:1.4;margin-top:8px;opacity:.78;white-space:normal">${esc(
             s.note,
           )}</div>`
         : ""
@@ -2415,7 +2415,7 @@
       ${recapSlide(
         s,
         page
-          ? `<div style="margin-top:12px"><button data-recap-go="${escHtml(
+          ? `<div style="margin-top:12px"><button data-recap-go="${esc(
               page,
             )}" style="font:inherit;font-size:14px;font-weight:600;color:${ink};background:none;border:none;border-bottom:1px solid ${ink};padding:0;min-height:28px;cursor:pointer">See the details</button></div>`
           : "",
@@ -2442,7 +2442,7 @@
           { key: month, period: "month", name: "This month" },
         ];
         const chip = (x, label) =>
-          `<button data-recap-key="${escHtml(x.key)}" ${
+          `<button data-recap-key="${esc(x.key)}" ${
             x.key === key ? 'aria-current="true"' : ""
           } style="font:inherit;font-size:14px;min-height:36px;padding:0 14px;border-radius:18px;border:none;cursor:pointer;background:${
             x.key === key ? C.text : C.track
@@ -2450,7 +2450,7 @@
             x.key === key
               ? "var(--ha-card-background, var(--card-background-color, #1c1c1e))"
               : C.text
-          }">${escHtml(label)}</button>`;
+          }">${esc(label)}</button>`;
         const group = (title, items) =>
           items.length
             ? `<div style="font-size:13px;color:${
@@ -2545,16 +2545,16 @@
       const s = told.slides[0];
       const [bg, ink] = recapTone(s.tone);
       const week = told.period === "week";
-      const away = `<button data-recap-do="away" data-recap-key="${escHtml(
+      const away = `<button data-recap-do="away" data-recap-key="${esc(
         told.key,
       )}" aria-label="Hide" style="flex:none;font:inherit;color:${ink};background:none;border:none;width:44px;height:44px;margin:-10px -12px 0 0;cursor:pointer"><ha-icon icon="mdi:close" style="--mdc-icon-size:20px"></ha-icon></button>`;
       const open = cfg.navigation_path
-        ? `data-recap-do="open" data-recap-key="${escHtml(
+        ? `data-recap-do="open" data-recap-key="${esc(
             told.key,
           )}" role="button" tabindex="0"`
         : "";
       const top = (title) =>
-        `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px"><div style="font-size:15px;font-weight:600;opacity:.85;white-space:normal">${escHtml(
+        `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px"><div style="font-size:15px;font-weight:600;opacity:.85;white-space:normal">${esc(
           title,
         )}</div>${away}</div>`;
       const wrap = (inner) =>
@@ -2562,25 +2562,23 @@
       if (week)
         return wrap(`${top(s.eyebrow)}
       <div ${open} style="${open ? "cursor:pointer" : ""}">
-      <div style="font-size:42px;font-weight:800;line-height:1.05;letter-spacing:-0.02em">${escHtml(
+      <div style="font-size:42px;font-weight:800;line-height:1.05;letter-spacing:-0.02em">${esc(
         s.big,
       )}</div>
-      <div style="font-size:15px;line-height:1.4;margin:8px 0 14px;white-space:normal;text-wrap:pretty">${escHtml(
+      <div style="font-size:15px;line-height:1.4;margin:8px 0 14px;white-space:normal;text-wrap:pretty">${esc(
         s.text,
       )}</div>${s.chart ? recapBars(s.chart, ink, 56) : ""}</div>`);
       const rest = fresh.slice(1).filter((y) => y.period !== "week");
       return wrap(`${top("New recap")}
       <div ${open} style="${open ? "cursor:pointer" : ""}">
-      <div style="font-size:36px;font-weight:800;line-height:1.1;letter-spacing:-0.02em;white-space:normal">Your ${escHtml(
+      <div style="font-size:36px;font-weight:800;line-height:1.1;letter-spacing:-0.02em;white-space:normal">Your ${esc(
         shortName(told),
       )} on the roof</div>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:12px">
         <div style="font-size:15px;white-space:normal">${
           told.slides.length
         } slides${
-          rest.length
-            ? `, and ${escHtml(rest.map(shortName).join(", "))} too`
-            : ""
+          rest.length ? `, and ${esc(rest.map(shortName).join(", "))} too` : ""
         }</div>${
           open
             ? `<div style="flex:none;font-size:15px;font-weight:600;background:${ink}24;border-radius:22px;line-height:44px;padding:0 20px">Open</div>`
@@ -2589,6 +2587,148 @@
     },
     FORMS.newRecap,
     "padding:0;overflow:hidden",
+  );
+
+  const ROOF_EXAMPLE = {
+    alerts: [],
+    strings: [
+      {
+        n: 1,
+        name: "PV1",
+        life: "working",
+        drift: { off_pct: 0.1, volts: 352 },
+      },
+      {
+        n: 2,
+        name: "PV2",
+        life: "working",
+        drift: { off_pct: -0.1, volts: 256 },
+      },
+    ],
+  };
+  defineCard(
+    "solar-energy-insights-roof",
+    "Roof check",
+    "Whether every string is alive and keeps its voltage, and what to do about it if not.",
+    function (states, hass) {
+      const { C, sub, head, ws, waiting } = window.SolarDash.ui(
+        this,
+        hass,
+        states,
+      );
+      const cfg = this._config || {};
+      const read = ws("roof", "solar_energy_insights/roof", 300);
+      const r = read || (this.preview === true ? ROOF_EXAMPLE : null);
+      if (!r)
+        return cfg.only_trouble
+          ? null
+          : head("mdi:solar-panel", "Roof check") +
+              waiting("roof", "the roof's readings");
+      const { alerts, strings } = r;
+      if (cfg.only_trouble && !alerts.length && this.preview !== true)
+        return null;
+      if (!strings.length)
+        return (
+          head("mdi:solar-panel", "Roof check") +
+          sub("Set each string's power in the integration's settings.")
+        );
+      const day = (iso) =>
+        new Date(iso).toLocaleDateString("en-GB", {
+          day: "numeric",
+          month: "short",
+        });
+      const trouble = alerts
+        .map(
+          (a) =>
+            `<div style="white-space:normal;line-height:1.45;margin-bottom:16px">
+      <div style="display:flex;gap:8px;align-items:flex-start;font-size:16px;font-weight:600;color:${
+        C.text
+      }"><ha-icon icon="mdi:alert" style="--mdc-icon-size:20px;flex:none;color:${
+        C.heavy
+      }"></ha-icon>${esc(a.title)}</div>
+      <div style="font-size:14px;color:${C.muted};margin-top:4px">${esc(
+        a.message,
+      )}</div>
+      <div style="font-size:14px;color:${C.text};margin-top:6px">${esc(
+        a.action,
+      )}</div>${
+        a.since
+          ? `<div style="font-size:12px;color:${
+              C.faint
+            };margin-top:4px">Since ${day(a.since)}</div>`
+          : ""
+      }</div>`,
+        )
+        .join("");
+      const LIFE = {
+        working: ["Working", C.ok],
+        resting: ["Too dark to tell", C.muted],
+        covered: ["Covered", C.heavy],
+        dead: ["No voltage", C.bad],
+      };
+      // How far off its usual each string is, on a scale that ends at twice
+      // what counts as lost.
+      const LOST = 2;
+      const scale = (off) => {
+        const at =
+          50 + (Math.max(-2 * LOST, Math.min(2 * LOST, off)) / LOST) * 25;
+        return `<div style="position:relative;height:6px;border-radius:3px;background:${
+          C.track
+        }"><div style="position:absolute;left:25%;right:25%;top:0;bottom:0;border-radius:3px;background:${
+          C.ok
+        };opacity:.25"></div><div style="position:absolute;left:${at.toFixed(
+          1,
+        )}%;top:-3px;width:4px;height:12px;margin-left:-2px;border-radius:2px;background:${
+          Math.abs(off) < LOST ? C.ok : C.heavy
+        }"></div></div>`;
+      };
+      const rows =
+        cfg.strings === false
+          ? ""
+          : strings
+              .map((s) => {
+                const d = s.drift;
+                const off = d ? d.off_pct : null;
+                const [life, tone] = LIFE[s.life] || LIFE.resting;
+                // Over its usual by that much, it is its twin that lost some.
+                const twin = off !== null && off >= LOST;
+                const dot = twin ? 0 : off;
+                const volts =
+                  off === null
+                    ? "No string like it to compare"
+                    : twin
+                      ? `${Math.round(
+                          d.volts,
+                        )} V. The string like it dropped, not this one`
+                      : Math.abs(off) < 0.05
+                        ? `${Math.round(d.volts)} V, as usual`
+                        : `${Math.round(d.volts)} V, ${Math.abs(off).toFixed(
+                            1,
+                          )} % ${off < 0 ? "under" : "over"} its usual`;
+                return `<div style="padding:10px 0;border-top:1px solid ${
+                  C.track
+                }"><div style="display:flex;justify-content:space-between;gap:12px;font-size:14px"><span style="color:${
+                  C.text
+                }">${esc(
+                  s.name,
+                )}</span><span style="color:${tone}">${life}</span></div>
+        <div style="font-size:13px;color:${C.muted};margin:2px 0 ${
+          off === null ? 0 : 8
+        }px;white-space:normal">${volts}</div>${
+          off === null ? "" : scale(dot)
+        }</div>`;
+              })
+              .join("");
+      const state = alerts.length
+        ? `<span style="color:${C.heavy}">${
+            alerts.length === 1
+              ? "1 thing to do"
+              : `${alerts.length} things to do`
+          }</span>`
+        : `<span style="color:${C.ok}">All well</span>`;
+      return head("mdi:solar-panel", "Roof check", state) + trouble + rows;
+    },
+    FORMS.roof,
   );
 
   defineCard(
@@ -8511,10 +8651,7 @@
           );
           if (!hit) return;
           if (ev.preventDefault) ev.preventDefault();
-          window.history.pushState(null, "", pageUrl(hit.dataset.page));
-          window.dispatchEvent(
-            new CustomEvent("location-changed", { detail: { replace: false } }),
-          );
+          goTo(pageUrl(hit.dataset.page));
         });
       }
       const pill = (p) => {
