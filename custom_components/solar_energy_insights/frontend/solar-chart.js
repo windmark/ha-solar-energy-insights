@@ -2500,7 +2500,8 @@ return "Round trip " + Math.round(d / c * 100) + " % (discharged ÷ charged)"
       const c = this._config;
       const H = this._height();
       this._paintHead();
-      const W = this._width || this._plotEl.clientWidth || 0;
+      // As wide as it is now: the last measure can be from a layout still settling
+      const W = this._plotEl.clientWidth || this._width || 0;
       if (!W) return;
       // Loading what isn't on screen yet: a ring in the corner, not over the lines
       const spin =
@@ -3464,7 +3465,8 @@ return "Round trip " + Math.round(d / c * 100) + " % (discharged ÷ charged)"
           : `<span>Self-sufficient <b>${pct(
               F.autarky,
             )}</b></span><span>Solar kept <b>${pct(F.selfUse)}</b></span>`;
-      const W = this._width || this._plotEl.clientWidth || 0;
+      // As wide as it is now: the last measure can be from a layout still settling
+      const W = this._plotEl.clientWidth || this._width || 0;
       if (!W) return;
       const H = Math.max(140, +c.height || 220);
       const layout = c.layout === "sides" ? "sides" : "through";
