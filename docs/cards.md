@@ -509,7 +509,14 @@ only_trouble: false
 
 A week, a month or a year told in a few slides, one thing on each: how much sun,
 the best and the darkest day, what it was worth, how good the forecast was, one
-tip. A slide with nothing to say is left out. Next, Back or a swipe goes through
+tip. A slide with nothing to say is left out.
+
+With each string's power and voltage set, it also tells of shade by hour and
+month, power past the panels' rating at a cloud's edge, and what the heat took.
+**Worth a look** holds the time against your own usual and names what drifted:
+a string's voltage, what the battery gives back, the house's use at night, the
+inverter's heat and the forecast.
+Next, Back or a swipe goes through
 them, and earlier recaps wait under it, with this month and this year so far.
 Needs achievements switched on, which keep the days it is told from.
 
