@@ -26,6 +26,7 @@ from .memory import MemoryStore
 from .repairs import check_appliances, check_reserve
 from .services import async_setup_services
 from .settings import SETTINGS
+from .signals import Signals
 from .websocket import async_setup_websocket
 
 PLATFORMS = (
@@ -50,6 +51,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: InsightsConfigEntry) -> 
     _fill_discovered(hass, entry)
     coordinator = InsightsCoordinator(hass, entry)
     await coordinator.memory.async_load()
+    await coordinator.signals.async_load()
     await coordinator.async_remember_from_recorder()
     await coordinator.async_seen_limits_from_recorder()
     await coordinator.async_steady_from_recorder()
@@ -124,6 +126,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: InsightsConfigEntry) ->
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
         await entry.runtime_data.memory.async_save()
+        await entry.runtime_data.signals.async_save()
     return unloaded
 
 
@@ -131,6 +134,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: InsightsConfigEntry) ->
     """Leave nothing behind: the memory, each string's backfill record, and
     the repairs raised (there is only ever one entry)."""
     await MemoryStore(hass, entry.entry_id).async_remove()
+    await Signals(hass, entry).async_remove()
     for n in STRINGS:
         await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.pv{n}_energy").async_remove()
     for domain, issue in list(ir.async_get(hass).issues):

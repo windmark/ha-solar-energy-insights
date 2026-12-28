@@ -239,3 +239,39 @@ def test_an_evening_is_replayed_knowing_what_had_run_that_day() -> None:
     assert knowing.predicted_spare_kwh == pytest.approx(
         blind.predicted_spare_kwh + 1.2, abs=0.2
     )
+
+
+def test_a_night_is_judged_by_the_reserve_it_had() -> None:
+    """The reserve was 30 % that week and is 5 % today: nights that stopped at
+    30 % ran short, and don't count as calls that went wrong."""
+    use = use_for(40)
+    raised = [
+        Evening(
+            DAY - timedelta(days=n),
+            30.0,
+            at(DAY - timedelta(days=n - 1), 7),
+            30.0,
+            floor,
+        )
+        for n, floor in ((3, None), (2, 30.0), (1, 30.0))
+    ]
+
+    unknown, *known = score(use, TZ, raised, BATTERY, 14).nights
+
+    assert unknown.actual_lasts
+    assert unknown.actual_spare_kwh > 2
+    assert [n.actual_lasts for n in known] == [False, False]
+    assert [n.predicted_lasts for n in known] == [False, False]
+    assert [n.actual_spare_kwh for n in known] == [0.0, 0.0]
+
+
+def test_levels_are_cleaned_by_the_reserve_of_their_hour() -> None:
+    t = datetime(2026, 11, 20, 3, tzinfo=UTC)
+    later = t + timedelta(hours=1)
+
+    cleaned, corrected = clean_lows(
+        {t: (2.0, 3.0), later: (2.0, 3.0)}, floor_pct=10.0, floors={t: 0.0}
+    )
+
+    assert cleaned == {t: 2.0, later: 10.0}
+    assert corrected == 1

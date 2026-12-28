@@ -7,8 +7,8 @@ restart: the house's hourly use over the last nights, re-read once an hour.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
-from datetime import datetime, timedelta
+from collections.abc import Iterable, Mapping
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from homeassistant.components.recorder import get_instance
@@ -62,6 +62,7 @@ from .core.backtest import (
     Evening,
     calibrate,
     clean_lows,
+    floor_between,
 )
 from .core.battery import Rate
 from .core.changes import Answers, Change
@@ -81,6 +82,7 @@ from .core.snapshot import to_snapshot
 from .forecast_checkpoints import Checkpoints
 from .memory import MemoryStore
 from .scenario_lab import ScenarioLab
+from .signals import Signals
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -127,6 +129,7 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         self.achievements = Achievements(self)
         self.checkpoints = Checkpoints(self)
         self.scenario_lab = ScenarioLab(self)
+        self.signals = Signals(hass, entry)
         # For an exact replay in diagnostics.
         self.last_inputs: PlanInputs | None = None
         # Readings taken from memory because the battery reports none right now.
@@ -140,6 +143,8 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         self.held_pct: float | None = None
         self.soc_steady: tuple[float, datetime] | None = None
         self.soc_awake_pct: float | None = None
+        self.charging_kw: float | None = None
+        self._charge_seen: list[tuple[datetime, float]] = []
         # Solar curtailed at the feed-in cap today; None without a cap or the
         # power readings it needs.
         self.curtailed: Curtailed | None = None
@@ -224,6 +229,7 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
     async def _async_read_history(self, now: datetime, hour: datetime) -> None:
         house = self.config_entry.data[CONF_HOUSE_ENERGY]
         soc = self.config_entry.data[CONF_BATTERY_SOC]
+        reserve = self.config_entry.data.get(CONF_BATTERY_RESERVE)
         start = hour - timedelta(days=self.nights + BACKTEST_EVENINGS + 2)
         energies = set(appliance_energies(self.config_entry))
         rows = await get_instance(self.hass).async_add_executor_job(
@@ -231,7 +237,7 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
             self.hass,
             start,
             hour,
-            {house, soc} | energies,
+            {house, soc} | energies | ({reserve} if reserve else set()),
             "hour",
             {"energy": UnitOfEnergy.KILO_WATT_HOUR},
             {"change", "state", "min", "mean", "max"},
@@ -288,7 +294,8 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
             dt_util.utc_from_timestamp(row["start"]): (row.get("min"), row.get("mean"))
             for row in rows.get(soc, [])
         }
-        await self._async_calibrate(soc_hours, now)
+        floors = self.floors_from(rows.get(reserve or "", []))
+        await self._async_calibrate(soc_hours, floors, now)
         await self._async_score_live(rows, soc, now)
         try:
             await self.achievements.async_update()
@@ -299,7 +306,24 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         except Exception:
             _LOGGER.exception("Could not judge the forecast checkpoints")
 
-    def _evenings(self, lows: dict[datetime, float], now: datetime) -> list[Evening]:
+    def night_floor(
+        self, day: date, floors: Mapping[datetime, float], sunrise: datetime
+    ) -> float | None:
+        """The battery's floor the night of *day*: from the recorder, else as
+        kept with that night's answer."""
+        start = datetime.combine(day, EVENING, self.tz)
+        floor = floor_between(floors, start, sunrise)
+        if floor is None:
+            kept = self.memory.memory.nights.get(day.isoformat()) or {}
+            floor = kept.get("reserve_pct")
+        return floor
+
+    def _evenings(
+        self,
+        lows: dict[datetime, float],
+        floors: Mapping[datetime, float],
+        now: datetime,
+    ) -> list[Evening]:
         """What the battery did on recent nights, from its hourly lowest level."""
         out = []
         today = dt_util.as_local(now).date()
@@ -316,12 +340,14 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
             night = [low for t, low in lows.items() if start <= t < sunrise]
             if before is None or not night:
                 continue
-            out.append(Evening(day, before, sunrise, min(night)))
+            floor = self.night_floor(day, floors, sunrise)
+            out.append(Evening(day, before, sunrise, min(night), floor))
         return out
 
     async def _async_calibrate(
         self,
         soc_hours: dict[datetime, tuple[float | None, float | None]],
+        floors: Mapping[datetime, float],
         now: datetime,
     ) -> None:
         """Learn from recent evenings: the hidden load and the heavy night."""
@@ -329,8 +355,8 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
             battery = self.battery(as_reported=True)
         except UpdateFailed:
             return
-        lows, self.corrected_readings = clean_lows(soc_hours, battery.floor_pct)
-        self.evenings = self._evenings(lows, now)
+        lows, self.corrected_readings = clean_lows(soc_hours, battery.floor_pct, floors)
+        self.evenings = self._evenings(lows, floors, now)
         # A few thousand short simulations: off the event loop.
         self.calibration = await self.hass.async_add_executor_job(
             calibrate,
@@ -348,6 +374,11 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         await self.async_load_use()
         previous: Plan | None = self.data
         self._observe_sky()
+        self.note_charging(dt_util.utcnow())
+        try:
+            self.signals.observe(self.raw_forecast())
+        except Exception:
+            _LOGGER.exception("Could not record the signals on trial")
         self.last_inputs = self.inputs()
         result = plan(self.last_inputs)
         self._remember(result)

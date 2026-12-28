@@ -38,6 +38,7 @@ async def async_get_config_entry_diagnostics(
         "array": _array(coordinator),
         # The level the battery is held at, giving nothing; None while it is not.
         "battery_held_pct": coordinator.held_pct,
+        "battery_charging_kw": coordinator.charging_kw,
         "battery_remembered": {
             key: coordinator.memory.memory.battery.get(key)
             for key in sorted(coordinator.remembered)
@@ -53,6 +54,8 @@ async def async_get_config_entry_diagnostics(
             "mornings": len(coordinator.memory.memory.forecasts),
             "night_answers": len(coordinator.memory.memory.nights),
         },
+        # The signals on trial, and how much of each is recorded.
+        "signals": coordinator.signals.summary(),
         "live": live_dict(coordinator.live_nights, coordinator.live_full),
         "weather_correction": coordinator.sky.as_dict(),
         "price_source": coordinator.price_source,

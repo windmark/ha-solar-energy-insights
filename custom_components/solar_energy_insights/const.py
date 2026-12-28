@@ -60,6 +60,8 @@ CONF_INVERTER: Final = "inverter"
 CONF_USE_SOLCAST: Final = "use_solcast"
 # For a heat pump in the scenario lab: the hour's outdoor temperature.
 CONF_OUTDOOR_TEMPERATURE: Final = "outdoor_temperature"
+# Entities that might explain what the estimate misses, recorded to find out.
+CONF_SIGNALS: Final = "signals"
 # The most the grid takes: export above it is curtailed.
 CONF_FEED_IN_CAP: Final = "feed_in_cap"
 # For when Solcast's sites don't say the array's size.

@@ -42,6 +42,7 @@ For a patch or major release instead, set `version` in `manifest.json` to it in 
   - `live.py`: scores the plan's own saved answers;
   - and more beside them: the summary's wording, appliances, checkpoints, the scenario lab and the achievements.
 - `memory.py`: the small store for what the recorder can't give back.
+- `signals.py`: records the signals on trial and each update of today's forecast.
 - `coordinator.py`: reads the states, re-reads the house's hourly use from the recorder once an hour, and recomputes the plan when the battery or the forecast changes.
 - On top: the entities, the `simulate` action, the WebSocket command and the config flow.
 

@@ -98,6 +98,24 @@ def test_november_afternoon_with_charging_over() -> None:
     assert row(s, "Surplus").main == "No surplus left today"
 
 
+def test_a_charging_battery_is_never_said_to_be_done() -> None:
+    """28 Dec, 13:13: more sun and less use than expected, so the plan's peak was
+    where the battery already was while it charged at 0.6 kW."""
+    now = facts(13, 13, soc=28.0, peak=28, peak_cloudy=28, sunset_pct=16)
+
+    charging = summarize(replace(now, charging_kw=0.6))
+
+    assert row(charging, "Battery").main == "Charging now"
+    assert row(charging, "Battery").detail == (
+        "28% now",
+        "little more expected today",
+    )
+    assert row(charging, "Heavy loads").main == "No spare sun today"
+    for idle in (0.0, None):
+        s = summarize(replace(now, charging_kw=idle))
+        assert row(s, "Battery").main == "No more charging today"
+
+
 def test_the_heavy_loads_spare_sun_is_counted_like_the_surplus() -> None:
     """The window's spare sun is what's left once the battery is full, the same
     as the surplus, so the two rows add up."""

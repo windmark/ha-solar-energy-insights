@@ -18,6 +18,7 @@ from homeassistant.util import dt as dt_util
 from .const import (
     BACKFILL_DAYS,
     CONF_ACHIEVEMENTS,
+    CONF_BATTERY_RESERVE,
     CONF_BATTERY_SOC,
     CONF_GRID_EXPORT_ENERGY,
     CONF_GRID_IMPORT_ENERGY,
@@ -122,7 +123,7 @@ class Achievements:
 
     async def _series(
         self, start: datetime, end: datetime
-    ) -> tuple[Series, dict[datetime, float]]:
+    ) -> tuple[Series, dict[datetime, float], dict[datetime, float]]:
         tz = self.c.tz
         energy = {
             key: self._entity(key)
@@ -135,7 +136,8 @@ class Achievements:
         }
         soc = self._entity(CONF_BATTERY_SOC)
         power = self._entity(CONF_SOLAR_POWER)
-        ids = {e for e in (*energy.values(), soc, power) if e}
+        reserve = self._entity(CONF_BATTERY_RESERVE)
+        ids = {e for e in (*energy.values(), soc, power, reserve) if e}
         recorder = get_instance(self.c.hass)
         rows = await recorder.async_add_executor_job(
             statistics_during_period,
@@ -169,13 +171,14 @@ class Achievements:
                 if (v := r.get(name)) is not None
             }
 
-        floor = self.c.battery(as_reported=True).floor_pct
+        floors = self.c.floors_from(rows.get(reserve or "", []))
         lows, _ = clean_lows(
             {
                 dt_util.utc_from_timestamp(r["start"]): (r.get("min"), r.get("mean"))
                 for r in rows.get(soc or "", [])
             },
-            floor,
+            self.c.battery(as_reported=True).floor_pct,
+            floors,
         )
         fine_rows = await recorder.async_add_executor_job(
             statistics_during_period,
@@ -201,8 +204,9 @@ class Achievements:
             soc_min=hourly_means(lows, tz) or None,
             solar_peak=hourly_means(field(power, "max"), tz) or None,
             soc_fine=fine or None,
+            floor=hourly_means(floors, tz) or None,
         )
-        return series, lows
+        return series, lows, floors
 
     def _sunrise_hour(self, day: date) -> int | None:
         """The first local hour starting at or after sunrise: from it, the
@@ -216,7 +220,9 @@ class Achievements:
         late = local.minute or local.second or local.microsecond
         return local.hour + (1 if late else 0)
 
-    def _evening(self, day: date, lows: dict[datetime, float]) -> Evening | None:
+    def _evening(
+        self, day: date, lows: dict[datetime, float], floors: dict[datetime, float]
+    ) -> Evening | None:
         tz = self.c.tz
         start = datetime.combine(day, EVENING, tz)
         sunrise = get_astral_event_date(self.c.hass, "sunrise", day + timedelta(days=1))
@@ -226,7 +232,8 @@ class Achievements:
         night = [v for t, v in lows.items() if start <= t < sunrise]
         if before is None or not night:
             return None
-        return Evening(day, before, sunrise, min(night))
+        floor = self.c.night_floor(day, floors, sunrise)
+        return Evening(day, before, sunrise, min(night), floor)
 
     def _night_ended(self, today: date, now: datetime) -> bool:
         """Once, after this morning's sunrise, if yesterday's facts were built
@@ -312,12 +319,16 @@ class Achievements:
             # the last few days are built again.
             start_day = min(build_from, today - timedelta(days=SPIKE_DAYS))
             start = datetime.combine(start_day, datetime.min.time(), self.c.tz)
-            series, lows = await self._series(start, now)
+            series, lows, floors = await self._series(start, now)
             self.spike_share, self.spike_hours = learn_spike_share(
-                series.imported, series.house, series.soc_min, battery.floor_pct
+                series.imported,
+                series.house,
+                series.soc_min,
+                battery.floor_pct,
+                series.floor,
             )
             self.trickle_kwh, _ = learn_trickle(
-                series.imported, series.soc_min, battery.floor_pct
+                series.imported, series.soc_min, battery.floor_pct, series.floor
             )
             day = build_from
             while day < today:
@@ -328,7 +339,7 @@ class Achievements:
                     ceiling_pct=battery.ceiling_pct,
                     floor_pct=battery.floor_pct,
                     capacity_kwh=battery.capacity_kwh,
-                    evening=self._evening(day, lows),
+                    evening=self._evening(day, lows, floors),
                     **self._remembered(day),
                     spike_share=self.spike_share,
                     trickle_kwh=self.trickle_kwh,
@@ -341,7 +352,7 @@ class Achievements:
             self.c.memory.async_save_later()
         else:
             start = datetime.combine(today, datetime.min.time(), self.c.tz)
-            series, _ = await self._series(start, now)
+            series, _, _ = await self._series(start, now)
         self.live = build(
             today,
             self.c.tz,

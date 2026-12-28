@@ -284,6 +284,9 @@ async def dashboard_config(c: InsightsCoordinator) -> dict[str, Any]:
     ]
     return {
         "entities": entities,
+        # The battery's size as the plan has it: the capacity it reports is
+        # smaller while one of its modules sleeps.
+        "battery_kwh": c.last_inputs.battery.capacity_kwh if c.last_inputs else None,
         # Daily counters, read live by the Today's energy card.
         "today": {
             "solar": setting.get(CONF_SOLAR_TODAY),

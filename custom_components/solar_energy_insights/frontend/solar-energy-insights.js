@@ -5293,9 +5293,9 @@
       ];
 
       // The footer: the battery's facts
-      const capKwh = E.battery_capacity
-        ? scaled(states, E.battery_capacity)
-        : null;
+      const capKwh =
+        cfg.battery_kwh ||
+        (E.battery_capacity ? scaled(states, E.battery_capacity) : null);
       const mods = (cfg.battery_modules || [])
         .map((id) => parseFloat(states[id]?.state))
         .filter(Number.isFinite);
@@ -6603,9 +6603,9 @@
           : v >= 100
             ? String(Math.round(v))
             : v.toFixed(1);
-      const cap = E.battery_capacity
-        ? scaled(states, E.battery_capacity) || 0
-        : 0;
+      const cap =
+        S.battery_kwh ||
+        (E.battery_capacity ? scaled(states, E.battery_capacity) || 0 : 0);
       const has = (k) =>
         M[k] && M[k].n && (M[k].bc || 0) + (M[k].bd || 0) > 0.5;
       const first = keys.find(has);

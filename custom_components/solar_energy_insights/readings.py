@@ -4,8 +4,9 @@ for when the battery is switched off; the array and the forecast."""
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, tzinfo
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.history import (
@@ -28,6 +29,8 @@ from .array import array_of
 from .const import (
     CONF_ARRAY_KWP,
     CONF_BATTERY_CAPACITY,
+    CONF_BATTERY_CHARGED_ENERGY,
+    CONF_BATTERY_DISCHARGED_ENERGY,
     CONF_BATTERY_RESERVE,
     CONF_BATTERY_SOC,
     CONF_CHARGE_LIMIT,
@@ -70,6 +73,16 @@ SLEEPING_READING_PCT = 0.5
 ASLEEP_WITHIN_PCT = 2.0
 # The hour in progress counts towards "today so far" once this much of it is seen.
 MIN_PARTIAL_HOUR = timedelta(minutes=15)
+# A battery module that sleeps drops out of the capacity the battery reports, for
+# a night at a time. A capacity this much lower is believed once it has stayed so
+# for this long: then a module is really gone.
+CAPACITY_DROP = 0.9
+CAPACITY_DROP_BELIEVED = timedelta(days=3)
+# Whether the battery charges, from its counters: over about this long, at least
+# this much.
+CHARGING_OVER = timedelta(minutes=8)
+CHARGING_SEEN = timedelta(minutes=30)
+CHARGING_FROM_KW = 0.1
 # A charge limit lowered for part of the day, such as by an automation keeping
 # room for midday, is not what the battery is meant to reach by sunset: the plan
 # uses the highest the limit has been over this long.
@@ -112,6 +125,11 @@ class ReadingsMixin:
     soc_steady: tuple[float, datetime] | None
     # The battery's last level above zero; None while not known.
     soc_awake_pct: float | None
+    # What the battery charges at now, by its counters; 0 while it doesn't, None
+    # while not known.
+    charging_kw: float | None
+    # The counters' net over the last minutes: (when, kWh).
+    _charge_seen: list[tuple[datetime, float]]
 
     @property
     def tz(self) -> tzinfo:
@@ -133,10 +151,66 @@ class ReadingsMixin:
         return self._option(CONF_SOLAR_FROM, DEFAULT_SOLAR_FROM_KW)
 
     def _capacity(self) -> float | None:
+        """The battery's size: what it reports, but not the smaller size it
+        reports while one of its modules sleeps."""
         value = energy_kwh(self._state(CONF_BATTERY_CAPACITY))
-        if value is not None and value > 0:
-            return self._keep_reading("capacity_kwh", value)
-        return self._kept_reading("capacity_kwh")
+        readings = self.memory.memory.battery
+        if value is None or value <= 0:
+            return self._kept_reading("capacity_kwh")
+        kept = readings.get("capacity_kwh")
+        if kept is not None and value < kept * CAPACITY_DROP:
+            now = dt_util.utcnow().timestamp()
+            since = readings.get("capacity_low_since")
+            if since is None:
+                readings["capacity_low_since"] = since = now
+                self.memory.async_save_later()
+            if now - since < CAPACITY_DROP_BELIEVED.total_seconds():
+                return kept
+        if readings.pop("capacity_low_since", None) is not None:
+            self.memory.async_save_later()
+        return self._keep_reading("capacity_kwh", value)
+
+    def reported_floor_pct(self) -> float | None:
+        """The reserve the battery reports now, or the lowest level set if that
+        is higher; None without a reading."""
+        reserve = _number(self._state(CONF_BATTERY_RESERVE))
+        return None if reserve is None else self.floor_of(reserve)
+
+    def floor_of(self, reserve_pct: float) -> float:
+        lowest = self._option(CONF_MIN_RESERVE, DEFAULT_MIN_RESERVE_PCT)
+        return max(reserve_pct, lowest)
+
+    def floors_from(self, rows: Iterable[Mapping[str, Any]]) -> dict[datetime, float]:
+        """The battery's floor each past hour, from its reserve's statistics."""
+        return {
+            dt_util.utc_from_timestamp(row["start"]): self.floor_of(mean)
+            for row in rows
+            if (mean := row.get("mean")) is not None
+        }
+
+    def note_charging(self, now: datetime) -> None:
+        """Whether the battery is charging, by what its counters gained over
+        the last minutes: a reading, not part of the plan."""
+        charged, discharged = (
+            energy_kwh(self.hass.states.get(entity_id)) if entity_id else None
+            for entity_id in (
+                self.config_entry.options.get(CONF_BATTERY_CHARGED_ENERGY),
+                self.config_entry.options.get(CONF_BATTERY_DISCHARGED_ENERGY),
+            )
+        )
+        if charged is None:
+            self._charge_seen, self.charging_kw = [], None
+            return
+        net = charged - (discharged or 0.0)
+        seen = [s for s in self._charge_seen if now - s[0] <= CHARGING_SEEN]
+        self._charge_seen = [*seen, (now, net)]
+        before = [s for s in seen if now - s[0] >= CHARGING_OVER]
+        if not before:
+            self.charging_kw = None
+            return
+        at, had = before[-1]
+        kw = (net - had) / ((now - at).total_seconds() / 3600)
+        self.charging_kw = round(kw, 2) if kw >= CHARGING_FROM_KW else 0.0
 
     def _keep_reading(self, key: str, value: float) -> float:
         """Keep a good reading, so it outlives the battery switching off."""
@@ -171,13 +245,16 @@ class ReadingsMixin:
             states = await get_instance(self.hass).async_add_executor_job(
                 get_last_state_changes, self.hass, 50, entity_id
             )
-            for state in reversed(states.get(entity_id, [])):
-                capacity = key == "capacity_kwh"
-                value = energy_kwh(state) if capacity else _number(state)
-                if value is None or value < 0 or (capacity and value == 0):
-                    continue
-                readings[key] = value
-                break
+            found = reversed(states.get(entity_id, []))
+            if key == "capacity_kwh":
+                # The largest: a smaller one is a battery with a sleeping module.
+                sizes = [energy_kwh(state) or 0.0 for state in found]
+                if (largest := max(sizes, default=0.0)) > 0:
+                    readings[key] = largest
+                continue
+            last = next((v for s in found if (v := _number(s)) is not None), None)
+            if last is not None and last >= 0:
+                readings[key] = last
 
     def _imported_kw(self) -> float | None:
         """The grid power now, positive while importing; None without a reading."""
