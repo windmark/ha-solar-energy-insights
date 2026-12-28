@@ -24,6 +24,7 @@ from .game import (
 )
 from .profile import Profile, season_of
 from .quests import AIMS, Quest, aim, quest_level
+from .totals import best_day, kept_kwh, nights
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,16 +67,10 @@ def _months(
     keys = sorted({f.day.strftime("%Y-%m") for f in facts})
     for key in keys:
         days = [f for f in facts if f.day.strftime("%Y-%m") == key]
-        solar = [f for f in days if f.solar_kwh is not None]
-        best = max(solar, key=lambda f: f.solar_kwh or 0) if solar else None
-        kept = [
-            (f.solar_kwh or 0) - (f.export_kwh or 0)
-            for f in days
-            if f.solar_kwh is not None and f.export_kwh is not None
-        ]
+        best = best_day(days)
+        lasted, known = nights(days)
         exported = [f.export_kwh for f in days if f.export_kwh is not None]
         ss = [s for f in days if (s := f.self_sufficiency) is not None]
-        nights = [f.night_lasted for f in days if f.night_lasted is not None]
         out.append(
             Month(
                 month=key,
@@ -83,11 +78,11 @@ def _months(
                 score=round(sum(scores[f.day] for f in days) / len(days), 1),
                 best_day=best.day if best else None,
                 best_day_kwh=best.solar_kwh if best else None,
-                kept_kwh=round(sum(kept), 1) if kept else None,
+                kept_kwh=kept_kwh(days),
                 export_kwh=round(sum(exported), 1) if exported else None,
                 self_sufficiency=round(sum(ss) / len(ss), 3) if ss else None,
-                nights_lasted=sum(nights),
-                nights=len(nights),
+                nights_lasted=lasted,
+                nights=known,
                 badges=tuple(
                     b.badge.id
                     for b in badges

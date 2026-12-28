@@ -212,12 +212,14 @@
         "data": {
           "achievements": "Achievements",
           "lookback": "Show changes for",
-          "outdoor_temperature": "Outdoor temperature (optional)"
+          "outdoor_temperature": "Outdoor temperature (optional)",
+          "inverter_temperature": "Inverter temperature (optional)"
         },
         "data_description": {
           "achievements": "Score, levels, streaks, records, badges and quests, earned from your history. The first start replays the history the recorder holds.",
           "lookback": "How long a changed answer (tonight's outlook, the grid time, when the battery is full) shows what it was before and why: from 30 minutes to 2 hours.",
-          "outdoor_temperature": "A thermometer with statistics. With it, the scenario action can add a heat pump to your last year: the heat each hour would have needed at the temperature outside."
+          "outdoor_temperature": "A thermometer with statistics. With it, the scenario action can add a heat pump to your last year: the heat each hour would have needed at the temperature outside.",
+          "inverter_temperature": "How hot the inverter gets. A recap mentions it when it ran hot."
         }
       },
       "counters": {
