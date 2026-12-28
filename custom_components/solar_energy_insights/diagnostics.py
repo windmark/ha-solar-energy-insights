@@ -54,6 +54,8 @@ async def async_get_config_entry_diagnostics(
             "mornings": len(coordinator.memory.memory.forecasts),
             "night_answers": len(coordinator.memory.memory.nights),
         },
+        # The signals on trial, and how much of each is recorded.
+        "signals": coordinator.signals.summary(),
         "live": live_dict(coordinator.live_nights, coordinator.live_full),
         "weather_correction": coordinator.sky.as_dict(),
         "price_source": coordinator.price_source,

@@ -132,14 +132,16 @@
           "solcast_polled": "Solcast last polled",
           "solcast_days": "Solcast forecast, day 3 onwards",
           "solar_from_kw": "Sun worth starting things on",
-          "feed_in_cap": "Feed-in cap (optional)"
+          "feed_in_cap": "Feed-in cap (optional)",
+          "signals": "Signals on trial (optional)"
         },
         "data_description": {
           "solcast_sites": "Solcast's rooftop site sensors: the array's roofs, directions and size.",
           "solcast_polled": "When Solcast last fetched its forecast, so a forecast is judged by when it was made.",
           "solcast_days": "Solcast's forecasts for the day after tomorrow and later, in order: day 3 first.",
           "solar_from_kw": "The solar power the Solar now card and the power chart give the time of, such as \"1 kW of sun from ~09:35\".",
-          "feed_in_cap": "The most the grid takes, as power: above it the inverter curtails solar. For EF-PowerOcean-TcpModbus: Maximum feed-in Power. Adds what would be clipped until sunset and an estimate of what was curtailed today; the estimate needs the grid power and the solar power."
+          "feed_in_cap": "The most the grid takes, as power: above it the inverter curtails solar. For EF-PowerOcean-TcpModbus: Maximum feed-in Power. Adds what would be clipped until sunset and an estimate of what was curtailed today; the estimate needs the grid power and the solar power.",
+          "signals": "Entities that might explain what the estimate misses, such as an appliance's remaining time or a light sensor. Who is home and your weather entities' cloud cover are on trial by themselves. Each is recorded once an hour; nothing uses them yet."
         }
       },
       "strings": {

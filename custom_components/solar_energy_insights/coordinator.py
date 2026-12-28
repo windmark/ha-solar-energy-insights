@@ -82,6 +82,7 @@ from .core.snapshot import to_snapshot
 from .forecast_checkpoints import Checkpoints
 from .memory import MemoryStore
 from .scenario_lab import ScenarioLab
+from .signals import Signals
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -128,6 +129,7 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         self.achievements = Achievements(self)
         self.checkpoints = Checkpoints(self)
         self.scenario_lab = ScenarioLab(self)
+        self.signals = Signals(hass, entry)
         # For an exact replay in diagnostics.
         self.last_inputs: PlanInputs | None = None
         # Readings taken from memory because the battery reports none right now.
@@ -373,6 +375,10 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         previous: Plan | None = self.data
         self._observe_sky()
         self.note_charging(dt_util.utcnow())
+        try:
+            self.signals.observe(self.raw_forecast())
+        except Exception:
+            _LOGGER.exception("Could not record the signals on trial")
         self.last_inputs = self.inputs()
         result = plan(self.last_inputs)
         self._remember(result)

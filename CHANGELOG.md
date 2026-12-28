@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- Signals on trial: who is home, your weather entities' cloud cover and the entities you choose
+  under Sun and forecast are recorded once an hour, with every update of today's forecast, to
+  find out whether they explain what the estimate misses.
+
 ### Fixed
 
 - Battery: says "Charging now" while the battery charges, instead of "No more charging today"

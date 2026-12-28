@@ -79,6 +79,7 @@ from .const import (
     CONF_ROUND_TRIP,
     CONF_RUN_HOURS,
     CONF_RUN_KWH,
+    CONF_SIGNALS,
     CONF_SOLAR_ENERGY,
     CONF_SOLAR_FROM,
     CONF_SOLAR_POWER,
@@ -243,6 +244,12 @@ OPTIONS_SCHEMA = vol.Schema(
         ),
         vol.Optional(CONF_FEED_IN_CAP): EntitySelector(
             EntitySelectorConfig(domain=["sensor", "number", "input_number"])
+        ),
+        vol.Optional(CONF_SIGNALS): EntitySelector(
+            EntitySelectorConfig(
+                domain=["sensor", "binary_sensor", "weather", "person", "zone"],
+                multiple=True,
+            )
         ),
         vol.Optional(CONF_ARRAY_KWP): _number(0.1, 1000, 0.01, "kWp"),
         vol.Required(CONF_NIGHTS, default=DEFAULT_NIGHTS): _number(3, 60, 1, "nights"),
@@ -537,6 +544,7 @@ PAGES: dict[str, tuple[str, ...]] = {
         CONF_SOLCAST_DAYS,
         CONF_SOLAR_FROM,
         CONF_FEED_IN_CAP,
+        CONF_SIGNALS,
     ),
     "strings": (CONF_ARRAY_KWP,),
     "features": (CONF_ACHIEVEMENTS, CONF_LOOKBACK, CONF_OUTDOOR_TEMPERATURE),
