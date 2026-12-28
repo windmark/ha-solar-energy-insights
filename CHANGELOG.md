@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.68.0] - 2026-12-28
+
 ### Added
 
 - Signals on trial: who is home, your weather entities' cloud cover and the entities you choose
