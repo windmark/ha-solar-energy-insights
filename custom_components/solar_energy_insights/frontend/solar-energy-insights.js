@@ -2676,6 +2676,9 @@
       };
     });
 
+  const moneySign = (hass) =>
+    ({ EUR: "€", GBP: "£", USD: "$" })[hass?.config?.currency] || "€";
+
   const untilSunrise = function (states, hass) {
     const el = this;
     const embedded = !!el.__embedded;
@@ -2746,6 +2749,43 @@
     const plan = ws("plan", "solar_energy_insights/plan", 60);
     if (!plan) return mark + title + waiting("plan", "the plan");
     if (!plan.night) return mark + title + sub("Waiting for a day of history.");
+    // Nothing left to use before the sun, whatever runs: one answer, no chart.
+    const spent = (o) =>
+      o &&
+      !o.lasts &&
+      o.reserve_at &&
+      new Date(o.reserve_at) - new Date(plan.at) < 300e3;
+    const away = attr(SDX.own("summary"), "battery_state");
+    const cut = away === "disconnected" || away === "switched off";
+    if (
+      new Date(plan.sunset) > new Date(plan.sunrise) &&
+      (cut || (spent(plan.night.typical) && spent(plan.night.heavy)))
+    ) {
+      const kwh = plan.night.typical?.grid_kwh,
+        cost = plan.costs?.night_grid;
+      const facts = [
+        !cut && kwh ? `~${kwh.toFixed(1)} kWh` : "",
+        !cut && cost ? `${moneySign(hass)}${(+cost).toFixed(2)}` : "",
+        cut
+          ? `battery ${away}`
+          : away === "asleep"
+            ? "battery asleep at its reserve"
+            : "battery at its reserve",
+        `sunrise ${hm(plan.sunrise)}`,
+      ].filter(Boolean);
+      el.__status = "On the grid";
+      return `${mark}${
+        embedded
+          ? ""
+          : `<div style="font-size:17px;color:${C.text};font-weight:500">Until sunrise</div>`
+      }<div style="font-size:15px;color:${
+        C.text
+      };margin-top:6px"><ha-icon icon="mdi:transmission-tower-import" style="--mdc-icon-size:18px;color:${
+        ENERGY_COLOURS.grid
+      };margin-right:6px"></ha-icon>On the grid until the sun</div>${sub(
+        facts.join(" · "),
+      )}`;
+    }
     const S = sims();
     const ROWS = [
       // As usual, and each appliance started now instead of when it usually
@@ -3478,6 +3518,39 @@
       const today = frozen("today"),
         tomorrow = frozen("tomorrow");
       const days = (S["06:00"] || {}).days || 0;
+      // The signals on trial: used once they beat luck, until then only watched
+      const trials = (t) => {
+        const all = [...(t?.sun || []), ...(t?.house || [])];
+        if (!all.length) return "";
+        const NEEDS = 30;
+        const used = [
+          ...new Set(all.filter((x) => x.used).map((x) => x.signal)),
+        ];
+        const waiting = new Set(
+          all.map((x) => x.signal).filter((x) => !used.includes(x)),
+        ).size;
+        const names = used.map((id) =>
+          esc(states[id]?.attributes?.friendly_name || id),
+        );
+        const most = Math.max(...all.map((x) => x.days || 0));
+        const judged = all.some((x) => typeof x.gain_pct === "number");
+        return sub(
+          [
+            used.length ? `It also uses ${names.join(", ")}.` : "",
+            waiting
+              ? `${waiting} ${used.length ? "more " : ""}signal${
+                  waiting === 1 ? "" : "s"
+                } on trial: ${
+                  judged
+                    ? "no better than luck yet."
+                    : `${most} of the ${NEEDS} days needed to judge them.`
+                }`
+              : "",
+          ]
+            .filter(Boolean)
+            .join(" "),
+        );
+      };
       // How following the last days' miss does against Solcast as it is
       const correction = () => {
         if ((this._config || {}).correction === false) return "";
@@ -3520,11 +3593,17 @@
           title +
           sub(
             active
-              ? `After grey days the morning forecast is lowered by the last two days’ miss. That cuts the miss by ${
+              ? `In the morning, the last two days’ miss lowers the forecast after grey days. That cuts the miss by ${
                   isNaN(gain) ? "–" : Math.round(gain)
                 } %: ${misses}.`
               : `Following the last two days doesn’t beat Solcast on your days: ${misses}.`,
-          )
+          ) +
+          (a.follows
+            ? sub(
+                `Through the day, it follows what the panels made in the last hours, by weights learned from ${a.estimate_days} days.`,
+              )
+            : "") +
+          trials(a.trials)
         );
       };
       return (
@@ -5306,14 +5385,17 @@
         ? scaled(states, E.battery_discharged)
         : null;
       const cTot = E.battery_charged ? scaled(states, E.battery_charged) : null;
+      // Asleep or disconnected, it reports zeros for what it can't measure.
+      const away = states[own("summary")]?.attributes?.battery_state;
       const batFacts = [
         capKwh ? `${capKwh.toFixed(1)} kWh` : "",
-        mods.length > 1
+        away || "",
+        !away && mods.length > 1
           ? `${mods.length} modules within ${Math.round(
               Math.max(...mods) - Math.min(...mods),
             )} %`
           : "",
-        Number.isFinite(temp) ? `${Math.round(temp)} °C` : "",
+        !away && Number.isFinite(temp) ? `${Math.round(temp)} °C` : "",
         capKwh && dTot ? `${Math.round(dTot / capKwh)} cycles` : "",
         cTot > 0 && dTot
           ? `${Math.round((dTot / cTot) * 100)} % round trip`
@@ -5953,6 +6035,8 @@
             s: new Date(p.period_start).getTime(),
             v: (p[FK] ?? p.pv_estimate) || 0,
           }));
+      const snapA = attr(own("morning_forecast"), "today") || {};
+      const snap = snapA.d === today ? snapA : {};
       let soFar = 0,
         toCome = 0;
       det.forEach((p) => {
@@ -5963,6 +6047,20 @@
           toCome += (p.v * 0.5 * (e - nowMs)) / 1800e3;
         } else toCome += p.v * 0.5;
       });
+      // Held against the 06:00 forecast where it is kept: what the forecast
+      // says of the hours gone by moves with the day.
+      const by6 = Array.isArray(snap.moh) && snap.mo > 0;
+      if (by6)
+        soFar = snap.moh.reduce(
+          (a, v, h) =>
+            a +
+            (v || 0) *
+              Math.max(
+                0,
+                Math.min(1, now.getHours() + now.getMinutes() / 60 - h),
+              ),
+          0,
+        );
       const pct = soFar > 0.3 ? (yieldT / soFar) * 100 : NaN;
       const pc = isNaN(pct)
         ? K.axis
@@ -5976,8 +6074,6 @@
         : ` · <span style="color:${pc}">${pct >= 100 ? "+" : ""}${Math.round(
             pct - 100,
           )} % so far</span>`;
-      const snapA = attr(own("morning_forecast"), "today") || {};
-      const snap = snapA.d === today ? snapA : {};
       const range = (name, solcast) =>
         parseFloat(
           (useSei ? SEI.attributes?.[name] : null) ??
@@ -5993,7 +6089,7 @@
         useSei && SEI.attributes?.reason && SEI.attributes.reason !== "none"
           ? `Solcast ${(parseFloat(SEI.attributes.solcast_kwh) || 0).toFixed(
               1,
-            )} · ${SEI.attributes.reason}`
+            )}${comeShow >= 0.1 ? ` · ${SEI.attributes.reason}` : ""}`
           : "";
       const fcSub = [
         snap.mo > 0 && Math.abs(fcShow - snap.mo) / snap.mo >= 0.05
@@ -6024,7 +6120,9 @@
             K.sub
           };margin-top:4px"><span style="color:${pc}">${
             pct >= 100 ? "+" : ""
-          }${Math.round(pct - 100)} %</span> against the forecast</div>`
+          }${Math.round(pct - 100)} %</span> ${
+            by6 ? "on the 06:00 forecast" : "against the forecast"
+          }</div>`
         : fcShow > 0
           ? `<div style="font-size:14px;color:${
               K.sub
@@ -7639,8 +7737,7 @@
       const now = Date.now();
       const at = (iso) => (iso ? new Date(iso).getTime() : null);
       const pctBar = (v) => Math.max(0, Math.min(100, Math.round(v || 0)));
-      const sym =
-        { EUR: "€", GBP: "£", USD: "$" }[hass?.config?.currency] || "€";
+      const sym = moneySign(hass);
       const hour = new Date().getHours();
       const tomorrow = phase !== "day" && hour >= 12;
       const daytime = phase === "day";

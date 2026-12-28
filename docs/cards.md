@@ -163,7 +163,9 @@ a heavy one: a tick and the kWh left above the reserve, or the time the grid
 takes over. A row for each appliance shows what starting it tonight would leave.
 Above them, each recent night as a line from tonight's battery, the typical and
 heavy one drawn out with what they keep, red where one reached the reserve, and
-sunset marked; under it, what a typical and a heavy night need.
+sunset marked; under it, what a typical and a heavy night need. Once the battery
+is at its reserve for the night, or is disconnected, one line takes their place:
+what the grid gives until sunrise, and what it costs.
 
 **In the card editor**
 
@@ -276,7 +278,8 @@ that look like appliances are suggested when you add one, and under
 Solcast's forecast is frozen at 18:00, 21:00, 06:00 and 12:00 and scored against
 what came: how far off it usually is at each, which way it leans, and how often
 the day stayed inside its range. Under them, what the integration learned about
-Solcast on your roof, hour by hour, and whether that correction is in use.
+Solcast on your roof, hour by hour, whether that correction is in use, and how
+the signals on trial are doing.
 
 **In the card editor**
 

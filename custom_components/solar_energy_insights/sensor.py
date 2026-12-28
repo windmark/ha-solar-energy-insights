@@ -346,6 +346,11 @@ STATUS: tuple[InsightsStatusDescription, ...] = (
             "days": c.sky.today.days,
             "raw_error_kwh": _r(c.sky.today.raw_error_kwh),
             "corrected_error_kwh": _r(c.sky.today.corrected_error_kwh),
+            # The estimate that follows the day itself, and the days it learned
+            # from: the panels' last hours and the house's use.
+            "follows": c.sky.learned is not None and c.sky.learned.sun_ready,
+            "estimate_days": 0 if c.sky.learned is None else c.sky.learned.sun_days,
+            "trials": c.signals.trials(),
             "signals_in_use": sorted(
                 {
                     t["signal"]
@@ -583,7 +588,7 @@ class InsightsSensor(InsightsEntity, SensorEntity):
 
 
 class InsightsStatusSensor(InsightsEntity, SensorEntity):
-    _unrecorded_attributes = frozenset({"half_hours"})
+    _unrecorded_attributes = frozenset({"half_hours", "trials"})
 
     entity_description: InsightsStatusDescription
 
@@ -808,7 +813,7 @@ class SummarySensor(InsightsEntity, SensorEntity):
 
     # Display-only and changing with every update: not worth recording.
     _unrecorded_attributes = frozenset(
-        {"rows", "home", "time", "soc", "asleep", "ring"}
+        {"rows", "home", "time", "soc", "asleep", "battery_state", "ring"}
     )
 
     @property

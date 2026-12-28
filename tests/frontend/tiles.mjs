@@ -427,6 +427,22 @@ check(
     ft.includes("2 modules within 3 %") && ft.includes("24 °C"),
     ft,
   );
+  // Asleep, the inverter reports zeros for what it can't measure
+  const SUMMARY = "sensor.solar_energy_insights_summary";
+  const before = states[SUMMARY];
+  states[SUMMARY] = st("evening", { battery_state: "asleep" });
+  full.hass = { ...hass };
+  await settle();
+  const asleep = text(html(full));
+  check(
+    "power: a sleeping battery's zeros are left out",
+    asleep.includes("kWh · asleep · ") &&
+      !asleep.includes("modules") &&
+      !asleep.includes("°C"),
+    asleep,
+  );
+  if (before) states[SUMMARY] = before;
+  else delete states[SUMMARY];
 }
 
 // ── Solar today ───────────────────────────────────────────────────────────
@@ -554,6 +570,21 @@ check(
       !done.includes("Forecast 21.4"),
     done,
   );
+  const MORNING = "sensor.solar_energy_insights_morning_forecast";
+  const kept = states[MORNING];
+  const moh = new Array(24).fill(0);
+  moh[0] = 14;
+  states[MORNING] = st(14, { today: { d: today, mo: 14, moh } });
+  const by6 = text(html(await card("solar-today")));
+  check(
+    "solar today: held against the 06:00 forecast, which can't move",
+    by6.includes("+53 % on the 06:00 forecast") &&
+      by6.includes("06:00 said 14.0 · Solcast 38.5") &&
+      !by6.includes("grey spell"),
+    by6,
+  );
+  if (kept) states[MORNING] = kept;
+  else delete states[MORNING];
   delete states[OWN];
   const set = await card("solar-today", {
     hours: "7-17",
