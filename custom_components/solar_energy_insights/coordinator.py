@@ -9,8 +9,10 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable, Mapping
 from datetime import date, datetime, timedelta
+from math import nan
 from typing import Any
 
+import numpy as np
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import statistics_during_period
 from homeassistant.config_entries import ConfigEntry
@@ -67,6 +69,7 @@ from .core.backtest import (
 from .core.battery import Rate
 from .core.changes import Answers, Change
 from .core.curtailment import Curtailed, Reading, curtailed
+from .core.estimate import JUDGED_FROM_KWH, Expected
 from .core.live import FullScore, NightScore
 from .core.nights import (
     Appliance,
@@ -187,7 +190,40 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
             standby_kw=self.standby_kw,
             heavy_share=self.heavy_share,
             export_cap_kw=self.export_cap_kw(),
+            expected=self.expected(local),
         )
+
+    def expected(self, now: datetime) -> Expected | None:
+        """What the estimate takes for the house in the hours ahead, once the
+        panels can tell how the day goes, and how past days went beside it."""
+        learned = self.sky.learned
+        if learned is None or not (learned.sun_ready and learned.use_ready):
+            return None
+        start = now.replace(minute=0, second=0, microsecond=0)
+        today, hour = now.date(), now.hour
+        # Only while the panels tell: at dusk and in the evening the usual use
+        # does better, and that is also what past days are compared with then.
+        before = self.base_forecast().energy(start - timedelta(hours=1), start)
+        judged = self.sky.follows and before >= JUDGED_FROM_KWH and hour > 0
+        misses = learned.misses(hour, start, judged=judged)
+        if not judged:
+            return Expected(start, None, misses)
+        # The hour just over is in the recorder a few minutes into this one.
+        known = hour if (today, hour - 1) in self.use else hour - 1
+        if known < 1:
+            return Expected(start, None, misses)
+        runs = [
+            sum(use.get((today, h), 0.0) for use in self.appliance_use.values())
+            for h in range(24)
+        ]
+        base = [
+            max(self.use.get((today, h), nan) - runs[h], 0.0)
+            if (today, h) in self.use
+            else nan
+            for h in range(24)
+        ]
+        ahead = learned.use_ahead(np.array(base), np.array(runs), known)
+        return Expected(start, tuple(float(kw) for kw in ahead[hour - known :]), misses)
 
     def counted_appliances(self) -> list[Appliance]:
         """The appliances with their own counter, and what a run of each takes."""
@@ -373,12 +409,12 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
     async def _async_update_data(self) -> Plan:
         await self.async_load_use()
         previous: Plan | None = self.data
-        self._observe_sky()
-        self.note_charging(dt_util.utcnow())
         try:
             self.signals.observe(self.raw_forecast())
         except Exception:
             _LOGGER.exception("Could not record the signals on trial")
+        self._observe_sky()
+        self.note_charging(dt_util.utcnow())
         self.last_inputs = self.inputs()
         result = plan(self.last_inputs)
         self._remember(result)
@@ -401,7 +437,7 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         self.sky = self.sky.observe(
             dt_util.utcnow(),
             self._solar_counter_kwh(),
-            self.raw_forecast(),
+            self.base_forecast(),
             self.tz,
             capped=capped,
         )

@@ -5,6 +5,7 @@ use so far."""
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
@@ -31,7 +32,8 @@ from .core.backtest import (
     Score,
 )
 from .core.changes import Answers, Change, detect, keep
-from .core.forecast import PvForecast, Slot
+from .core.estimate import history_of, learn
+from .core.forecast import PvForecast
 from .core.live import FullScore, NightAnswer, NightScore
 from .core.nights import (
     HourlyUse,
@@ -39,7 +41,7 @@ from .core.nights import (
     plausible,
 )
 from .core.plan import Plan, PlanInputs
-from .core.sky import Sky
+from .core.sky import Sky, grey_share
 from .readings import ReadingsMixin
 
 _LOGGER = logging.getLogger(__name__)
@@ -49,6 +51,7 @@ class AnswersMixin(ReadingsMixin):
     """The coordinator's record of its answers and their outcomes."""
 
     use: HourlyUse
+    appliance_use: dict[str, HourlyUse]
     calibration: Calibration | None
     evenings: list[Evening]
     live_nights: NightScore | None
@@ -338,18 +341,48 @@ class AnswersMixin(ReadingsMixin):
             # A large array can make more than a house uses in an hour.
             max_kwh=None,
         )
-        forecasts, actual = {}, {}
-        for day_key, slots in memory.forecasts.items():
+        forecasts, actual, by_hour = {}, {}, {}
+        for day_key in memory.forecasts:
             day = date.fromisoformat(day_key)
             if day >= today or not all((day, h) in hourly for h in range(24)):
                 continue
-            saved = PvForecast(
-                Slot(datetime.fromisoformat(t), p50, p10, p90)
-                for t, p50, p10, p90 in slots
-            )
-            forecasts[day] = sum(saved.hourly(day, self.tz))
+            by_hour[day] = PvForecast(self.morning_slots(day)).hourly(day, self.tz)
+            forecasts[day] = sum(by_hour[day])
             actual[day] = sum(hourly[(day, h)] for h in range(24))
-        self.sky = self.sky.learned(forecasts, actual, today)
+        self.sky = self.sky.learned_from(forecasts, actual, today)
+        await self._async_learn_estimate(by_hour, hourly, forecasts, actual, today)
+
+    async def _async_learn_estimate(
+        self,
+        by_hour: dict[date, list[float]],
+        made: HourlyUse,
+        forecasts: dict[date, float],
+        actual: dict[date, float],
+        today: date,
+    ) -> None:
+        """Learn how the last hours tell the next ones, from the past days."""
+        known = {day for day, _ in self.use} | set(by_hour)
+        first = min((d for d in known if d < today), default=None)
+        if first is None:
+            return
+        days = tuple(first + timedelta(days=k) for k in range((today - first).days))
+        runs: dict[tuple[date, int], float] = {}
+        for use in self.appliance_use.values():
+            for key, kwh in use.items():
+                runs[key] = runs.get(key, 0.0) + max(kwh, 0.0)
+        history = history_of(
+            days,
+            by_hour,
+            made,
+            self.use,
+            runs,
+            {d: grey_share(forecasts, actual, d) for d in days},
+            self.array.kwp,
+            follows_grey=self.sky.today.active,
+            cap_kw=self.export_cap_kw(),
+        )
+        learned = await self.hass.async_add_executor_job(learn, history, today)
+        self.sky = replace(self.sky, learned=learned)
 
     @property
     def score(self) -> Score | None:

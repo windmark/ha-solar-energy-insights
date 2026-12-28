@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Added
+
+- Battery full at: the chance to fill, and the likely range of the highest level and at sunset.
+
+### Changed
+
+- One estimate for the rest of the day, for every tile. It follows what the panels and the house
+  did in the last hours, up as well as down, with weights learned from your own past days. It
+  takes over from the fixed rules after two weeks of history.
+- The likely range comes from how far the estimate was off on past days at the same hour, instead
+  of Solcast's cloudy case.
+
+### Fixed
+
+- A restart no longer forgets what the panels and the battery did in the last hours.
+
 ## [0.68.0] - 2026-12-28
 
 ### Added

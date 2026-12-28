@@ -86,6 +86,11 @@ class RecentWeather:
     def active(self) -> bool:
         return any(lead.active for lead in self.leads)
 
+    @property
+    def grey(self) -> float:
+        """What the last days made against their forecast, within the bounds."""
+        return 1.0 if self.ratio is None else _factor(self.ratio)
+
     def factor(self, day: date) -> float:
         """The factor for *day*: 1 where no lead time has earned its place."""
         if self.today is None:
@@ -133,6 +138,12 @@ def ratio(forecast: Daily, actual: Daily, before: date) -> float | None:
 def _factor(recent: float) -> float:
     low, high = LIMITS
     return min(max(recent, low), high)
+
+
+def grey_share(forecast: Daily, actual: Daily, before: date) -> float:
+    """That ratio within its bounds; 1 where it isn't known."""
+    recent = ratio(forecast, actual, before)
+    return 1.0 if recent is None else _factor(recent)
 
 
 def _lead(forecast: Daily, actual: Daily, ahead: int, today: date) -> Lead:

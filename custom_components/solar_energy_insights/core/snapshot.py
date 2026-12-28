@@ -12,8 +12,11 @@ from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import numpy as np
+
 from .backtest import Evening
 from .battery import Battery
+from .estimate import Expected, Misses
 from .forecast import PvForecast, Slot
 from .plan import HEAVY_SHARE, PlanInputs
 
@@ -60,6 +63,7 @@ def to_snapshot(
         "charge_limit_now_pct": i.charge_limit_now_pct,
         "export_cap_kw": i.export_cap_kw,
         "solar_from_kw": i.solar_from_kw,
+        "expected": _expected(i.expected),
         "nights": i.nights,
         "standby_kw": i.standby_kw,
         "heavy_share": i.heavy_share,
@@ -71,6 +75,39 @@ def to_snapshot(
             for e in evenings
         ],
     }
+
+
+def _expected(e: Expected | None) -> dict[str, Any] | None:
+    if e is None:
+        return None
+    m = e.misses
+    return {
+        "start": _iso(e.start),
+        "use_kw": None if e.use_kw is None else [round(kw, 4) for kw in e.use_kw],
+        "misses": None
+        if m is None
+        else {
+            "soft": m.soft,
+            # Hundredths: a replay per row, an hour per column.
+            "sun": [[round(v * 100) for v in row] for row in m.sun.tolist()],
+            "use": [[round(v * 100) for v in row] for row in m.use.tolist()],
+        },
+    }
+
+
+def _expected_from(data: Mapping[str, Any] | None) -> Expected | None:
+    if data is None:
+        return None
+    start, m = _time(data["start"]), data["misses"]
+    return Expected(
+        start,
+        None if data["use_kw"] is None else tuple(data["use_kw"]),
+        None
+        if m is None
+        else Misses(
+            start, np.array(m["sun"]) / 100, np.array(m["use"]) / 100, m["soft"]
+        ),
+    )
 
 
 def _payload(data: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -117,6 +154,8 @@ def from_snapshot(data: Mapping[str, Any]) -> PlanInputs:
         solar_from_kw=None
         if s.get("solar_from_kw") is None
         else float(s["solar_from_kw"]),
+        # Absent in files saved before the estimate was learned.
+        expected=_expected_from(s.get("expected")),
     )
 
 

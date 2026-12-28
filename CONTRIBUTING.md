@@ -36,9 +36,11 @@ For a patch or major release instead, set `version` in `manifest.json` to it in 
   - `batch.py`: many battery runs at once, with numpy; `tests/core/test_engine.py` holds it to the original step-by-step loop in `tests/core/reference.py`;
   - `backtest.py`: replays recent evenings to score the night answer and learn the hidden load and heavy share;
   - `sky/`: corrections for the weather Solcast misses: fog that holds for days
-    lowers the morning's forecast, then the panels' last hour takes over. The
+    lowers the morning's forecast, then what the panels do takes over. The
     rest of the integration only learns a `Sky`, lets it observe the solar
     counter and passes the forecast through `Sky.apply`;
+  - `estimate.py`: learns from past days how the last hours tell the next ones, for
+    the sun and the house, and replays what it missed by for the likely range;
   - `live.py`: scores the plan's own saved answers;
   - and more beside them: the summary's wording, appliances, checkpoints, the scenario lab and the achievements.
 - `memory.py`: the small store for what the recorder can't give back.

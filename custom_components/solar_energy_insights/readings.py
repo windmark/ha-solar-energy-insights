@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping
-from datetime import datetime, timedelta, tzinfo
+from dataclasses import replace
+from datetime import date, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.recorder import get_instance
@@ -64,7 +65,8 @@ from .const import (
 )
 from .core.array import Array
 from .core.battery import Battery, held_floor
-from .core.forecast import PvForecast
+from .core.forecast import PvForecast, Slot
+from .core.sky.nowcast import KEEP, Seen, remember
 from .strings import energy_kwh, power_kw
 
 # A state of charge below this, with a floor above it, is a sleeping battery,
@@ -83,6 +85,8 @@ CAPACITY_DROP_BELIEVED = timedelta(days=3)
 CHARGING_OVER = timedelta(minutes=8)
 CHARGING_SEEN = timedelta(minutes=30)
 CHARGING_FROM_KW = 0.1
+# The counters' readings are taken back from the recorder this often.
+SEEDED_EVERY = timedelta(minutes=5)
 # A charge limit lowered for part of the day, such as by an automation keeping
 # room for midday, is not what the battery is meant to reach by sunset: the plan
 # uses the highest the limit has been over this long.
@@ -268,6 +272,54 @@ class ReadingsMixin:
         except Exception:
             return None
         return kw if self.config_entry.options.get(CONF_IMPORT_POSITIVE, True) else -kw
+
+    async def async_counters_from_recorder(self) -> None:
+        """Before the first plan: what the solar and battery counters read over
+        the last hours, so a restart doesn't forget what they just did."""
+        now = dt_util.utcnow()
+        options = self.config_entry.options
+        found = {
+            key: await self._async_readings(options.get(key), now - KEEP, now)
+            for key in (
+                CONF_SOLAR_ENERGY,
+                CONF_BATTERY_CHARGED_ENERGY,
+                CONF_BATTERY_DISCHARGED_ENERGY,
+            )
+        }
+        seen: Seen = ()
+        for t, kwh in found[CONF_SOLAR_ENERGY]:
+            seen = remember(seen, t, kwh)
+        self.sky = replace(self.sky, seen=seen)
+        out = found[CONF_BATTERY_DISCHARGED_ENERGY]
+        for t, kwh in found[CONF_BATTERY_CHARGED_ENERGY]:
+            if now - t <= CHARGING_SEEN:
+                gone = [v for when, v in out if when <= t]
+                if gone or not out:
+                    self._charge_seen.append((t, kwh - (gone[-1] if gone else 0.0)))
+
+    async def _async_readings(
+        self, entity_id: str | None, start: datetime, end: datetime
+    ) -> list[tuple[datetime, float]]:
+        """A counter's readings, one per five minutes: as it stood at each."""
+        if not entity_id:
+            return []
+        changes = await get_instance(self.hass).async_add_executor_job(
+            state_changes_during_period, self.hass, start, end, entity_id
+        )
+        states = [
+            (state.last_updated, kwh)
+            for state in changes.get(entity_id, [])
+            if (kwh := energy_kwh(state)) is not None
+        ]
+        out: list[tuple[datetime, float]] = []
+        k, t = -1, start
+        while t <= end:
+            while k + 1 < len(states) and states[k + 1][0] <= t:
+                k += 1
+            if k >= 0:
+                out.append((t, states[k][1]))
+            t += SEEDED_EVERY
+        return out
 
     async def async_steady_from_recorder(self) -> None:
         """Before the first plan: since when the battery's level has read as it
@@ -519,8 +571,27 @@ class ReadingsMixin:
         )
 
     def forecast(self) -> PvForecast:
-        """Solcast, lowered for the weather it misses."""
-        return self.sky.apply(self.raw_forecast(), self.tz)
+        """Solcast, moved by what the panels do and the weather it misses."""
+        return self.sky.apply(self.base_forecast(), self.tz)
+
+    def morning_slots(self, day: date) -> list[Slot]:
+        """The forecast saved on the morning of *day*; empty without one."""
+        saved = self.memory.memory.forecasts.get(day.isoformat()) or []
+        return [
+            Slot(datetime.fromisoformat(t), p50, p10, p90) for t, p50, p10, p90 in saved
+        ]
+
+    def base_forecast(self) -> PvForecast:
+        """What the corrections start from. The estimate learned how the panels
+        do beside the morning's forecast, so it keeps to that one today: a later
+        one already knows part of what the panels did, and following both would
+        count it twice."""
+        raw = self.raw_forecast()
+        if self.sky.learned is None or not self.sky.learned.sun_ready:
+            return raw
+        today = dt_util.now(self.tz).date()
+        morning = self.morning_slots(today)
+        return raw.replaced(today, self.tz, morning) if morning else raw
 
     def raw_forecast(self) -> PvForecast:
         return PvForecast.from_solcast(
