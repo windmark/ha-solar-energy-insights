@@ -184,10 +184,10 @@ def test_every_answer_holds_together_with_the_range(hour: int, soc: float) -> No
     s = p.spread
     assert s is not None
     assert s.replays >= 14
-    assert soc - 0.1 <= s.peak_low_pct <= s.peak_high_pct <= 100
+    assert (soc - 0.1 if i.sun_up else 0) <= s.peak_low_pct <= s.peak_high_pct <= 100
     assert s.sunset_low_pct <= s.sunset_high_pct
     assert 0 <= s.chance_full <= 1
-    if soc < 99:
+    if soc < 99 and i.sun_up:
         assert s.chance_full <= s.chance_more
     assert s.pv_low_kwh <= s.pv_high_kwh
 

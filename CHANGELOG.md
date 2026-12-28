@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- In the evening, tomorrow's peak no longer counts the level the battery has now.
+
 ## [0.69.0] - 2026-12-28
 
 ### Added
