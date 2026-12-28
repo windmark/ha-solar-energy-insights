@@ -452,6 +452,15 @@ def _day(
     )
 
 
+def _peak(i: PlanInputs, run: Simulation) -> float:
+    """The highest level the day reaches. At night that is the coming day's:
+    what the battery still holds from today is no peak of tomorrow's."""
+    if i.sun_up:
+        return run.peak_pct
+    day = [pct for t, pct in run.points if t >= i.sunrise]
+    return max(day, default=run.peak_pct)
+
+
 def _charge(
     i: PlanInputs, load: Rate
 ) -> tuple[Charge, Surplus, Simulation, Simulation]:
@@ -471,8 +480,8 @@ def _charge(
     charge = Charge(
         full_at=expected.full_at,
         full_at_cloudy=cloudy.full_at,
-        peak_pct=expected.peak_pct,
-        peak_pct_cloudy=cloudy.peak_pct,
+        peak_pct=_peak(i, expected),
+        peak_pct_cloudy=_peak(i, cloudy),
         sunset_pct=expected.mark_pct,
     )
     surplus = Surplus(
@@ -510,7 +519,10 @@ def _spread(i: PlanInputs, load: Rate) -> Spread | None:
     assert runs.levels_pct is not None
     assert runs.detail is not None
     levels = runs.levels_pct
-    peaks, ends, made = levels.max(axis=1), levels[:, -1], suns @ slices.hours
+    # At night only the coming day's levels, as in _peak.
+    day = [i.sun_up or t >= i.sunrise for t in slices.starts]
+    peaks = levels[:, [*day, True]].max(axis=1)
+    ends, made = levels[:, -1], suns @ slices.hours
 
     def low(values: Floats) -> float:
         return batch.quantile(values, LOW_SHARE)

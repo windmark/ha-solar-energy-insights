@@ -10,6 +10,7 @@ from custom_components.solar_energy_insights.core.battery import Battery, simula
 from custom_components.solar_energy_insights.core.nights import past_days
 from custom_components.solar_energy_insights.core.plan import PlanInputs, plan
 from tests.core.helpers import TZ, at, sunny
+from tests.core.scenarios import HOUSES, SEASONS, history, inputs
 
 DAY = date(2026, 10, 31)
 NEXT = DAY + timedelta(days=1)
@@ -122,3 +123,14 @@ def test_charge_needed_at_night_is_for_now() -> None:
 
     assert needed is not None
     assert needed.at == at(DAY, 21)
+
+
+def test_in_the_evening_the_peak_is_tomorrows() -> None:
+    """A dull day after an evening at 60 %: the night empties the battery, and
+    tomorrow doesn't bring it back to where it is now."""
+    winter = SEASONS[1]
+    use = history(winter.day, HOUSES["heavy evenings"])
+
+    p = plan(inputs(winter, at(winter.day, 20), peak_kw=1.5, use=use, soc=60))
+
+    assert p.charge.peak_pct < 50
