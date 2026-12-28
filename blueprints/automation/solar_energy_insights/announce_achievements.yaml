@@ -3,7 +3,7 @@ blueprint:
   description: >-
     Sends a notification when Solar Energy Insights reports something new:
     a level reached, a badge tier earned, a season beaten, a record broken, a
-    quest met, or a month's recap. Each event already carries a title and a message.
+    quest met, or a month's or year's recap. Each event already carries a title and a message.
   domain: automation
   source_url: https://github.com/windmark/ha-solar-energy-insights/blob/main/blueprints/automation/solar_energy_insights/announce_achievements.yaml
   input:
@@ -31,14 +31,23 @@ blueprint:
               value: record
             - label: A quest met
               value: quest
-            - label: A month's recap
+            - label: A month's or year's recap
               value: recap
+    recap_page:
+      name: Recap page
+      description: >-
+        Tapping a recap's notification opens it there: the path of a view with
+        the Solar recap card, such as /my-dashboard/recap.
+      default: ""
+      selector:
+        text:
 
 mode: queued
 max: 10
 
 variables:
   kinds: !input kinds
+  recap_page: !input recap_page
 
 triggers:
   - trigger: event
@@ -49,8 +58,21 @@ conditions:
     value_template: "{{ trigger.event.data.kind in kinds }}"
 
 actions:
-  - domain: mobile_app
-    type: notify
-    device_id: !input notify_device
-    title: "{{ trigger.event.data.title }}"
-    message: "{{ trigger.event.data.message }}"
+  - choose:
+      - conditions: "{{ trigger.event.data.kind == 'recap' and recap_page != '' }}"
+        sequence:
+          - domain: mobile_app
+            type: notify
+            device_id: !input notify_device
+            title: "{{ trigger.event.data.title }}"
+            message: "{{ trigger.event.data.message }}"
+            data:
+              # The first is for iOS, the second for Android.
+              url: "{{ recap_page }}?recap={{ trigger.event.data.key }}"
+              clickAction: "{{ recap_page }}?recap={{ trigger.event.data.key }}"
+    default:
+      - domain: mobile_app
+        type: notify
+        device_id: !input notify_device
+        title: "{{ trigger.event.data.title }}"
+        message: "{{ trigger.event.data.message }}"
