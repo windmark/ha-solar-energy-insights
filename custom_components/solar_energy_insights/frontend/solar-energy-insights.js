@@ -7653,12 +7653,10 @@
           : null;
       const bValue =
         soc === null ? "–" : Math.round(soc) + '<span class="u"> %</span>';
-      const bNote =
-        daytime && charge.full_at
-          ? `full ~${hm(charge.full_at)}`
-          : peak !== null && soc !== null && peak > soc + 1
-            ? `peaks at ${peak} % today`
-            : battery?.main || "";
+      // Every tile's words about the battery come from the integration, which
+      // knows how certain they are.
+      const says = (r) => r?.note || r?.main || "";
+      const bNote = says(battery);
       const bBar = { fill: [[pctBar(soc), C.ok]], ghost: peak };
 
       // Tonight: when the battery runs out, and the grid after it.
@@ -7740,11 +7738,7 @@
       } else {
         sLabel = tomorrow ? "Tomorrow" : "Today";
         sValue = kwhText(forecast);
-        sNote = charge.full_at
-          ? `battery full ~${hm(charge.full_at)}`
-          : charge.peak_pct !== null && charge.peak_pct !== undefined
-            ? `battery peaks at ${pctBar(charge.peak_pct)} %`
-            : "forecast";
+        sNote = says(row("Today", "Tomorrow")) || "forecast";
         sBar = { fill: [[pctBar(charge.peak_pct), ENERGY_COLOURS.solar]] };
       }
       const tap = cfg.tap !== "none";

@@ -782,8 +782,10 @@ check(
     !glance.includes("Tomorrow"),
 );
 check(
-  "glance: the battery's charge and when it fills",
-  glance.includes("68 %") && glance.includes("full ~"),
+  "glance: the battery's charge, in the integration's words",
+  glance.includes("68 %") &&
+    glance.includes("No more charging today") &&
+    !glance.includes("full ~"),
 );
 check(
   "glance: a borderline night counts the nights that last",
@@ -807,12 +809,28 @@ check(
     before = states[OWN],
     getHours = Date.prototype.getHours;
   Date.prototype.getHours = () => 20;
-  states[SUMMARY] = { ...day, state: "evening" };
+  const said = (label, note) => ({ label, tone: "warn", main: "long", note });
+  states[SUMMARY] = {
+    state: "evening",
+    attributes: {
+      ...day.attributes,
+      rows: [
+        said("Battery", "Reserve reached"),
+        said("Tomorrow", "battery likely 10–45%"),
+      ],
+    },
+  };
   states[OWN] = { state: "5.6", attributes: { tomorrow_kwh: 7.8 } };
   const evening = await draw("glance");
   check(
     "glance: tomorrow's forecast in the evening",
     evening.includes("Tomorrow") && evening.includes("7.8 kWh"),
+  );
+  check(
+    "glance: each tile says the row's short text",
+    evening.includes("Reserve reached") &&
+      evening.includes("battery likely 10–45%") &&
+      !evening.includes("long"),
   );
   delete states[OWN];
   check(
