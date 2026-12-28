@@ -594,3 +594,41 @@ def test_the_sun_level_is_the_one_configured() -> None:
     )
 
     assert row(s, "Tomorrow").detail[0] == "2.5 kW of sun from ~10:10"
+
+
+def test_the_house_line_says_the_battery_sleeps_and_how_sure_tomorrow_is() -> None:
+    night = facts(
+        20,
+        soc=10.0,
+        reserve=10.0,
+        usable=0.0,
+        asleep=True,
+        peak=14,
+        peak_cloudy=10,
+        peak_high=45,
+        charges=Call.YES,
+        fills=Call.NO,
+        outlook="grid",
+        reserve_at=at(20),
+    )
+    s = summarize(night)
+
+    assert s.battery_state == "asleep"
+    assert s.home_main == "On the grid, battery asleep"
+    assert s.home_sub == "Battery likely 10–45% tomorrow · no spare sun"
+    assert row(s, "Tomorrow").main == "Likely 10–45% tomorrow"
+    assert not any("likely" in x for x in row(s, "Tomorrow").detail)
+
+
+@pytest.mark.parametrize("hour", (12, 20))
+def test_the_house_line_starts_with_what_is_wrong(hour: int) -> None:
+    lost = summarize(facts(hour, soc=72.0, lost=True))
+    fault = FAULTS[163]
+    broken = summarize(facts(hour, faults=(fault,), reserve=10.0, usable=5.0))
+
+    assert (lost.battery_state, lost.home_main) == (
+        "disconnected",
+        "Battery disconnected",
+    )
+    assert broken.home_main == fault.text
+    assert summarize(facts(hour)).battery_state is None
