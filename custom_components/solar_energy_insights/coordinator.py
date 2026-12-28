@@ -39,6 +39,7 @@ from .const import (
     BACKTEST_EVENINGS,
     CONF_APPLIANCE_ENERGY,
     CONF_BATTERY_CAPACITY,
+    CONF_BATTERY_CONNECTED,
     CONF_BATTERY_RESERVE,
     CONF_BATTERY_SOC,
     CONF_CHARGE_LIMIT,
@@ -149,6 +150,8 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         self.changes: dict[str, Change] = {}
         self.limits_seen: list[tuple[datetime, float]] = []
         self.held_pct: float | None = None
+        self.battery_lost = False
+        self.battery_asleep = False
         self.soc_steady: tuple[float, datetime] | None = None
         self.soc_awake_pct: float | None = None
         # Whether the battery charges more and fills by sunset, as last said.
@@ -549,7 +552,12 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         ]
         entity_ids += [
             entity_id
-            for key in (CONF_PRICE_ENTITY, CONF_FEED_IN_ENTITY, CONF_FEED_IN_CAP)
+            for key in (
+                CONF_PRICE_ENTITY,
+                CONF_FEED_IN_ENTITY,
+                CONF_FEED_IN_CAP,
+                CONF_BATTERY_CONNECTED,
+            )
             if (entity_id := self.config_entry.options.get(key))
         ]
         return async_track_state_change_event(
