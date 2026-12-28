@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.72.0] - 2026-12-28
+
 ### Added
 
 - Battery connected: a setting for the sensor that says whether the inverter reaches the battery,
