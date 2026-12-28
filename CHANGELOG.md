@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## [0.74.0] - 2026-12-28
+
+- Internal changes only.
+
 ## [0.73.0] - 2026-12-28
 
 ### Added
