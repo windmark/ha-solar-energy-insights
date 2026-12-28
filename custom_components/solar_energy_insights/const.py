@@ -64,6 +64,8 @@ CONF_OUTDOOR_TEMPERATURE: Final = "outdoor_temperature"
 CONF_SIGNALS: Final = "signals"
 # Whether the inverter still talks to the battery.
 CONF_BATTERY_CONNECTED: Final = "battery_connected"
+# The inverter's active fault codes, as EF-PowerOcean-TcpModbus lists them.
+CONF_FAULT_CODES: Final = "fault_codes"
 # The most the grid takes: export above it is curtailed.
 CONF_FEED_IN_CAP: Final = "feed_in_cap"
 # For when Solcast's sites don't say the array's size.

@@ -57,6 +57,7 @@ from .const import (
     CONF_BATTERY_SOC,
     CONF_CHARGE_LIMIT,
     CONF_DISCOVERED,
+    CONF_FAULT_CODES,
     CONF_FEED_IN,
     CONF_FEED_IN_CAP,
     CONF_FEED_IN_ENTITY,
@@ -239,6 +240,7 @@ OPTIONS_SCHEMA = vol.Schema(
         vol.Optional(CONF_BATTERY_CONNECTED): EntitySelector(
             EntitySelectorConfig(domain="binary_sensor")
         ),
+        vol.Optional(CONF_FAULT_CODES): _sensor(),
         vol.Optional(CONF_SOLCAST_SITES): EntitySelector(
             EntitySelectorConfig(domain="sensor", multiple=True)
         ),
@@ -542,6 +544,7 @@ PAGES: dict[str, tuple[str, ...]] = {
         CONF_NIGHTS,
         CONF_BATTERY_ENERGY,
         CONF_BATTERY_CONNECTED,
+        CONF_FAULT_CODES,
     ),
     "forecast": (
         CONF_SOLCAST_SITES,

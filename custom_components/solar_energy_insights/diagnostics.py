@@ -40,6 +40,7 @@ async def async_get_config_entry_diagnostics(
         "battery_held_pct": coordinator.held_pct,
         "battery_lost": coordinator.battery_lost,
         "battery_asleep": coordinator.battery_asleep,
+        "fault_codes": sorted(coordinator.fault_codes()),
         "battery_charging_kw": coordinator.charging_kw,
         "battery_remembered": {
             key: coordinator.memory.memory.battery.get(key)

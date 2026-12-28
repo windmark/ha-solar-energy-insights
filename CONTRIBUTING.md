@@ -41,6 +41,7 @@ For a patch or major release instead, set `version` in `manifest.json` to it in 
     counter and passes the forecast through `Sky.apply`;
   - `estimate.py`: learns from past days how the last hours tell the next ones, for
     the sun and the house, and replays what it missed by for the likely range;
+  - `faults.py`: what the inverter's fault codes mean, and which tile shows them;
   - `trials.py`: judges the signals on trial against what luck would give;
   - `live.py`: scores the plan's own saved answers;
   - and more beside them: the summary's wording, appliances, checkpoints, the scenario lab and the achievements.

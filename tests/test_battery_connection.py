@@ -15,6 +15,7 @@ from tests.common import DAY, local, recent, record_house, set_states, setup_ent
 from tests.test_answers import evening_load
 
 BMS = "binary_sensor.bms_connected"
+CODES = "sensor.fault_codes"
 
 
 async def said(home: HomeAssistant, coordinator: InsightsCoordinator) -> str:
@@ -56,12 +57,47 @@ async def test_the_battery_goes_out_of_reach(
     assert "left to use" in await said(home, coordinator)
 
 
+async def test_a_morning_without_an_answer_is_only_waking_up(
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """521, every morning from before sunrise until the sun wakes the battery."""
+    await record_house(home, recent(14), evening_load)
+    freezer.move_to(local(DAY, 6))
+    set_states(home, soc=10, reserve=10)
+    home.states.async_set(BMS, "off")
+    home.states.async_set(CODES, "521")
+    entry = await setup_entry(
+        home, {const.CONF_BATTERY_CONNECTED: BMS, const.CONF_FAULT_CODES: CODES}
+    )
+    coordinator = entry.runtime_data
+    assert (await said(home, coordinator)).startswith("Asleep, ")
+
+    # Still away in the early afternoon, it won't come by itself.
+    freezer.move_to(local(DAY, 13))
+    assert await said(home, coordinator) == "Disconnected"
+
+    # The code alone will do, above the reserve; the battery's own switch says more.
+    home.states.async_set(BMS, "on")
+    set_states(home, soc=60, reserve=10)
+    assert await said(home, coordinator) == "Disconnected"
+    home.states.async_set(CODES, "583")
+    assert await said(home, coordinator) == "Switched off"
+    home.states.async_set(CODES, "256, 702")
+    assert await said(home, coordinator) == "Battery too cold"
+    home.states.async_set(CODES, "none")
+    assert "Disconnected" not in await said(home, coordinator)
+
+
 async def test_powerocean_fills_the_setting(home: HomeAssistant) -> None:
     set_states(home)
     bms = er.async_get(home).async_get_or_create(
         "binary_sensor", "ef_powerocean_tcpmodbus", "abc_bms_connected"
     )
+    codes = er.async_get(home).async_get_or_create(
+        "sensor", "ef_powerocean_tcpmodbus", "abc_active_faults"
+    )
 
     entry = await setup_entry(home)
 
     assert entry.options[const.CONF_BATTERY_CONNECTED] == bms.entity_id
+    assert entry.options[const.CONF_FAULT_CODES] == codes.entity_id

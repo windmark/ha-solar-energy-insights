@@ -832,6 +832,17 @@ check(
       evening.includes("battery likely 10–45%") &&
       !evening.includes("long"),
   );
+  states[SUMMARY].attributes.faults = {
+    night: { text: "Power outage", tone: "bad" },
+    solar: { text: "String 3 overcurrent", tone: "bad" },
+  };
+  const wrong = await draw("glance");
+  check(
+    "glance: a fault takes its tile's words",
+    wrong.includes("Power outage") &&
+      wrong.includes("String 3 overcurrent") &&
+      !wrong.includes("battery likely"),
+  );
   delete states[OWN];
   check(
     "glance: and without the integration's own forecast",

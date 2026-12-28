@@ -7,10 +7,12 @@ whether it is day, evening or after midnight.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, tzinfo
 from enum import StrEnum
 from typing import Any
+
+from .faults import Fault, Where
 
 HEAVY_EVENING_FACTOR = 1.3
 MOVED_AT_LEAST = timedelta(minutes=15)
@@ -69,7 +71,11 @@ class Facts:
     # whether its level is the last one known, with no reading now.
     asleep: bool = False
     lost: bool = False
+    switched_off: bool = False
     silent: bool = False
+    # What the inverter reports as wrong, the most serious first.
+    faults: tuple[Fault, ...] = ()
+    off_grid: bool = False
     # What the battery charges at right now, kW, as measured; None if unknown.
     charging_kw: float | None = None
     limit: float = 100.0
@@ -161,6 +167,8 @@ class Summary:
     home_sub: str
     soc: float | None = None
     asleep: bool = False
+    # What is wrong, by the tile it shows on: its words and its tone.
+    faults: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -172,6 +180,7 @@ class Summary:
             "home": {"main": self.home_main, "sub": self.home_sub},
             "soc": self.soc,
             "asleep": self.asleep,
+            "faults": self.faults,
         }
 
 
@@ -459,17 +468,61 @@ class _Words:
     def out_of_reach(self) -> Row | None:
         """The battery can't be read or used: that comes before its plan."""
         f = self.f
+        fault = self.fault_on(Where.BATTERY)
         if not f.lost and not (f.silent and not self.asleep):
-            return None
+            if fault is None or self.asleep:
+                return None
+            return Row(
+                "Battery",
+                "mdi:battery-alert-variant-outline",
+                fault.tone,
+                fault.text,
+                _two("" if f.soc is None else f"{_round(f.soc)}% now"),
+                "battery",
+            )
         level = "" if f.soc is None else f"last seen at {_round(f.soc)}%"
         return Row(
             "Battery",
             "mdi:battery-off-outline" if f.lost else "mdi:battery-unknown",
             "bad" if f.lost else "warn",
-            "Battery disconnected" if f.lost else "No live reading",
+            "No live reading"
+            if not f.lost
+            else "Battery switched off"
+            if f.switched_off
+            else "Battery disconnected",
             _two(level, "it gives no power" if f.lost else "planned from that"),
             "battery",
-            "Disconnected" if f.lost else "",
+            ("Switched off" if f.switched_off else "Disconnected") if f.lost else "",
+        )
+
+    def fault_on(self, where: Where) -> Fault | None:
+        return next((x for x in self.f.faults if x.where is where), None)
+
+    def outage(self) -> Row | None:
+        """Without the grid, the night is not about when it takes over."""
+        f = self.f
+        fault = self.fault_on(Where.NIGHT)
+        if not f.off_grid or fault is None:
+            return None
+        return Row(
+            "Tonight",
+            "mdi:transmission-tower-off",
+            fault.tone,
+            fault.text,
+            _two("" if f.usable is None else f"{kwh(f.usable)} kWh in the battery"),
+        )
+
+    def trouble(self) -> Row | None:
+        """What is wrong beside the battery."""
+        found = [x for x in self.f.faults if x.where is not Where.BATTERY]
+        if not found:
+            return None
+        return Row(
+            "Fault",
+            "mdi:alert-outline",
+            found[0].tone,
+            found[0].text,
+            _two(*(x.text for x in found[1:])),
         )
 
     def battery_by_day(self) -> Row:
@@ -903,10 +956,12 @@ def summarize(f: Facts) -> Summary:
             w.loads(w.next_day == "tomorrow"),
         ]
     rows = w.mark_changes(rows)
-    rows[1] = replace(rows[1], target="sunrise")
+    rows[1] = replace(w.outage() or rows[1], target="sunrise")
     last = w.last_night()
     if last is not None:
         rows.append(last)
+    if (trouble := w.trouble()) is not None:
+        rows.append(trouble)
     ring = {"lasts": "good", "borderline": "warn", "grid": "bad"}.get(
         f.outlook or "", "neutral"
     )
@@ -925,4 +980,9 @@ def summarize(f: Facts) -> Summary:
         home_sub=home_sub,
         soc=None if f.soc is None else round(f.soc, 1),
         asleep=w.asleep,
+        faults={
+            str(where): {"text": fault.text, "tone": fault.tone}
+            for where in (Where.NIGHT, Where.SOLAR)
+            if (fault := w.fault_on(where)) is not None
+        },
     )

@@ -114,7 +114,8 @@
           "round_trip": "Round-trip efficiency",
           "nights": "Nights replayed",
           "battery_energy": "Battery stored energy (optional)",
-          "battery_connected": "Battery connected (optional)"
+          "battery_connected": "Battery connected (optional)",
+          "fault_codes": "Inverter fault codes (optional)"
         },
         "data_description": {
           "min_reserve": "The lowest the inverter discharges to by itself, under any reserve.",
@@ -123,7 +124,8 @@
           "round_trip": "Share of stored energy that comes back out.",
           "nights": "How many recent nights the battery is tested against.",
           "battery_energy": "What the battery holds now, in energy. The Energy flow card reads it at the start and end of a period for what the battery carried in and kept; without it, the card uses the state of charge and the capacity.",
-          "battery_connected": "On while the inverter reaches the battery. For EF-PowerOcean-TcpModbus: BMS Connected. Off at the reserve is a sleeping battery; off above it is said to be disconnected."
+          "battery_connected": "On while the inverter reaches the battery. For EF-PowerOcean-TcpModbus: BMS Connected. Off at the reserve is a sleeping battery; off above it is said to be disconnected.",
+          "fault_codes": "The codes of the inverter's active faults. Only for EF-PowerOcean-TcpModbus: Active Fault Codes. A fault shows on the tile it touches."
         }
       },
       "forecast": {

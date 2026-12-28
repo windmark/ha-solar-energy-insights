@@ -10,6 +10,12 @@ from typing import Any
 
 import pytest
 
+from custom_components.solar_energy_insights.core.faults import (
+    FAULTS,
+    NEWS,
+    codes_in,
+    faults_of,
+)
 from custom_components.solar_energy_insights.core.summary import (
     CLAUSE_MAX,
     HEADLINE_MAX,
@@ -226,6 +232,50 @@ def test_a_battery_asleep_in_the_morning_still_says_what_is_coming() -> None:
     # No reading at the reserve is the same sleep, as other inverters show it.
     night = facts(22, soc=10.0, reserve=10.0, usable=0.0, silent=True)
     assert note(summarize(night), "Battery") == "Reserve reached, asleep"
+
+
+# Every code EF-PowerOcean-TcpModbus 2.14.4 has a name for.
+NAMED = """75 80 100 101 102 105 128 139 140 145 149 156 163 179 203 256 521 532
+583 700 702 703"""
+
+
+def test_every_named_fault_code_has_its_place() -> None:
+    assert codes_in(NAMED) == set(FAULTS) | NEWS
+    assert codes_in("none") == codes_in("unavailable") == codes_in(None) == set()
+    # A module coming on, or the low power mode of an empty night, is no fault.
+    assert faults_of(NEWS) == ()
+    # The most serious first, and two codes with the same words once.
+    assert [f.text for f in faults_of(codes_in("163, 532, 156, 100"))] == [
+        "Power outage",
+        "Reconnecting to the grid",
+        "12 V supply fault",
+    ]
+    for code, fault in FAULTS.items():
+        for hour in (12, 20):
+            s = summarize(facts(hour, faults=(fault,), reserve=10.0, usable=5.0))
+            told = [r for r in s.rows if r.main == fault.text]
+            assert told, code
+            assert told[0].tone == fault.tone
+            assert len(fault.text) <= HEADLINE_MAX
+            assert (str(fault.where) in s.faults) == (fault.where != "battery")
+
+
+def test_in_an_outage_the_night_is_not_about_the_grid() -> None:
+    out = facts(20, faults=faults_of(codes_in("100, 80")), off_grid=True, usable=5.0)
+
+    s = summarize(out)
+
+    assert row(s, "Tonight").main == "Power outage"
+    assert row(s, "Tonight").detail == ("5.0 kWh in the battery",)
+    assert s.home_main == "Power outage"
+    assert row(s, "Fault").detail == ("String 3 overcurrent",)
+
+
+def test_a_battery_switched_off_by_hand_says_so() -> None:
+    s = summarize(facts(20, soc=72.0, lost=True, switched_off=True))
+
+    assert row(s, "Battery").main == "Battery switched off"
+    assert note(s, "Battery") == "Switched off"
 
 
 def test_the_tomorrow_tile_is_as_sure_as_the_plan() -> None:
