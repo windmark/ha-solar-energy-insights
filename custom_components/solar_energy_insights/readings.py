@@ -71,6 +71,11 @@ SLEEPING_READING_PCT = 0.5
 ASLEEP_WITHIN_PCT = 2.0
 # The hour in progress counts towards "today so far" once this much of it is seen.
 MIN_PARTIAL_HOUR = timedelta(minutes=15)
+# A battery module that sleeps drops out of the capacity the battery reports, for
+# a night at a time. A capacity this much lower is believed once it has stayed so
+# for this long: then a module is really gone.
+CAPACITY_DROP = 0.9
+CAPACITY_DROP_BELIEVED = timedelta(days=3)
 # A charge limit lowered for part of the day, such as by an automation keeping
 # room for midday, is not what the battery is meant to reach by sunset: the plan
 # uses the highest the limit has been over this long.
@@ -134,10 +139,24 @@ class ReadingsMixin:
         return self._option(CONF_SOLAR_FROM, DEFAULT_SOLAR_FROM_KW)
 
     def _capacity(self) -> float | None:
+        """The battery's size: what it reports, but not the smaller size it
+        reports while one of its modules sleeps."""
         value = energy_kwh(self._state(CONF_BATTERY_CAPACITY))
-        if value is not None and value > 0:
-            return self._keep_reading("capacity_kwh", value)
-        return self._kept_reading("capacity_kwh")
+        readings = self.memory.memory.battery
+        if value is None or value <= 0:
+            return self._kept_reading("capacity_kwh")
+        kept = readings.get("capacity_kwh")
+        if kept is not None and value < kept * CAPACITY_DROP:
+            now = dt_util.utcnow().timestamp()
+            since = readings.get("capacity_low_since")
+            if since is None:
+                readings["capacity_low_since"] = since = now
+                self.memory.async_save_later()
+            if now - since < CAPACITY_DROP_BELIEVED.total_seconds():
+                return kept
+        if readings.pop("capacity_low_since", None) is not None:
+            self.memory.async_save_later()
+        return self._keep_reading("capacity_kwh", value)
 
     def reported_floor_pct(self) -> float | None:
         """The reserve the battery reports now, or the lowest level set if that
@@ -190,13 +209,16 @@ class ReadingsMixin:
             states = await get_instance(self.hass).async_add_executor_job(
                 get_last_state_changes, self.hass, 50, entity_id
             )
-            for state in reversed(states.get(entity_id, [])):
-                capacity = key == "capacity_kwh"
-                value = energy_kwh(state) if capacity else _number(state)
-                if value is None or value < 0 or (capacity and value == 0):
-                    continue
-                readings[key] = value
-                break
+            found = reversed(states.get(entity_id, []))
+            if key == "capacity_kwh":
+                # The largest: a smaller one is a battery with a sleeping module.
+                sizes = [energy_kwh(state) or 0.0 for state in found]
+                if (largest := max(sizes, default=0.0)) > 0:
+                    readings[key] = largest
+                continue
+            last = next((v for s in found if (v := _number(s)) is not None), None)
+            if last is not None and last >= 0:
+                readings[key] = last
 
     def _imported_kw(self) -> float | None:
         """The grid power now, positive while importing; None without a reading."""

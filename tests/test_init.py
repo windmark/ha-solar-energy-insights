@@ -376,3 +376,27 @@ async def test_free_power_already_on_at_a_restart_is_not_announced_again(
 
     assert state(home, "binary_sensor.solar_energy_insights_free_power") == "on"
     assert events == []
+
+
+async def test_a_sleeping_module_does_not_halve_the_battery(
+    home: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    set_states(home, capacity_wh=10240)
+    entry = await setup_entry(home)
+    coordinator = entry.runtime_data
+
+    set_states(home, capacity_wh=5120)
+    assert coordinator.battery().capacity_kwh == 10.24
+    # A night later the module is back; the next drop is waited out anew.
+    freezer.tick(timedelta(hours=14))
+    set_states(home, capacity_wh=10240)
+    assert coordinator.battery().capacity_kwh == 10.24
+    freezer.tick(timedelta(days=4))
+    set_states(home, capacity_wh=5120)
+    assert coordinator.battery().capacity_kwh == 10.24
+    # Three days without it: the module is really gone.
+    freezer.tick(timedelta(days=3, minutes=1))
+    assert coordinator.battery().capacity_kwh == 5.12
+    # An added module counts at once.
+    set_states(home, capacity_wh=15360)
+    assert coordinator.battery().capacity_kwh == 15.36
