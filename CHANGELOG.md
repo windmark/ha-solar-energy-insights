@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.71.0] - 2026-12-28
+
 ### Changed
 
 - Solar at a glance: the battery tile no longer repeats its number in the evening. It says what
