@@ -16,7 +16,6 @@ if TYPE_CHECKING:
     from .badges import BadgeState
     from .game import Level, Record
     from .quests import Quest
-    from .trophies import Month
 
 TIERS = ("bronze", "silver", "gold")
 # Kept a little longer than a dashboard shows them, so a late look still finds them.
@@ -159,23 +158,16 @@ def quest(q: Quest, level: int | None = None, top: int = 6) -> dict[str, Any]:
     }
 
 
-def recap(m: Month, kept_value: str | None) -> dict[str, Any]:
-    summary = (
-        f"average score {m.score:g}, {m.nights_lasted} of {m.nights} nights "
-        "without the grid"
-        + (
-            f", {m.kept_kwh:g} kWh of sun kept at home"
-            + (f", worth {kept_value}" if kept_value else "")
-            if m.kept_kwh is not None
-            else ""
-        )
-    )
+def recap(key: str, period: str, name: str, summary: str, also: str) -> dict[str, Any]:
+    """A month or year ready to be told; *also* names a shorter one that got
+    ready with it, so one message does for both."""
     return {
         "kind": "recap",
-        "month": m.month,
-        "title": f"{m.month} in review",
-        "message": f"{m.month}: {summary}.",
-        "explain": f"The month just closed: {summary}.",
+        "key": key,
+        "period": period,
+        "title": f"Your {name} on the roof",
+        "message": summary + (f" {also} is ready too." if also else ""),
+        "explain": summary,
         "icon": "mdi:calendar-star",
     }
 
@@ -207,7 +199,7 @@ def recent(kept: Iterable[dict[str, Any]], now: datetime) -> list[dict[str, Any]
 def remember(before: dict[str, Any] | None, now: dict[str, Any]) -> dict[str, Any]:
     """What has been announced, kept at its highest: a level lost to new rules,
     or a badge missing for a while (its sensor not loaded yet) and back, is
-    not announced again. Records, quests and months as they are now."""
+    not announced again. Records and quests as they are now."""
     if before is None:
         return now
     out = dict(now)

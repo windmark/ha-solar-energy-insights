@@ -16,6 +16,7 @@ from .const import DOMAIN
 from .core.plan import night
 from .core.scenario import string_worth
 from .dashboard import dashboard_config
+from .recaps import Recaps
 from .scenario_lab import string_worth_dict
 from .serialize import backtest_dict, live_dict, night_dict, plan_dict
 from .services import MIN_SCENARIO_DAYS, coordinator_for, extra_load
@@ -26,6 +27,8 @@ def async_setup_websocket(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_plan)
     websocket_api.async_register_command(hass, ws_backtest)
     websocket_api.async_register_command(hass, ws_achievements)
+    websocket_api.async_register_command(hass, ws_recaps)
+    websocket_api.async_register_command(hass, ws_recap)
     websocket_api.async_register_command(hass, ws_config)
     websocket_api.async_register_command(hass, ws_string_worth)
     websocket_api.async_register_command(hass, ws_tonight)
@@ -95,6 +98,54 @@ def ws_achievements(
         )
         return
     connection.send_result(msg["id"], coordinator.achievements.view)
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/recaps"})
+@callback
+def ws_recaps(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Every week, month and year that can be told, the newest first, each with
+    when it got ready."""
+    if (recaps := _recaps(hass, connection, msg)) is not None:
+        connection.send_result(msg["id"], {"recaps": recaps.listed()})
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/recap", vol.Required("key"): str}
+)
+@websocket_api.async_response
+async def ws_recap(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """The slides of one recap: a week (2026-W52), a month (2026-12) or a year
+    (2026). One still running is told as far as it has come."""
+    if (recaps := _recaps(hass, connection, msg)) is None:
+        return
+    told = await recaps.async_tell(msg["key"])
+    if told is None:
+        connection.send_error(msg["id"], "not_found", "Nothing is known of that time")
+        return
+    connection.send_result(msg["id"], told)
+
+
+def _recaps(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> Recaps | None:
+    """The recaps, or None with the reason sent."""
+    try:
+        coordinator = coordinator_for(hass)
+    except ServiceValidationError:
+        connection.send_error(
+            msg["id"], "not_loaded", "Solar Energy Insights is not loaded"
+        )
+        return None
+    if not coordinator.achievements.enabled:
+        connection.send_error(
+            msg["id"], "disabled", "Achievements are off in the options"
+        )
+        return None
+    return coordinator.recaps
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/config"})

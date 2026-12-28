@@ -98,6 +98,8 @@ class Achievements:
         # up by one that is still reading.
         self._updating = asyncio.Lock()
         self.view: dict[str, Any] | None = None
+        # Every closed day, oldest first, as last read.
+        self.history: list[DayFacts] = []
         self._computed_key: tuple[Any, ...] | None = None
         # The array's clear-sky yield by day, for the array it was worked out for.
         self._clear: dict[date, float] = {}
@@ -398,6 +400,7 @@ class Achievements:
             self.trophies = trophies
             self._computed_key = key
             self._announce(trophies)
+        self.history = history
         self.view = self.as_dict(history)
 
     async def _learn_clear_sky(self, array: Array, days: list[date]) -> None:
@@ -520,8 +523,6 @@ class Achievements:
             "crowns": {b.badge.id: b.crowns for b in t.badges if b.crowns},
             "records": {r.id: r.day.isoformat() for r in t.records},
             "quests": sorted(q.id for q in t.quests if q.result),
-            # Only closed months: the running one is recapped once it closes.
-            "months": [m.month for m in t.months[:-1]],
         }
         before = memory.announced
         memory.announced = moments.remember(before, state)
@@ -560,16 +561,6 @@ class Achievements:
             moments.quest(q, t.quest_level, quest_rules.MAX_LEVEL)
             for q in t.quests
             if q.result and q.id not in before.get("quests", [])
-        ]
-        found += [
-            moments.recap(
-                m,
-                f"{m.kept_kwh * self.c.price:.2f} {self.c.hass.config.currency}"
-                if m.kept_kwh is not None
-                else None,
-            )
-            for m in t.months[:-1]
-            if m.month not in before.get("months", [])
         ]
         if not found:
             return

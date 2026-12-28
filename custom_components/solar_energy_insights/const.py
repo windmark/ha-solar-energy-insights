@@ -75,6 +75,8 @@ BACKFILL_DAYS: Final = 400
 # Closed days are rebuilt this far back each day: last night ends this morning.
 REBUILD_DAYS: Final = 3
 QUEST_HOUR: Final = 20
+# A closed week, month or year is told from this hour, not at midnight.
+RECAP_HOUR: Final = 9
 
 # Morning answers are kept from the first plan after sunrise if it comes before
 # this hour; the night answer from the first plan after it.

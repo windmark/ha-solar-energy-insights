@@ -39,6 +39,9 @@ class Memory:
     announced: dict[str, Any] | None = None
     # What was announced in the last two days, with when, for the dashboard.
     moments: list[dict[str, Any]] = field(default_factory=list)
+    # Closed weeks, months and years, by key: when each recap got ready, None
+    # for those already over when the first ones were told.
+    recaps: dict[str, str | None] = field(default_factory=dict)
     facts_version: int = 0
     # The counters the facts were built from; None if saved before it was kept.
     facts_from: list[str] | None = None
@@ -58,6 +61,7 @@ class Memory:
             "quests": self.quests,
             "announced": self.announced,
             "moments": self.moments,
+            "recaps": self.recaps,
             "facts_version": self.facts_version,
             "facts_from": self.facts_from,
             "battery": self.battery,
@@ -79,6 +83,7 @@ class Memory:
             quests=dict(data.get("quests") or {}),
             announced=data.get("announced"),
             moments=list(data.get("moments") or []),
+            recaps=dict(data.get("recaps") or {}),
             facts_version=int(data.get("facts_version") or 0),
             facts_from=data.get("facts_from"),
             battery={k: float(v) for k, v in (data.get("battery") or {}).items()},
