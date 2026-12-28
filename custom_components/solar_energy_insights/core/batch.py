@@ -1,7 +1,7 @@
 """Many battery runs at once: past nights, battery levels, hidden loads.
 
 Each run starts from its own level and draws its own load; all share the same
-half-hour slices and the same sun. The step from one slice to the next depends
+half-hour slices, and mostly the same sun. The step from one slice to the next depends
 on the level, so time is still walked in order, but every run moves together,
 as arrays. The rules are those of `battery.simulate`, which a test holds this to.
 """
@@ -87,7 +87,8 @@ def run(
     detail: bool = False,
     cap_kw: float | None = None,
 ) -> Runs:
-    """Step every run through the slices; *loads* is (runs, slices) kW.
+    """Step every run through the slices; *loads* is (runs, slices) kW, and
+    *sun* the slices', or (runs, slices) for a sun of each run's own.
 
     *record* keeps every level; *detail* keeps the bookkeeping `simulate` reports,
     which the nightly batch doesn't need. With *cap_kw*, the detail also counts
@@ -127,12 +128,13 @@ def run(
     for k in range(len(slices)):
         hours = slices.hours[k]
         use = np.maximum(loads[:, k], 0.0)
-        net = max(sun[k], 0.0) - use
+        made = np.maximum(sun[..., k], 0.0)
+        net = made - use
         charge_kw = np.minimum(np.maximum(net, 0.0), p_max)
         into = np.maximum(np.minimum(charge_kw * hours, (top - level) / eta), 0.0)
         level = np.maximum(np.minimum(level + into * eta, top), level)
         if detail:
-            pv_total += max(sun[k], 0.0) * hours
+            pv_total = pv_total + made * hours
             load_all += use * hours
             surplus = net > 0
             filled = surplus & (into < charge_kw * hours - 1e-9)

@@ -9,8 +9,10 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable, Mapping
 from datetime import date, datetime, timedelta
+from math import nan
 from typing import Any
 
+import numpy as np
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import statistics_during_period
 from homeassistant.config_entries import ConfigEntry
@@ -67,6 +69,8 @@ from .core.backtest import (
 from .core.battery import Rate
 from .core.changes import Answers, Change
 from .core.curtailment import Curtailed, Reading, curtailed
+from .core.estimate import JUDGED_FROM_KWH, Expected
+from .core.forecast import PvForecast
 from .core.live import FullScore, NightScore
 from .core.nights import (
     Appliance,
@@ -79,6 +83,8 @@ from .core.nights import (
 from .core.plan import HEAVY_SHARE, Plan, PlanInputs, plan
 from .core.sky import Sky
 from .core.snapshot import to_snapshot
+from .core.summary import CHARGE_BOUNDS, FILL_BOUNDS, Call, call
+from .core.trials import holds
 from .forecast_checkpoints import Checkpoints
 from .memory import MemoryStore
 from .scenario_lab import ScenarioLab
@@ -130,6 +136,8 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         self.checkpoints = Checkpoints(self)
         self.scenario_lab = ScenarioLab(self)
         self.signals = Signals(hass, entry)
+        # What the signals in use add to the next hours: the sun's log, and kW.
+        self.hints = (0.0, 0.0)
         # For an exact replay in diagnostics.
         self.last_inputs: PlanInputs | None = None
         # Readings taken from memory because the battery reports none right now.
@@ -143,6 +151,10 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         self.held_pct: float | None = None
         self.soc_steady: tuple[float, datetime] | None = None
         self.soc_awake_pct: float | None = None
+        # Whether the battery charges more and fills by sunset, as last said.
+        self.charge_call: Call | None = None
+        self.fill_call: Call | None = None
+        self._called_for: date | None = None
         self.charging_kw: float | None = None
         self._charge_seen: list[tuple[datetime, float]] = []
         # Solar curtailed at the feed-in cap today; None without a cap or the
@@ -187,7 +199,44 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
             standby_kw=self.standby_kw,
             heavy_share=self.heavy_share,
             export_cap_kw=self.export_cap_kw(),
+            expected=self.expected(local),
         )
+
+    def expected(self, now: datetime) -> Expected | None:
+        """What the estimate takes for the house in the hours ahead, once the
+        panels can tell how the day goes, and how past days went beside it."""
+        learned = self.sky.learned
+        if learned is None or not (learned.sun_ready and learned.use_ready):
+            return None
+        start = now.replace(minute=0, second=0, microsecond=0)
+        today, hour = now.date(), now.hour
+        # Only while the panels tell: at dusk and in the evening the usual use
+        # does better, and that is also what past days are compared with then.
+        before = self.base_forecast().energy(start - timedelta(hours=1), start)
+        judged = self.sky.follows and before >= JUDGED_FROM_KWH and hour > 0
+        misses = learned.misses(hour, start, judged=judged)
+        if not judged:
+            return Expected(start, None, misses)
+        # The hour just over is in the recorder a few minutes into this one.
+        known = hour if (today, hour - 1) in self.use else hour - 1
+        if known < 1:
+            return Expected(start, None, misses)
+        runs = [
+            sum(use.get((today, h), 0.0) for use in self.appliance_use.values())
+            for h in range(24)
+        ]
+        base = [
+            max(self.use.get((today, h), nan) - runs[h], 0.0)
+            if (today, h) in self.use
+            else nan
+            for h in range(24)
+        ]
+        ahead = learned.use_ahead(np.array(base), np.array(runs), known)
+        use_kw = tuple(
+            max(float(kw) + self.hints[1] * holds(k + 0.5), 0.0)
+            for k, kw in enumerate(ahead[hour - known :])
+        )
+        return Expected(start, use_kw, misses)
 
     def counted_appliances(self) -> list[Appliance]:
         """The appliances with their own counter, and what a run of each takes."""
@@ -373,14 +422,19 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
     async def _async_update_data(self) -> Plan:
         await self.async_load_use()
         previous: Plan | None = self.data
-        self._observe_sky()
-        self.note_charging(dt_util.utcnow())
         try:
             self.signals.observe(self.raw_forecast())
+            today = dt_util.now().date()
+            morning = PvForecast(self.morning_slots(today)).hourly(today, self.tz)
+            self.hints = self.signals.hints(list(morning))
         except Exception:
-            _LOGGER.exception("Could not record the signals on trial")
+            _LOGGER.exception("Could not read the signals on trial")
+            self.hints = (0.0, 0.0)
+        self._observe_sky()
+        self.note_charging(dt_util.utcnow())
         self.last_inputs = self.inputs()
         result = plan(self.last_inputs)
+        self._call_chances(result)
         self._remember(result)
         self.evening_used_kwh = self._evening_used(self.last_inputs)
         self._note_answers(result)
@@ -394,6 +448,18 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
             _LOGGER.exception("Could not estimate today's curtailment")
         return result
 
+    def _call_chances(self, p: Plan) -> None:
+        """What the chances are said as: steady within a day."""
+        for_day = dt_util.as_local(p.sunset).date()
+        if p.spread is None or self._called_for != for_day:
+            self.charge_call = self.fill_call = None
+        self._called_for = for_day
+        if p.spread is not None:
+            self.charge_call = call(
+                p.spread.chance_more, CHARGE_BOUNDS, self.charge_call
+            )
+            self.fill_call = call(p.spread.chance_full, FILL_BOUNDS, self.fill_call)
+
     def _observe_sky(self) -> None:
         """Let the weather corrections read the solar counter, against
         Solcast."""
@@ -401,9 +467,10 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         self.sky = self.sky.observe(
             dt_util.utcnow(),
             self._solar_counter_kwh(),
-            self.raw_forecast(),
+            self.base_forecast(),
             self.tz,
             capped=capped,
+            hint=self.hints[0],
         )
 
     async def _async_curtailed(self) -> None:

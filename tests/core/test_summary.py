@@ -13,8 +13,10 @@ import pytest
 from custom_components.solar_energy_insights.core.summary import (
     CLAUSE_MAX,
     HEADLINE_MAX,
+    Call,
     Facts,
     Row,
+    call,
     summarize,
 )
 from tests.core.helpers import TZ
@@ -114,6 +116,65 @@ def test_a_charging_battery_is_never_said_to_be_done() -> None:
     for idle in (0.0, None):
         s = summarize(replace(now, charging_kw=idle))
         assert row(s, "Battery").main == "No more charging today"
+
+
+def test_what_the_battery_does_is_said_as_surely_as_it_is_known() -> None:
+    now = facts(13, 13, soc=28.0, peak=28, peak_cloudy=28, sunset_pct=16, fills=Call.NO)
+
+    no = summarize(replace(now, charges=Call.NO, peak_high=29))
+    maybe = summarize(replace(now, charges=Call.MAYBE, peak_high=36))
+    yes = summarize(replace(now, charges=Call.YES, peak=34, peak_high=39))
+
+    assert row(no, "Battery").main == "No more charging today"
+    assert row(maybe, "Battery").main == "May charge a bit more"
+    assert row(maybe, "Battery").detail == ("28% now", "likely 28–36%")
+    assert row(maybe, "Heavy loads").main == "No spare sun today"
+    assert row(yes, "Battery").main == "Peaks at 34%"
+    assert row(yes, "Battery").detail == ("likely 28–39%",)
+
+
+def test_a_battery_that_fills_on_some_days_only_may_fill() -> None:
+    now = facts(10, full_at=at(13, 40), peak=100, peak_cloudy=74, peak_high=100)
+
+    maybe = summarize(replace(now, charges=Call.YES, fills=Call.MAYBE))
+    yes = summarize(
+        replace(now, charges=Call.YES, fills=Call.YES, full_cloudy=at(14, 30))
+    )
+    # The expected day doesn't fill it, most past days did: neither is certain.
+    split = summarize(replace(now, charges=Call.YES, fills=Call.YES, full_at=None))
+
+    assert row(maybe, "Battery").main == "May fill ~13:40"
+    assert row(maybe, "Battery").detail[0] == "likely 74–100%"
+    assert row(yes, "Battery").main == "Full ~13:40"
+    assert row(yes, "Battery").detail[0] == "likely by ~14:30"
+    assert row(split, "Battery").main == "May fill today"
+
+
+def test_in_the_evening_tomorrow_may_fill() -> None:
+    s = summarize(
+        facts(
+            20,
+            full_at=at(13, 40, DAY + timedelta(days=1)),
+            peak_cloudy=55,
+            peak_high=100,
+            charges=Call.YES,
+            fills=Call.MAYBE,
+        )
+    )
+
+    assert row(s, "Tomorrow").main == "May fill ~13:40 tomorrow"
+    assert len(row(s, "Tomorrow").main) <= HEADLINE_MAX
+
+
+def test_a_chance_around_a_bound_keeps_its_words() -> None:
+    bounds = (0.2, 0.7)
+
+    assert call(0.18, bounds) is Call.NO
+    assert call(0.18, bounds, Call.MAYBE) is Call.MAYBE
+    assert call(0.22, bounds, Call.NO) is Call.NO
+    assert call(0.30, bounds, Call.NO) is Call.MAYBE
+    assert call(0.72, bounds, Call.MAYBE) is Call.MAYBE
+    assert call(0.90, bounds, Call.MAYBE) is Call.YES
 
 
 def test_the_heavy_loads_spare_sun_is_counted_like_the_surplus() -> None:

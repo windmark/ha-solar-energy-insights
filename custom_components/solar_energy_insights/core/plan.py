@@ -15,6 +15,7 @@ import numpy as np
 from . import batch
 from .batch import Floats, Slices
 from .battery import Battery, Rate, Simulation, simulate
+from .estimate import Expected
 from .forecast import PvForecast, Quantile
 from .nights import HourlyUse, PastDay, past_days, recent_use, typical
 
@@ -27,6 +28,10 @@ TYPICAL_SHARE = 0.5
 HEAVY_SHARE = 0.8
 HALF_HOUR = timedelta(minutes=30)
 CHARGE_STEP_PCT = 0.5
+# The likely range: from the 10th to the 90th percentile of the replayed days.
+LOW_SHARE, HIGH_SHARE = 0.1, 0.9
+# Charging by at least this much is worth saying.
+MORE_PCT = 1.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +58,9 @@ class PlanInputs:
     export_cap_kw: float | None = None
     # The solar power whose next arrival the plan reports (solar_from). None: not asked.
     solar_from_kw: float | None = None
+    # The house in the hours ahead by the last hours, and how past days went
+    # beside the estimate. None: its usual use, and no range.
+    expected: Expected | None = None
 
     @property
     def sun_up(self) -> bool:
@@ -125,6 +133,30 @@ class Charge:
     peak_pct: float
     peak_pct_cloudy: float
     sunset_pct: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class Spread:
+    """How the battery could do until the next sunset: past days' misses
+    replayed on it. Each range holds four in five of them."""
+
+    replays: int
+    peak_low_pct: float
+    peak_high_pct: float
+    sunset_low_pct: float
+    sunset_high_pct: float
+    # The share of them that charge noticeably more, and that fill the battery.
+    chance_more: float
+    chance_full: float
+    # When it fills in the slow case; None if it doesn't then.
+    full_at_slow: datetime | None
+    # The sun until sunset, kWh.
+    pv_low_kwh: float
+    pv_high_kwh: float
+    surplus_low_kwh: float
+    clipped_low_kwh: float
+    # The battery's path in the poor case.
+    curve_low: tuple[tuple[datetime, float], ...] = field(repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,6 +237,8 @@ class Plan:
     # When the expected sun next reaches solar_from_kw; None: it doesn't, or not asked.
     solar_from: datetime | None = None
     solar_from_kw: float | None = None
+    # None until enough past days are learned from.
+    spread: Spread | None = None
 
     @property
     def sun_up(self) -> bool:
@@ -244,7 +278,17 @@ def _loads(i: PlanInputs, slices: Slices, days: list[PastDay]) -> Floats:
     return np.array([slices.sample(_house(i, day.rate)) for day in days])
 
 
-def _night(i: PlanInputs, days: list[PastDay], sun: Rate) -> Night | None:
+def _until_sunset(i: PlanInputs, slices: Slices, loads: Floats, day: Rate) -> Floats:
+    """The past days' loads, moved until sunset to go around what the plan
+    expects of today, so the night starts where the battery's own answer ends."""
+    if i.expected is None or i.expected.use_kw is None or not i.sun_up:
+        return loads
+    usual = np.median(loads, axis=0)
+    around = np.maximum(loads - usual + slices.sample(day), 0.0)
+    return np.where(slices.night, loads, around)
+
+
+def _night(i: PlanInputs, days: list[PastDay], sun: Rate, day: Rate) -> Night | None:
     """Replay the last nights from now until sunrise, all at once.
 
     By day only what happens after sunset counts: reaching the reserve this
@@ -254,12 +298,13 @@ def _night(i: PlanInputs, days: list[PastDay], sun: Rate) -> Night | None:
         return None
     mark = i.sunset if i.sun_up else None
     slices = Slices.between(i.now, i.sunrise, mark)
+    loads = _loads(i, slices, days)
     runs = batch.run(
         i.battery,
         np.full(len(days), i.battery.soc_pct),
         slices,
         slices.sample(sun),
-        _loads(i, slices, days),
+        _until_sunset(i, slices, loads, day),
         record=True,
     )
     outcomes = tuple(
@@ -393,12 +438,16 @@ def _halves(i: PlanInputs, load: Rate) -> Halves:
     return out
 
 
-def _day(halves: Halves, expected: Simulation, cloudy: Simulation) -> Day:
+def _day(
+    halves: Halves,
+    expected: Simulation,
+    cloudy: tuple[tuple[datetime, float], ...],
+) -> Day:
     return Day(
         pv_kwh=expected.pv_kwh,
         load_kwh=expected.load_kwh,
         reserve_at=expected.reserve_at,
-        curve_cloudy=cloudy.points,
+        curve_cloudy=cloudy,
         slots=tuple((t, round(pv, 3), round(use, 3)) for t, pv, use in halves),
     )
 
@@ -436,6 +485,82 @@ def _charge(
         clip_until=expected.clip_until,
     )
     return charge, surplus, expected, cloudy
+
+
+def _spread(i: PlanInputs, load: Rate) -> Spread | None:
+    """Every past day's misses, sun and house together, on today's battery."""
+    misses = i.expected.misses if i.expected else None
+    if misses is None:
+        return None
+    slices = Slices.between(i.now, i.sunset, None)
+    if not len(slices):
+        return None
+    suns = misses.suns(slices.starts, slices.sample(_sun(i.pv, Quantile.P50)))
+    b, count = i.battery, len(misses)
+    runs = batch.run(
+        b,
+        np.full(count, b.soc_pct),
+        slices,
+        suns,
+        misses.loads(slices.starts, slices.sample(load)),
+        record=True,
+        detail=True,
+        cap_kw=i.export_cap_kw,
+    )
+    assert runs.levels_pct is not None
+    assert runs.detail is not None
+    levels = runs.levels_pct
+    peaks, ends, made = levels.max(axis=1), levels[:, -1], suns @ slices.hours
+
+    def low(values: Floats) -> float:
+        return batch.quantile(values, LOW_SHARE)
+
+    def high(values: Floats) -> float:
+        return batch.quantile(values, HIGH_SHARE)
+
+    full = [t for t in runs.detail["full_at"] if t is not None]
+    when = np.array(
+        [math.inf if t is None else t.timestamp() for t in runs.detail["full_at"]]
+    )
+    slow = high(when)
+    path = np.quantile(levels, LOW_SHARE, axis=0)
+    return Spread(
+        replays=count,
+        peak_low_pct=low(peaks),
+        peak_high_pct=high(peaks),
+        sunset_low_pct=low(ends),
+        sunset_high_pct=high(ends),
+        chance_more=float((peaks > b.soc_pct + MORE_PCT).mean()),
+        chance_full=len(full) / count,
+        full_at_slow=None if math.isinf(slow) else datetime.fromtimestamp(slow, UTC),
+        pv_low_kwh=low(made),
+        pv_high_kwh=high(made),
+        surplus_low_kwh=low(
+            runs.detail["export_kwh"] + runs.detail["export_before_full_kwh"]
+        ),
+        clipped_low_kwh=low(runs.detail["clipped_kwh"]),
+        curve_low=tuple(
+            zip((*slices.starts, i.sunset), (float(v) for v in path), strict=True)
+        ),
+    )
+
+
+def _by_spread(charge: Charge, surplus: Surplus, s: Spread) -> tuple[Charge, Surplus]:
+    """The poor case as past days had it, in place of Solcast's cloudy one."""
+    return (
+        replace(
+            charge,
+            full_at_cloudy=None
+            if charge.full_at is None or s.full_at_slow is None
+            else max(charge.full_at, s.full_at_slow),
+            peak_pct_cloudy=min(s.peak_low_pct, charge.peak_pct),
+        ),
+        replace(
+            surplus,
+            cloudy_kwh=min(s.surplus_low_kwh, surplus.total_kwh),
+            clipped_cloudy_kwh=min(s.clipped_low_kwh, surplus.clipped_kwh),
+        ),
+    )
 
 
 def _slot(t: datetime) -> datetime:
@@ -531,22 +656,33 @@ def _budget(i: PlanInputs, night: Night, start_pct: float) -> Night:
     )
 
 
+def _load(i: PlanInputs, days: list[PastDay]) -> Rate:
+    """The house until sunset: as the last hours tell, else its usual use."""
+    if i.expected is not None and i.expected.use_kw is not None:
+        return _house(i, i.expected.use_at)
+    # The same recent days as the night, so the day and the night agree. With
+    # no full day yet, today's hours so far are better than a house using nothing.
+    recent = recent_use(i.use, _today(i), [d.days_ago for d in days]) if days else i.use
+    return _house(i, typical(recent, i.tz))
+
+
 def night(i: PlanInputs) -> Night | None:
     """Only the plan's night: the recent nights replayed from now to sunrise.
     The same as plan(i).night, less the evening budget."""
-    return _night(i, _days(i), _sun(i.pv, Quantile.P50))
+    days = _days(i)
+    return _night(i, days, _sun(i.pv, Quantile.P50), _load(i, days))
 
 
 def plan(i: PlanInputs) -> Plan:
     """Answer the questions for the moment in *i*."""
     days = _days(i)
-    # The same recent days as the night, so the day and the night agree. With
-    # no full day yet, today's hours so far are better than a house using nothing.
-    recent = recent_use(i.use, _today(i), [d.days_ago for d in days]) if days else i.use
-    load = _house(i, typical(recent, i.tz))
+    load = _load(i, days)
     charge, surplus, expected, cloudy = _charge(i, load)
+    spread = _spread(i, load)
+    if spread is not None:
+        charge, surplus = _by_spread(charge, surplus, spread)
     sun = _sun(i.pv, Quantile.P50)
-    night = _night(i, days, sun)
+    night = _night(i, days, sun, load)
     if night is not None:
         start_pct = charge.sunset_pct if i.sun_up else i.battery.soc_pct
         night = _budget(
@@ -575,7 +711,8 @@ def plan(i: PlanInputs) -> Plan:
         charge_limit_pct=i.battery.ceiling_pct,
         charge_limit_now_pct=i.limit_now_pct,
         curve=expected.points,
-        day=_day(halves, expected, cloudy),
+        day=_day(halves, expected, spread.curve_low if spread else cloudy.points),
+        spread=spread,
         solar_from=None
         if i.solar_from_kw is None
         else i.pv.first_reach(i.solar_from_kw, i.now),

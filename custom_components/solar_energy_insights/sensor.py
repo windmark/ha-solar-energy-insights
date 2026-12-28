@@ -93,6 +93,19 @@ def _recent_extra(p: Plan, c: InsightsCoordinator) -> dict[str, Any]:
     return {} if p.night is None else c.recent_nights()
 
 
+def _likely(p: Plan) -> dict[str, Any]:
+    """The battery's likely range by sunset, from past days' misses."""
+    s = p.spread
+    if s is None:
+        return {}
+    return {
+        "chance_full_pct": round(s.chance_full * 100),
+        "chance_more_pct": round(s.chance_more * 100),
+        "peak_range": [round(s.peak_low_pct), round(s.peak_high_pct)],
+        "sunset_range": [round(s.sunset_low_pct), round(s.sunset_high_pct)],
+    }
+
+
 SENSORS: tuple[InsightsSensorDescription, ...] = (
     InsightsSensorDescription(
         key="battery_full_at",
@@ -104,6 +117,7 @@ SENSORS: tuple[InsightsSensorDescription, ...] = (
             "cloudy": iso(p.charge.full_at_cloudy),
             "peak": round(p.charge.peak_pct),
             "peak_cloudy": round(p.charge.peak_pct_cloudy),
+            **_likely(p),
         },
     ),
     InsightsSensorDescription(
@@ -332,6 +346,14 @@ STATUS: tuple[InsightsStatusDescription, ...] = (
             "days": c.sky.today.days,
             "raw_error_kwh": _r(c.sky.today.raw_error_kwh),
             "corrected_error_kwh": _r(c.sky.today.corrected_error_kwh),
+            "signals_in_use": sorted(
+                {
+                    t["signal"]
+                    for ts in c.signals.trials().values()
+                    for t in ts
+                    if t["used"]
+                }
+            ),
         },
     ),
     InsightsStatusDescription(
@@ -382,16 +404,39 @@ def _today_kwh(
     return round(made + pv.energy(now, start + timedelta(days=1), quantile), 2)
 
 
+def _today_range(c: InsightsCoordinator) -> tuple[float, float]:
+    """The likely range of what today comes to, kWh: what was made, and the sun
+    left as past days had it at this hour. Without enough of them, Solcast's:
+    its own top, as fog can lift after all."""
+    p, made = c.plan, c.solar_today_kwh()
+    now = dt_util.now(c.tz)
+    if (
+        p is None
+        or p.spread is None
+        or made is None
+        or p.sunset <= now
+        or p.sunset.astimezone(c.tz).date() != now.date()
+    ):
+        low = _today_kwh(c, quantile=Quantile.P10)
+        return low, _today_kwh(c, solcast=True, quantile=Quantile.P90)
+    total = _today_kwh(c)
+    left = c.forecast().energy(now, p.sunset)
+    return (
+        round(total - max(left - p.spread.pv_low_kwh, 0.0), 2),
+        round(total + max(p.spread.pv_high_kwh - left, 0.0), 2),
+    )
+
+
 def _forecast_attrs(c: InsightsCoordinator) -> dict[str, Any]:
     now = dt_util.now(c.tz)
     today = now.date()
     midnight = datetime.combine(today + timedelta(days=1), time(), c.tz)
     forecast = c.forecast()
+    low, high = _today_range(c)
     return {
         "remaining_kwh": round(forecast.energy(now, midnight), 2),
-        # The likely range. The top is Solcast's own: fog can lift after all.
-        "low_kwh": _today_kwh(c, quantile=Quantile.P10),
-        "high_kwh": _today_kwh(c, solcast=True, quantile=Quantile.P90),
+        "low_kwh": low,
+        "high_kwh": high,
         "tomorrow_kwh": _day_kwh(c, 1),
         "solcast_kwh": _day_kwh(c, 0, solcast=True),
         "solcast_tomorrow_kwh": _day_kwh(c, 1, solcast=True),

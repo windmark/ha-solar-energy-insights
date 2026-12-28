@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import MISSING, fields, replace
 
+import numpy as np
 import pytest
 
 from custom_components.solar_energy_insights.core.backtest import (
@@ -12,6 +13,7 @@ from custom_components.solar_energy_insights.core.backtest import (
     score,
 )
 from custom_components.solar_energy_insights.core.battery import Battery
+from custom_components.solar_energy_insights.core.estimate import Expected, Misses
 from custom_components.solar_energy_insights.core.plan import PlanInputs, plan
 from custom_components.solar_energy_insights.core.snapshot import (
     evenings_from_snapshot,
@@ -104,6 +106,8 @@ def test_every_input_survives_the_round_trip() -> None:
     """Every field but the extra load (a question, not an input) is kept."""
     use = history(SUMMER.day, HOUSES["flat"])
     base = inputs(SUMMER, at(SUMMER.day, 10), peak_kw=6.0, use=use, soc=35)
+    start = at(SUMMER.day, 10)
+    misses = Misses(start, np.array([[0.5, -0.25]]), np.array([[0.1, 1.5]]), soft=0.15)
     original = replace(
         base,
         battery=Battery(
@@ -121,6 +125,7 @@ def test_every_input_survives_the_round_trip() -> None:
         charge_limit_now_pct=80.0,
         export_cap_kw=7.5,
         solar_from_kw=2.0,
+        expected=Expected(start, (0.5, 1.25), misses),
     )
     for f in fields(PlanInputs):
         if f.name != "extra" and f.default is not MISSING:
@@ -130,6 +135,10 @@ def test_every_input_survives_the_round_trip() -> None:
 
     assert restored.pv.slots == original.pv.slots
     assert replace(restored, pv=original.pv) == original
+    assert restored.expected is not None
+    assert restored.expected.misses is not None
+    assert (restored.expected.misses.sun == misses.sun).all()
+    assert (restored.expected.misses.use == misses.use).all()
 
 
 def test_a_held_batterys_reported_floor_is_kept_for_the_backtest() -> None:

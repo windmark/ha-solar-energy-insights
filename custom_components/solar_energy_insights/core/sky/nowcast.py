@@ -24,8 +24,10 @@ WINDOW = timedelta(hours=1)
 MIN_SPAN = timedelta(minutes=45)
 # The latest reading must be this recent.
 FRESH = timedelta(minutes=10)
+# The estimate also reads this long back.
+LONGER = timedelta(hours=3)
 # Readings older than this are dropped.
-KEEP = timedelta(minutes=90)
+KEEP = LONGER + timedelta(minutes=20)
 # Below this forecast for the hour read, there is too little light to judge.
 MIN_EXPECTED_KWH = 0.2
 # The hour must make less than this share of its forecast.
@@ -76,6 +78,18 @@ def remember(seen: Seen, now: datetime, counter_kwh: float | None) -> Seen:
         seen = ()
     kept = tuple((t, kwh) for t, kwh in seen if now - t <= KEEP)
     return (*kept, (now, counter_kwh))
+
+
+def made_over(
+    seen: Seen, forecast: PvForecast, window: timedelta
+) -> tuple[float, float] | None:
+    """What was made up to the latest reading and what was forecast for it, kWh:
+    over *window*, or as far back as the readings go."""
+    if len(seen) < 2:
+        return None
+    end, last = seen[-1]
+    begin, first = next((t, kwh) for t, kwh in seen if end - t <= window + FRESH)
+    return (last - first, forecast.energy(begin, end)) if begin < end else None
 
 
 def judged_from(forecast: PvForecast, day: date, tz: tzinfo) -> datetime | None:

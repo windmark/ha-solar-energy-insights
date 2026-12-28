@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, tzinfo
+from enum import StrEnum
 from typing import Any
 
 HEAVY_EVENING_FACTOR = 1.3
@@ -21,8 +22,34 @@ NIGHT_FROM_HOUR = 22
 # From this hour (and after midnight) the next day's row says when the sun gets going.
 SOLAR_FROM_HOUR = 18
 
+# A chance below the first is said as no, above the second as yes, between them
+# as maybe; what was said stays until the chance is this far past the bound.
+CHARGE_BOUNDS = (0.2, 0.7)
+FILL_BOUNDS = (0.3, 0.7)
+CHANCE_MARGIN = 0.05
+
 HEADLINE_MAX = 25
 CLAUSE_MAX = 45
+
+
+class Call(StrEnum):
+    """What a chance is said as."""
+
+    NO = "no"
+    MAYBE = "maybe"
+    YES = "yes"
+
+
+def call(chance: float, bounds: tuple[float, float], was: Call | None = None) -> Call:
+    """The words for a chance, steady while it hovers around a bound."""
+
+    def said(value: float) -> Call:
+        low, high = bounds
+        return Call.NO if value < low else Call.YES if value > high else Call.MAYBE
+
+    if was in (said(chance - CHANCE_MARGIN), said(chance + CHANCE_MARGIN)):
+        return was
+    return said(chance)
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +80,11 @@ class Facts:
     solar_from_kw: float | None = None
     peak: float | None = None
     peak_cloudy: float | None = None
+    # From past days' misses: whether it charges more and fills by sunset, and
+    # the highest level's likely range. None without enough past days.
+    charges: Call | None = None
+    fills: Call | None = None
+    peak_high: float | None = None
     sunset_pct: float | None = None
     spare: float | None = None
     grid_kwh: float | None = None
@@ -155,15 +187,23 @@ class _Words:
         )
         self.full = f.soc is not None and f.soc >= f.limit - 0.5
         self.charging = f.charging_kw is not None and f.charging_kw > 0
-        # The expected peak is where the battery is now: charging is over, unless
-        # the battery is charging. What it does wins over what was expected.
+        self.fills = f.fills
+        if f.fills is not None and (f.full_at is None) == (f.fills is Call.YES):
+            # The expected day and the chance disagree: neither is certain.
+            self.fills = Call.MAYBE
+        # Charging is over: most past days say so, or without them, the expected
+        # peak is where the battery is now. A battery that is charging wins over
+        # what was expected.
         no_more = (
             f.sun_up
             and not self.full
-            and f.full_at is None
             and f.peak is not None
             and f.soc is not None
-            and f.peak <= f.soc + 0.5
+            and (
+                (f.full_at is None and f.peak <= f.soc + 0.5)
+                if f.charges is None
+                else f.charges is Call.NO and self.fills is Call.NO
+            )
         )
         self.done_charging = no_more and not self.charging
         self.charging_anyway = no_more and self.charging
@@ -202,8 +242,24 @@ class _Words:
         t -= timedelta(minutes=t.minute % 5)
         return f"{f.solar_from_kw:g} kW of sun from ~{t:%H:%M}"
 
+    def range(self) -> str:
+        """The highest level's likely range."""
+        f = self.f
+        if f.peak_high is None or f.peak_cloudy is None:
+            return ""
+        low, high = _round(f.peak_cloudy), _round(f.peak_high)
+        return f"likely {low}–{high}%" if high > low else ""
+
     def cloudy_note(self) -> str:
         f = self.f
+        if f.fills is not None:
+            if self.fills is not Call.YES:
+                return self.range()
+            if f.full_cloudy is not None:
+                return f"likely by ~{self.hm(f.full_cloudy)}"
+            return (
+                "" if f.peak_cloudy is None else f"may stop at {_round(f.peak_cloudy)}%"
+            )
         if f.full_cloudy is not None:
             return f"cloudier: ~{self.hm(f.full_cloudy)}"
         if (
@@ -422,6 +478,20 @@ class _Words:
                 ),
                 "battery",
             )
+        if self.fills is Call.MAYBE:
+            return self.may_fill("Battery", "battery", at_sunset)
+        level = f.peak is None or f.soc is None or f.peak <= f.soc + 0.5
+        if f.full_at is None and (
+            f.charges is Call.MAYBE or (f.charges is Call.YES and level)
+        ):
+            return Row(
+                "Battery",
+                "mdi:battery-charging-50",
+                "warn",
+                "May charge a bit more",
+                _two("" if f.soc is None else f"{_round(f.soc)}% now", self.range()),
+                "battery",
+            )
         if f.full_at is not None:
             tomorrow = "" if self.same_day(f.full_at) else " tomorrow"
             detail = (
@@ -449,7 +519,10 @@ class _Words:
         detail = (
             drift
             if drift
-            else (cloudier, f"charge limit {_round(f.limit)}%" if f.limit < 100 else "")
+            else (
+                cloudier if f.peak_high is None else self.range(),
+                f"charge limit {_round(f.limit)}%" if f.limit < 100 else "",
+            )
         )
         return Row(
             "Battery",
@@ -458,6 +531,21 @@ class _Words:
             f"Peaks at {peak}%{later}",
             _two(*detail),
             "battery",
+        )
+
+    def may_fill(self, label: str, target: str, other: str) -> Row:
+        """The battery fills on some past days and not on others."""
+        f = self.f
+        same = f.full_at is None or self.same_day(f.full_at)
+        day = " tomorrow" if self.next_day == "tomorrow" and same is False else ""
+        when = f" ~{self.hm(f.full_at)}{day}" if f.full_at else f" {self.next_day}"
+        return Row(
+            label,
+            "mdi:battery-charging-high",
+            "warn",
+            f"May fill{when}",
+            _two(self.range(), other),
+            target,
         )
 
     def battery_now(self) -> Row:
@@ -493,6 +581,8 @@ class _Words:
 
     def next_battery(self, label: str) -> Row:
         f = self.f
+        if self.fills is Call.MAYBE:
+            return self.may_fill(label, "forecast", self.solar_from())
         if f.full_at is not None:
             when = "" if self.same_day(f.full_at) else " tomorrow"
             return Row(

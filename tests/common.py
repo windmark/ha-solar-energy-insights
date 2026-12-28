@@ -158,8 +158,10 @@ async def setup_entry(
     hass: HomeAssistant,
     options: dict[str, Any] | None = None,
     data: dict[str, Any] | None = None,
+    entry_id: str | None = None,
 ) -> MockConfigEntry:
     entry = MockConfigEntry(
+        entry_id=entry_id,
         domain=const.DOMAIN,
         title="Solar Energy Insights",
         data=dict(ENTITIES) if data is None else data,

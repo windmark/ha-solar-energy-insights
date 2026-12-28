@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import bisect
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 from enum import StrEnum
@@ -149,9 +149,18 @@ class PvForecast:
             prev_t, prev_kw = mid, value
         return None
 
-    def scaled(self, factor: Any) -> PvForecast:
+    def scaled(self, factor: Callable[[datetime], float]) -> PvForecast:
         """Return the forecast with each slot multiplied by ``factor(start)``."""
+        return self.mapped(lambda slot: factor(slot.start))
+
+    def mapped(self, factor: Callable[[Slot], float]) -> PvForecast:
+        """Return the forecast with each slot multiplied by ``factor(slot)``."""
         return PvForecast(
-            Slot(s.start, s.p50 * (f := factor(s.start)), s.p10 * f, s.p90 * f)
+            Slot(s.start, s.p50 * (f := factor(s)), s.p10 * f, s.p90 * f)
             for s in self._slots
         )
+
+    def replaced(self, day: date, tz: tzinfo, slots: Iterable[Slot]) -> PvForecast:
+        """Return the forecast with *day*'s slots replaced by *slots*."""
+        kept = [s for s in self._slots if s.start.astimezone(tz).date() != day]
+        return PvForecast([*kept, *slots])
