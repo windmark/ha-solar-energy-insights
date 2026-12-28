@@ -164,6 +164,8 @@ flowchart TD
 | Sensors                                        | Solar score today (live), level, rank, the four streaks, the quest                                                                                                             |
 | Event `solar_energy_insights_achievement`      | `kind` (level, badge, crown, record, quest, recap), `title`, `message`, `explain`, `icon`                                                                                      |
 | WebSocket `solar_energy_insights/achievements` | The whole room: today, level, rank, streaks, records, badges with rarity and riddles, quests, monthly recaps, the week against a year ago, profile, the last two days' moments |
+| WebSocket `solar_energy_insights/recaps`       | Every week, month and year that can be told, with when it got ready                                                                                                            |
+| WebSocket `solar_energy_insights/recap`        | One recap's slides, by `key`: `2026-W52`, `2026-12` or `2026`                                                                                                                  |
 | Diagnostics                                    | Days of facts, quests, and the room                                                                                                                                            |
 
 ## As built
