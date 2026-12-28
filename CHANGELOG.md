@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.73.0] - 2026-12-28
+
 ### Added
 
 - Inverter fault codes: a setting filled in for EcoFlow PowerOcean (Active Fault Codes). Every
