@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.69.0] - 2026-12-28
+
 ### Added
 
 - Battery: how sure an answer is. "No more charging today" is said only when fewer than one in
