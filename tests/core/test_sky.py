@@ -227,6 +227,19 @@ def test_the_handover_stays_for_the_day_and_ends_with_it() -> None:
     assert next_day.handover is None
 
 
+def test_started_after_sunset_the_day_keeps_its_forecast() -> None:
+    forecast = sunny(TODAY, TODAY + timedelta(days=1))
+    grey = Sky.none().learned_from(*days(40, grey_spells), TODAY)
+    ran_all_day = watched(1.0, before=grey)
+    noon, evening = at(TODAY, 12), at(TODAY, 22)
+
+    restarted = grey.observe(evening, 200.0, forecast, TZ)
+    by_noon = grey.observe(noon, None, forecast, TZ)
+
+    assert restarted.handover == ran_all_day.handover
+    assert by_noon.handover is None
+
+
 def test_output_held_at_the_feed_in_cap_is_not_read_as_fog() -> None:
     forecast = sunny(TODAY)
 
