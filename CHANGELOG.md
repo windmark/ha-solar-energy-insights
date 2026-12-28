@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Past nights are judged by the reserve they had, not by today's.
+
 ## [0.67.0] - 2026-12-27
 
 ### Fixed

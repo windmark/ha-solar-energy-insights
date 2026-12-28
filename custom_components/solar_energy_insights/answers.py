@@ -26,7 +26,6 @@ from .const import (
 )
 from .core import live
 from .core.backtest import (
-    LASTED_ABOVE_FLOOR_PCT,
     Calibration,
     Evening,
     Score,
@@ -235,6 +234,7 @@ class AnswersMixin(ReadingsMixin):
                 "spare_kwh": p.night.typical.spare_kwh,
                 "lasts": p.night.typical.lasts,
                 "outlook": str(p.night.outlook),
+                "reserve_pct": self.reported_floor_pct(),
             }
             changed = True
         if changed:
@@ -253,13 +253,8 @@ class AnswersMixin(ReadingsMixin):
         except UpdateFailed:
             return
         # The night answers, against the same evenings the backtest uses.
-        floor, cap = battery.floor_pct, battery.capacity_kwh
-        spare = {
-            e.day: max(e.lowest_soc - floor, 0.0) / 100 * cap for e in self.evenings
-        }
-        lasted = {
-            e.day: e.lowest_soc > floor + LASTED_ABOVE_FLOOR_PCT for e in self.evenings
-        }
+        spare = {e.day: e.spare_kwh(battery) for e in self.evenings}
+        lasted = {e.day: e.lasted(battery) for e in self.evenings}
         answers = {
             date.fromisoformat(day): NightAnswer(a["spare_kwh"], a["lasts"])
             for day, a in memory.nights.items()

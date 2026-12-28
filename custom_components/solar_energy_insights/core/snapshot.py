@@ -67,7 +67,7 @@ def to_snapshot(
         # The house's use per local clock hour: [date, hour, kWh].
         "use": [[d.isoformat(), hour, kwh] for (d, hour), kwh in sorted(i.use.items())],
         "evenings": [
-            [e.day.isoformat(), e.start_soc, _iso(e.sunrise), e.lowest_soc]
+            [e.day.isoformat(), e.start_soc, _iso(e.sunrise), e.lowest_soc, e.floor_pct]
             for e in evenings
         ],
     }
@@ -130,6 +130,13 @@ def reported_floor_from_snapshot(data: Mapping[str, Any]) -> float | None:
 def evenings_from_snapshot(data: Mapping[str, Any]) -> list[Evening]:
     """The evenings the night answer was scored on, for replaying the backtest."""
     return [
-        Evening(date.fromisoformat(d), float(start), _time(sunrise), float(lowest))
-        for d, start, sunrise, lowest in _payload(data).get("evenings", [])
+        # Absent in files saved before each night's reserve was kept.
+        Evening(
+            date.fromisoformat(d),
+            float(start),
+            _time(sunrise),
+            float(lowest),
+            floor[0] if floor else None,
+        )
+        for d, start, sunrise, lowest, *floor in _payload(data).get("evenings", [])
     ]

@@ -212,6 +212,11 @@ class Series:
     solar_peak: Hourly | None = None
     # The highest state of charge per five minutes, where still kept.
     soc_fine: Mapping[datetime, float] | None = None
+    # The battery's floor in each hour, where known.
+    floor: Hourly | None = None
+
+    def floor_at(self, key: tuple[date, int], default_pct: float) -> float:
+        return default_pct if self.floor is None else self.floor.get(key, default_pct)
 
 
 def _day(
@@ -295,10 +300,13 @@ def build(
         full_at=full_at,
         night_lasted=None
         if evening is None
-        else evening.lowest_soc > floor_pct + LASTED_ABOVE_FLOOR_PCT,
+        else evening.lowest_soc > evening.floor(floor_pct) + LASTED_ABOVE_FLOOR_PCT,
         night_spare_kwh=None
         if evening is None
-        else round(max(evening.lowest_soc - floor_pct, 0) / 100 * capacity_kwh, 3),
+        else round(
+            max(evening.lowest_soc - evening.floor(floor_pct), 0) / 100 * capacity_kwh,
+            3,
+        ),
         forecast_kwh=forecast_kwh,
         peak_kw=None if peaks is None else round(max(peaks), 3),
         said_full_at=datetime.fromisoformat(said_full_at) if said_full_at else None,
@@ -357,7 +365,7 @@ def _hour_off(
     return (
         allowed > 0
         and low is not None
-        and low > floor_pct + CARRYING_ABOVE_FLOOR_PCT
+        and low > s.floor_at(key, floor_pct) + CARRYING_ABOVE_FLOOR_PCT
         and imp <= allowed + NOISE_KWH
     )
 
@@ -406,6 +414,7 @@ def spike_share(
     house: Hourly | None,
     soc_min: Hourly | None,
     floor_pct: float,
+    floors: Hourly | None = None,
 ) -> tuple[float, int]:
     """The grid's share of the house's use that load spikes cause, learned from
     hours the battery had plenty and could cover the house: their high end
@@ -416,7 +425,8 @@ def spike_share(
     shares = sorted(
         max(imp, 0.0) / house[key]
         for key, imp in imported.items()
-        if soc_min.get(key, 0.0) >= floor_pct + PLENTY_ABOVE_FLOOR_PCT
+        if soc_min.get(key, 0.0)
+        >= (floors or {}).get(key, floor_pct) + PLENTY_ABOVE_FLOOR_PCT
         and house.get(key, 0.0) >= 0.05
     )
     if len(shares) < MIN_SPIKE_HOURS:
@@ -428,7 +438,10 @@ def spike_share(
 
 
 def trickle(
-    imported: Hourly | None, soc_min: Hourly | None, floor_pct: float
+    imported: Hourly | None,
+    soc_min: Hourly | None,
+    floor_pct: float,
+    floors: Hourly | None = None,
 ) -> tuple[float, int]:
     """The inverter's steady trickle from the grid, kWh an hour: learned from
     hours the battery had plenty (the upper quartile of their import, so load
@@ -439,7 +452,8 @@ def trickle(
     values = sorted(
         max(imp, 0.0)
         for key, imp in imported.items()
-        if soc_min.get(key, 0.0) >= floor_pct + PLENTY_ABOVE_FLOOR_PCT
+        if soc_min.get(key, 0.0)
+        >= (floors or {}).get(key, floor_pct) + PLENTY_ABOVE_FLOOR_PCT
     )
     if len(values) < MIN_SPIKE_HOURS:
         return 0.0, len(values)

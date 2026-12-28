@@ -3,6 +3,8 @@
 Each evening's 21:00 battery is replayed against the nights before it and
 compared with the lowest level it really reached before sunrise.
 
+- Each evening is judged by the reserve set that night: one that stopped at a
+  30 % reserve ran short, though the reserve may be 10 % today.
 - Only contested evenings are scored (predicted or actually lasted): one that
   starts nearly empty ends at the reserve whatever the model says, and would
   flatter any score.
@@ -17,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, tzinfo
+from statistics import median
 
 import numpy as np
 
@@ -53,6 +56,20 @@ class Evening:
     start_soc: float
     sunrise: datetime
     lowest_soc: float
+    # The reserve that night; None where it is not known.
+    floor_pct: float | None = None
+
+    def floor(self, default_pct: float) -> float:
+        return default_pct if self.floor_pct is None else self.floor_pct
+
+    def spare_kwh(self, battery: Battery) -> float:
+        """What was left above that night's reserve at the lowest point."""
+        above = self.lowest_soc - self.floor(battery.floor_pct)
+        return max(above, 0.0) / 100 * battery.capacity_kwh
+
+    def lasted(self, battery: Battery) -> bool:
+        floor = self.floor(battery.floor_pct)
+        return self.lowest_soc > floor + LASTED_ABOVE_FLOOR_PCT
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,19 +135,33 @@ class Calibration:
         return self.honest_error_kwh
 
 
+def floor_between(
+    floors: Mapping[datetime, float], start: datetime, end: datetime
+) -> float | None:
+    """The reserve that applied for most of the time between two moments, from
+    its hourly values; None where none are known."""
+    known = [floor for t, floor in floors.items() if start <= t < end]
+    return median(known) if known else None
+
+
 def clean_lows(
-    hours: Mapping[datetime, tuple[float | None, float | None]], floor_pct: float
+    hours: Mapping[datetime, tuple[float | None, float | None]],
+    floor_pct: float,
+    floors: Mapping[datetime, float] | None = None,
 ) -> tuple[dict[datetime, float], int]:
     """The lowest level per hour, with glitches replaced by the hour's mean.
 
-    *hours* maps each hour to its (lowest, mean) state of charge. Returns the
+    *hours* maps each hour to its (lowest, mean) state of charge, and *floors*
+    to the reserve then, where known; elsewhere it is *floor_pct*. Returns the
     cleaned levels and how many hours were corrected.
     """
     cleaned: dict[datetime, float] = {}
     corrected = 0
+    now_pct, then = floor_pct, floors or {}
     for start, (low, mean) in hours.items():
         if low is None:
             continue
+        floor_pct = then.get(start, now_pct)
         if low >= floor_pct - 0.5:
             cleaned[start] = low
             continue
@@ -174,6 +205,7 @@ def _replay_evening(
     appliances: Sequence[Appliance] = (),
 ) -> _EveningRuns | None:
     start = datetime.combine(evening.day, EVENING, tz)
+    battery = replace(battery, floor_pct=evening.floor(battery.floor_pct))
     # As the plan saw that evening: what had run that day by 21:00 counts.
     known = _before(
         after_runs_today(
@@ -220,15 +252,12 @@ def _typical(row: Floats) -> int:
 
 def _scored(r: _EveningRuns, step: int, battery: Battery) -> Scored:
     k = _typical(r.badness[step])
-    floor = battery.floor_pct
     return Scored(
         day=r.evening.day,
         predicted_spare_kwh=float(r.spare[step, k]),
-        actual_spare_kwh=max(r.evening.lowest_soc - floor, 0.0)
-        / 100
-        * battery.capacity_kwh,
+        actual_spare_kwh=r.evening.spare_kwh(battery),
         predicted_lasts=bool(r.lasts[step, k]),
-        actual_lasts=r.evening.lowest_soc > floor + LASTED_ABOVE_FLOOR_PCT,
+        actual_lasts=r.evening.lasted(battery),
     )
 
 

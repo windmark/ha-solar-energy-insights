@@ -4,8 +4,9 @@ for when the battery is switched off; the array and the forecast."""
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, tzinfo
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.history import (
@@ -137,6 +138,24 @@ class ReadingsMixin:
         if value is not None and value > 0:
             return self._keep_reading("capacity_kwh", value)
         return self._kept_reading("capacity_kwh")
+
+    def reported_floor_pct(self) -> float | None:
+        """The reserve the battery reports now, or the lowest level set if that
+        is higher; None without a reading."""
+        reserve = _number(self._state(CONF_BATTERY_RESERVE))
+        return None if reserve is None else self.floor_of(reserve)
+
+    def floor_of(self, reserve_pct: float) -> float:
+        lowest = self._option(CONF_MIN_RESERVE, DEFAULT_MIN_RESERVE_PCT)
+        return max(reserve_pct, lowest)
+
+    def floors_from(self, rows: Iterable[Mapping[str, Any]]) -> dict[datetime, float]:
+        """The battery's floor each past hour, from its reserve's statistics."""
+        return {
+            dt_util.utc_from_timestamp(row["start"]): self.floor_of(mean)
+            for row in rows
+            if (mean := row.get("mean")) is not None
+        }
 
     def _keep_reading(self, key: str, value: float) -> float:
         """Keep a good reading, so it outlives the battery switching off."""
