@@ -426,6 +426,7 @@ hass.states["sensor.solar_energy_insights_forecast_correction"] = {
       house: [
         { signal: "sensor.a", days: 12, gain_pct: null, used: false },
         { signal: "sensor.b", days: 9, gain_pct: null, used: false },
+        { signal: "weekend", days: 40, gain_pct: 1.1, used: false },
       ],
     },
   },
@@ -441,7 +442,7 @@ check(
   "forecast trust: what the day itself teaches, and the signals on trial",
   trusted.includes("learned from 52 days") &&
     trusted.includes(
-      "2 signals on trial: 12 of the 30 days needed to judge them.",
+      "2 signals on trial, 12 of 30 days recorded. 1 signal tried, no better than luck so far.",
     ),
   trusted,
 );

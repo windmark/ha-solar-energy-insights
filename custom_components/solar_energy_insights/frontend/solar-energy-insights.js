@@ -3526,26 +3526,32 @@
         const used = [
           ...new Set(all.filter((x) => x.used).map((x) => x.signal)),
         ];
-        const waiting = new Set(
-          all.map((x) => x.signal).filter((x) => !used.includes(x)),
-        ).size;
+        const rest = [...new Set(all.map((x) => x.signal))].filter(
+          (x) => !used.includes(x),
+        );
+        const collecting = rest.filter((id) =>
+          all.every((x) => x.signal !== id || typeof x.gain_pct !== "number"),
+        );
+        const days = Math.max(
+          0,
+          ...all
+            .filter((x) => collecting.includes(x.signal))
+            .map((x) => x.days || 0),
+        );
         const names = used.map((id) =>
           esc(states[id]?.attributes?.friendly_name || id),
         );
-        const most = Math.max(...all.map((x) => x.days || 0));
-        const judged = all.some((x) => typeof x.gain_pct === "number");
+        const count = (n) => `${n} signal${n === 1 ? "" : "s"}`;
+        const tried = rest.length - collecting.length;
         return sub(
           [
             used.length ? `It also uses ${names.join(", ")}.` : "",
-            waiting
-              ? `${waiting} ${used.length ? "more " : ""}signal${
-                  waiting === 1 ? "" : "s"
-                } on trial: ${
-                  judged
-                    ? "no better than luck yet."
-                    : `${most} of the ${NEEDS} days needed to judge them.`
-                }`
+            collecting.length
+              ? `${count(
+                  collecting.length,
+                )} on trial, ${days} of ${NEEDS} days recorded.`
               : "",
+            tried ? `${count(tried)} tried, no better than luck so far.` : "",
           ]
             .filter(Boolean)
             .join(" "),
