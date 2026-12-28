@@ -79,3 +79,34 @@ async def test_the_trophy_room_knows_the_array_and_where_it_faces(
         plane_yield(90, 25, LATITUDE), abs=0.01
     )
     assert "power_plant" in {b["id"] for b in room["badges"]}
+
+
+async def test_after_a_restart_the_roof_is_as_solcast_last_described_it(
+    home: HomeAssistant,
+) -> None:
+    """Solcast often starts after this integration; without its directions the
+    level dropped until the next hour."""
+    home.config.latitude = LATITUDE
+    set_states(home)
+    solcast_site(home, "east", 7.6, 90, 25)
+    solcast_site(home, "west", 7.6, 270, 25)
+    entry = await setup_entry(home)
+    before = entry.runtime_data.array
+    assert len(before.planes) == 2
+
+    home.states.async_set("sensor.west", "unavailable")
+    assert entry.runtime_data.array == before
+    home.states.async_remove("sensor.east")
+    await home.config_entries.async_reload(entry.entry_id)
+    await home.async_block_till_done()
+    assert entry.runtime_data.array == before
+
+    # Other sites chosen: nothing is made up for them.
+    home.config_entries.async_update_entry(
+        entry, options={**entry.options, const.CONF_SOLCAST_SITES: ["sensor.west"]}
+    )
+    await home.async_block_till_done()
+    assert entry.runtime_data.array.planes == ()
+    # Back, and changed.
+    solcast_site(home, "west", 9.0, 270, 25)
+    assert entry.runtime_data.array.kwp == 9.0

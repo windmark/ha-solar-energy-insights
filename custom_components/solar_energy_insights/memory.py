@@ -42,6 +42,9 @@ class Memory:
     # Closed weeks, months and years, by key: when each recap got ready, None
     # for those already over when the first ones were told.
     recaps: dict[str, str | None] = field(default_factory=dict)
+    # The roof as Solcast last described it, for the minutes after a restart
+    # before it does again: {"sites": [entity, …], "planes": [[…], …]}.
+    roof: dict[str, Any] = field(default_factory=dict)
     # Alerts by key: {"since", "told", "ended", …}; a told one isn't told again.
     alerts: dict[str, dict[str, Any]] = field(default_factory=dict)
     # The usual voltage ratio of a string pair, held while an alert is open.
@@ -68,6 +71,7 @@ class Memory:
             "announced": self.announced,
             "moments": self.moments,
             "recaps": self.recaps,
+            "roof": self.roof,
             "alerts": self.alerts,
             "usual_volts": self.usual_volts,
             "grid_stops": self.grid_stops,
@@ -93,6 +97,7 @@ class Memory:
             announced=data.get("announced"),
             moments=list(data.get("moments") or []),
             recaps=dict(data.get("recaps") or {}),
+            roof=dict(data.get("roof") or {}),
             alerts=dict(data.get("alerts") or {}),
             usual_volts=dict(data.get("usual_volts") or {}),
             grid_stops=dict(data.get("grid_stops") or {}),
