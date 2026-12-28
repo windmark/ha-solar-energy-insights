@@ -4,6 +4,9 @@
 
 ### Added
 
+- Battery: how sure an answer is. "No more charging today" is said only when fewer than one in
+  five past days went on charging from here; in between it is "May charge a bit more" or "May
+  fill", with the likely range.
 - Battery full at: the chance to fill, and the likely range of the highest level and at sunset.
 
 ### Changed

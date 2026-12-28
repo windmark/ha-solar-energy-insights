@@ -66,6 +66,11 @@ def facts_for(c: InsightsCoordinator, p: Plan) -> Facts:
         solar_from_kw=p.solar_from_kw,
         peak=round(charge.peak_pct),
         peak_cloudy=round(charge.peak_pct_cloudy),
+        charges=c.charge_call if p.spread else None,
+        fills=c.fill_call if p.spread else None,
+        peak_high=round(max(p.spread.peak_high_pct, charge.peak_pct))
+        if p.spread
+        else None,
         sunset_pct=None if charge.sunset_pct is None else round(charge.sunset_pct),
         spare=None if night is None else round(night.typical.spare_kwh, 2),
         grid_kwh=None if night is None else round(night.typical.grid_kwh, 2),

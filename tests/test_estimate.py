@@ -156,7 +156,7 @@ async def test_a_restart_at_noon_still_knows_what_the_morning_did(
     assert estimate["next_hour_share"] < 0.7
 
 
-async def test_the_range_holds_through_the_day(
+async def test_the_words_hold_through_the_day(
     home: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     hass_storage: dict[str, Any],
@@ -178,6 +178,7 @@ async def test_the_range_holds_through_the_day(
         await home.async_block_till_done()
         assert coordinator.last_update_success, hour
         assert coordinator.plan.spread is not None, hour
+        assert coordinator.charge_call is not None, hour
         # In the evening the house's usual use, but still with a range.
         assert (coordinator.last_inputs.expected.use_kw is None) == (hour > 21), hour
         assert state(home, f"sensor.{PREFIX}summary") not in ("unavailable", "unknown")
@@ -192,6 +193,7 @@ async def test_without_a_solar_counter_nothing_is_learned(home: HomeAssistant) -
     coordinator = entry.runtime_data
     assert coordinator.sky.learned is None
     assert coordinator.plan.spread is None
+    assert coordinator.charge_call is None
     full = home.states.get(f"sensor.{PREFIX}battery_full_at")
     assert full is not None
     assert "chance_full_pct" not in full.attributes

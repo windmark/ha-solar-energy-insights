@@ -82,6 +82,7 @@ from .core.nights import (
 from .core.plan import HEAVY_SHARE, Plan, PlanInputs, plan
 from .core.sky import Sky
 from .core.snapshot import to_snapshot
+from .core.summary import CHARGE_BOUNDS, FILL_BOUNDS, Call, call
 from .forecast_checkpoints import Checkpoints
 from .memory import MemoryStore
 from .scenario_lab import ScenarioLab
@@ -146,6 +147,10 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         self.held_pct: float | None = None
         self.soc_steady: tuple[float, datetime] | None = None
         self.soc_awake_pct: float | None = None
+        # Whether the battery charges more and fills by sunset, as last said.
+        self.charge_call: Call | None = None
+        self.fill_call: Call | None = None
+        self._called_for: date | None = None
         self.charging_kw: float | None = None
         self._charge_seen: list[tuple[datetime, float]] = []
         # Solar curtailed at the feed-in cap today; None without a cap or the
@@ -417,6 +422,7 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         self.note_charging(dt_util.utcnow())
         self.last_inputs = self.inputs()
         result = plan(self.last_inputs)
+        self._call_chances(result)
         self._remember(result)
         self.evening_used_kwh = self._evening_used(self.last_inputs)
         self._note_answers(result)
@@ -429,6 +435,18 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         except Exception:
             _LOGGER.exception("Could not estimate today's curtailment")
         return result
+
+    def _call_chances(self, p: Plan) -> None:
+        """What the chances are said as: steady within a day."""
+        for_day = dt_util.as_local(p.sunset).date()
+        if p.spread is None or self._called_for != for_day:
+            self.charge_call = self.fill_call = None
+        self._called_for = for_day
+        if p.spread is not None:
+            self.charge_call = call(
+                p.spread.chance_more, CHARGE_BOUNDS, self.charge_call
+            )
+            self.fill_call = call(p.spread.chance_full, FILL_BOUNDS, self.fill_call)
 
     def _observe_sky(self) -> None:
         """Let the weather corrections read the solar counter, against
