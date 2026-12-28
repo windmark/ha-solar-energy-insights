@@ -21,7 +21,7 @@ from .dashboard import (
     string_panels_key,
     string_roof_key,
 )
-from .discovery import STRINGS, string_power_key, suggestions
+from .discovery import STRINGS, string_power_key, string_voltage_key, suggestions
 from .memory import MemoryStore
 from .repairs import check_appliances, check_reserve
 from .services import async_setup_services
@@ -83,6 +83,7 @@ def _drop_old_options(hass: HomeAssistant, entry: InsightsConfigEntry) -> None:
                 string_panels_key,
                 string_panel_w_key,
                 string_roof_key,
+                string_voltage_key,
             )
         }
     )

@@ -85,6 +85,20 @@ def string_power_key(n: int) -> str:
     return f"string_power_pv{n}"
 
 
+def string_voltage_key(n: int) -> str:
+    return f"string_voltage_pv{n}"
+
+
+STRING_KEYS: dict[str, tuple[str, ...]] = {
+    key: value
+    for n in STRINGS
+    for key, value in (
+        (string_power_key(n), (f"pv{n}_power",)),
+        (string_voltage_key(n), (f"pv{n}_voltage",)),
+    )
+}
+
+
 @dataclass(frozen=True)
 class Profile:
     """An inverter integration's entities, by the end of their unique id, for
@@ -115,7 +129,7 @@ PROFILES: tuple[Profile, ...] = (
         name="EcoFlow PowerOcean (EF-PowerOcean-TcpModbus)",
         data=POWEROCEAN_DATA_KEYS,
         options=POWEROCEAN_OPTION_KEYS,
-        strings={string_power_key(n): (f"pv{n}_power",) for n in STRINGS},
+        strings=STRING_KEYS,
     ),
 )
 
@@ -210,11 +224,9 @@ def powerocean(
     }
 
 
-def string_power(hass: HomeAssistant, battery: str | None) -> dict[str, str]:
-    """PowerOcean's per-string power sensors, on the battery's installation."""
-    return powerocean(
-        hass, {string_power_key(n): (f"pv{n}_power",) for n in STRINGS}, battery
-    )
+def string_readings(hass: HomeAssistant, battery: str | None) -> dict[str, str]:
+    """PowerOcean's per-string sensors, on the battery's installation."""
+    return powerocean(hass, STRING_KEYS, battery)
 
 
 def solcast_sites(hass: HomeAssistant) -> list[str]:
@@ -258,7 +270,7 @@ def suggestions(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
     else:
         out = {
             **powerocean(hass, POWEROCEAN_OPTION_KEYS),
-            **string_power(hass, entry.data.get(CONF_BATTERY_SOC)),
+            **string_readings(hass, entry.data.get(CONF_BATTERY_SOC)),
         }
     if entry.data.get(CONF_USE_SOLCAST) is False:
         return out

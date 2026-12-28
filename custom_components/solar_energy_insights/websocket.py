@@ -27,6 +27,7 @@ def async_setup_websocket(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_plan)
     websocket_api.async_register_command(hass, ws_backtest)
     websocket_api.async_register_command(hass, ws_achievements)
+    websocket_api.async_register_command(hass, ws_roof)
     websocket_api.async_register_command(hass, ws_recaps)
     websocket_api.async_register_command(hass, ws_recap)
     websocket_api.async_register_command(hass, ws_config)
@@ -98,6 +99,22 @@ def ws_achievements(
         )
         return
     connection.send_result(msg["id"], coordinator.achievements.view)
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/roof"})
+@callback
+def ws_roof(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Each string's health, and what needs attention."""
+    try:
+        coordinator = coordinator_for(hass)
+    except ServiceValidationError:
+        connection.send_error(
+            msg["id"], "not_loaded", "Solar Energy Insights is not loaded"
+        )
+        return
+    connection.send_result(msg["id"], coordinator.roof.as_dict())
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/recaps"})

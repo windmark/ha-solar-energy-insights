@@ -61,11 +61,31 @@ async def async_setup_entry(
     async_add_entities(
         InsightsBinarySensor(entry.runtime_data, d) for d in BINARY_SENSORS
     )
+    async_add_entities([NeedsAttentionSensor(entry.runtime_data, NEEDS_ATTENTION)])
     for subentry in appliances(entry):
         async_add_entities(
             [ApplianceGoodTimeSensor(entry.runtime_data, subentry, GOOD_TIME)],
             config_subentry_id=subentry.subentry_id,
         )
+
+
+NEEDS_ATTENTION = BinarySensorEntityDescription(
+    key="needs_attention",
+    translation_key="needs_attention",
+    device_class=BinarySensorDeviceClass.PROBLEM,
+)
+
+
+class NeedsAttentionSensor(InsightsEntity, BinarySensorEntity):
+    """On while something is wrong that you can do something about."""
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.coordinator.roof.alerts)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"alerts": [a.as_dict() for a in self.coordinator.roof.alerts]}
 
 
 GOOD_TIME = BinarySensorEntityDescription(

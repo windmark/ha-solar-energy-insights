@@ -123,6 +123,7 @@ from .discovery import (
     STRINGS,
     inverter_settings,
     string_power_key,
+    string_voltage_key,
     suggestions,
 )
 
@@ -661,6 +662,7 @@ class InsightsOptionsFlow(OptionsFlow):
                     for n in STRINGS
                     for key in (
                         string_power_key,
+                        string_voltage_key,
                         string_panels_key,
                         string_panel_w_key,
                         string_roof_key,
@@ -685,6 +687,9 @@ class InsightsOptionsFlow(OptionsFlow):
             for n in STRINGS
         }
         for n in strings:
+            fields[vol.Optional(string_voltage_key(n))] = _sensor(
+                SensorDeviceClass.VOLTAGE
+            )
             fields[vol.Optional(string_panels_key(n))] = _number(1, 200, 1, "panels")
             fields[vol.Optional(string_panel_w_key(n))] = _number(50, 1000, 1, "W")
             if roof_choices:
