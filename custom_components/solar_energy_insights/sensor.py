@@ -346,6 +346,14 @@ STATUS: tuple[InsightsStatusDescription, ...] = (
             "days": c.sky.today.days,
             "raw_error_kwh": _r(c.sky.today.raw_error_kwh),
             "corrected_error_kwh": _r(c.sky.today.corrected_error_kwh),
+            "signals_in_use": sorted(
+                {
+                    t["signal"]
+                    for ts in c.signals.trials().values()
+                    for t in ts
+                    if t["used"]
+                }
+            ),
         },
     ),
     InsightsStatusDescription(

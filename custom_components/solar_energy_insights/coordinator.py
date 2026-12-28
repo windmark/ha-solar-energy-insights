@@ -70,6 +70,7 @@ from .core.battery import Rate
 from .core.changes import Answers, Change
 from .core.curtailment import Curtailed, Reading, curtailed
 from .core.estimate import JUDGED_FROM_KWH, Expected
+from .core.forecast import PvForecast
 from .core.live import FullScore, NightScore
 from .core.nights import (
     Appliance,
@@ -83,6 +84,7 @@ from .core.plan import HEAVY_SHARE, Plan, PlanInputs, plan
 from .core.sky import Sky
 from .core.snapshot import to_snapshot
 from .core.summary import CHARGE_BOUNDS, FILL_BOUNDS, Call, call
+from .core.trials import holds
 from .forecast_checkpoints import Checkpoints
 from .memory import MemoryStore
 from .scenario_lab import ScenarioLab
@@ -134,6 +136,8 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         self.checkpoints = Checkpoints(self)
         self.scenario_lab = ScenarioLab(self)
         self.signals = Signals(hass, entry)
+        # What the signals in use add to the next hours: the sun's log, and kW.
+        self.hints = (0.0, 0.0)
         # For an exact replay in diagnostics.
         self.last_inputs: PlanInputs | None = None
         # Readings taken from memory because the battery reports none right now.
@@ -228,7 +232,11 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
             for h in range(24)
         ]
         ahead = learned.use_ahead(np.array(base), np.array(runs), known)
-        return Expected(start, tuple(float(kw) for kw in ahead[hour - known :]), misses)
+        use_kw = tuple(
+            max(float(kw) + self.hints[1] * holds(k + 0.5), 0.0)
+            for k, kw in enumerate(ahead[hour - known :])
+        )
+        return Expected(start, use_kw, misses)
 
     def counted_appliances(self) -> list[Appliance]:
         """The appliances with their own counter, and what a run of each takes."""
@@ -416,8 +424,12 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         previous: Plan | None = self.data
         try:
             self.signals.observe(self.raw_forecast())
+            today = dt_util.now().date()
+            morning = PvForecast(self.morning_slots(today)).hourly(today, self.tz)
+            self.hints = self.signals.hints(list(morning))
         except Exception:
-            _LOGGER.exception("Could not record the signals on trial")
+            _LOGGER.exception("Could not read the signals on trial")
+            self.hints = (0.0, 0.0)
         self._observe_sky()
         self.note_charging(dt_util.utcnow())
         self.last_inputs = self.inputs()
@@ -458,6 +470,7 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
             self.base_forecast(),
             self.tz,
             capped=capped,
+            hint=self.hints[0],
         )
 
     async def _async_curtailed(self) -> None:

@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any
 
 from ..estimate import Learned, moved, sun_features
+from ..trials import holds
 from . import nowcast, recent
 from .nowcast import Nowcast, Seen
 from .recent import Lead, RecentWeather
@@ -29,20 +30,24 @@ class Followed:
     at: datetime
     features: Floats
     learned: Learned
+    # What the signals that earned their place add, as a log.
+    hint: float = 0.0
+
+    def _log(self, ahead_h: float) -> float:
+        log = self.learned.sun_log(self.features, ahead_h)
+        return log + self.hint * holds(ahead_h)
 
     def factor(self, slot: Slot) -> float:
         if slot.start < self.at or slot.p50 <= 0:
             return 1.0
         soft = self.learned.history.soft
         ahead = (slot.start - self.at) / timedelta(hours=1) + 0.25
-        return (
-            moved(slot.p50, self.learned.sun_log(self.features, ahead), soft) / slot.p50
-        )
+        return moved(slot.p50, self._log(ahead), soft) / slot.p50
 
     @property
     def share(self) -> float:
         """What the next hour is moved to, as a share of its forecast."""
-        return math.exp(self.learned.sun_log(self.features, 0.5))
+        return math.exp(self._log(0.5))
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +88,7 @@ class Sky:
         tz: tzinfo,
         *,
         capped: bool = False,
+        hint: float = 0.0,
     ) -> Sky:
         """Take a reading of the solar counter and judge the last hour against
         *forecast*, as it stands before these corrections. Output held back at
@@ -94,7 +100,9 @@ class Sky:
             nowcast=latest,
             seen=seen,
             handover=self._handover(latest, forecast, now, tz),
-            followed=None if capped else self._follow(latest, seen, forecast, now, tz),
+            followed=None
+            if capped
+            else self._follow(latest, seen, forecast, now, tz, hint),
         )
 
     def _follow(
@@ -104,6 +112,7 @@ class Sky:
         forecast: PvForecast,
         now: datetime,
         tz: tzinfo,
+        hint: float,
     ) -> Followed | None:
         kept = self.followed
         if kept and kept.at.astimezone(tz).date() != now.astimezone(tz).date():
@@ -119,7 +128,7 @@ class Sky:
         features = sun_features(
             last, three, self.recent.grey, self.learned.history.soft
         )
-        return Followed(latest.at, features, self.learned)
+        return Followed(latest.at, features, self.learned, hint)
 
     @property
     def follows(self) -> bool:

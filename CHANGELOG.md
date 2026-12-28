@@ -8,6 +8,8 @@
   five past days went on charging from here; in between it is "May charge a bit more" or "May
   fill", with the likely range.
 - Battery full at: the chance to fill, and the likely range of the highest level and at sunset.
+- A signal on trial is used once it has clearly beaten chance over a month or more. How each one
+  does is in diagnostics.
 
 ### Changed
 

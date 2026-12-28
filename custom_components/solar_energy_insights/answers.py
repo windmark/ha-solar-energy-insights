@@ -43,6 +43,7 @@ from .core.nights import (
 from .core.plan import Plan, PlanInputs
 from .core.sky import Sky, grey_share
 from .readings import ReadingsMixin
+from .signals import Signals
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -52,6 +53,7 @@ class AnswersMixin(ReadingsMixin):
 
     use: HourlyUse
     appliance_use: dict[str, HourlyUse]
+    signals: Signals
     calibration: Calibration | None
     evenings: list[Evening]
     live_nights: NightScore | None
@@ -383,6 +385,9 @@ class AnswersMixin(ReadingsMixin):
         )
         learned = await self.hass.async_add_executor_job(learn, history, today)
         self.sky = replace(self.sky, learned=learned)
+        if self.signals.judged_on != today:
+            rows = self.signals.by_day(days, by_hour)
+            await self.hass.async_add_executor_job(self.signals.judge, learned, rows)
 
     @property
     def score(self) -> Score | None:

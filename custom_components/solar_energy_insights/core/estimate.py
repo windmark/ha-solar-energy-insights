@@ -66,6 +66,8 @@ BESIDE = (-1, 0, 1)
 WIDEN = 1.2
 # The misses reach this many hours ahead: from an evening to the next sunset.
 MISS_HOURS = 48
+# A signal on trial is judged on the miss over this many hours.
+MISSED_HOURS = 3
 NO_SUN_KW = 0.005
 
 
@@ -266,6 +268,24 @@ class Learned:
         if not (self.sun_ready and self.use_ready) or len(sun) < MIN_DAYS:
             return None
         return Misses(start, sun, use, self.history.soft)
+
+    def missed(self) -> tuple[Floats, Floats]:
+        """What the estimate missed over the next three hours, for each past day
+        and hour the panels could tell: the sun's as a log, the house's in kW.
+        NaN elsewhere. Signals on trial are judged on these."""
+        h = self.history
+        sun = np.full((len(h.days), HOURS), np.nan)
+        use = np.full((len(h.days), HOURS), np.nan)
+        for i in range(len(h.days)):
+            for hour in range(1, HOURS - MISSED_HOURS):
+                if not self._judged(i, hour):
+                    continue
+                miss = self._miss(i, hour, judged=True)
+                if miss is not None:
+                    sun[i, hour] = miss[0][:MISSED_HOURS].mean()
+                    if not np.isnan(self._usual_then[i]).any():
+                        use[i, hour] = miss[1][:MISSED_HOURS].mean()
+        return sun, use
 
     def _replay(self, hour: int, judged: bool) -> tuple[Floats, Floats]:
         h = self.history
