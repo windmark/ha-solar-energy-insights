@@ -2477,7 +2477,7 @@
         )}
         ${group(
           "Weeks",
-          of("week").map((x) => chip(x, x.name.replace("Week ", ""))),
+          of("week").map((x) => chip(x, x.name)),
         )}</div>`;
       }
       return story + archive;
@@ -9148,8 +9148,8 @@
           ? "This week"
           : isLast
             ? "Last week"
-            : "Week " + isoWeek(S.start),
-        full: "Week " + isoWeek(S.start) + " · " + span,
+            : span.replace(/ \d{4}$/, ""),
+        full: span,
         isNow,
         word: "week",
         back: "tap for this week",

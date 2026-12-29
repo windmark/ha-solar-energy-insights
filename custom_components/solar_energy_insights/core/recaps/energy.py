@@ -491,16 +491,15 @@ SURPRISES: tuple[Callable[[Story], str | None], ...] = (
 
 
 def week(s: Story) -> Slide:
-    t, first, last = s.totals, s.span.first, s.span.last
+    t, first = s.totals, s.span.first
     by_day = {f.day: round(f.solar_kwh or 0.0, 1) for f in s.sunny}
     days = [first + timedelta(days=k) for k in range(7)]
     top = max(by_day, key=lambda d: by_day[d])
     surprise = next(said for tell in SURPRISES if (said := tell(s)))
-    start = f"{first.day}" if first.month == last.month else f"{first.day} {first:%b}"
     return Slide(
         "week",
         Tone.SUN if t.covered >= 0.8 else Tone.SKY,
-        f"{s.span.name}, {start} to {last.day} {last:%b}",
+        f"Your week, {s.span.name}",
         kwh(t.solar),
         f"of sun. {kwh(t.bought)} came from the grid, so {pct(t.covered)} of your "
         f"power was your own. {surprise}",
