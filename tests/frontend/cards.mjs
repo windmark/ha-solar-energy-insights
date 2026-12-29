@@ -427,7 +427,7 @@ check(
       slides: [slide("220 kWh", { chart }), slide("<b>28</b>")],
     },
     "2026-W52": {
-      name: "Week 52",
+      name: "21–27 Dec",
       period: "week",
       slides: [slide("37 kWh", { chart })],
     },
@@ -514,7 +514,8 @@ check(
     "the story opens with the newest month or year",
     said(card).includes("1,707") &&
       said(card).includes("See the details") &&
-      said(card).includes("Weeks"),
+      said(card).includes("Weeks") &&
+      said(card).includes("21–27 Dec"),
     said(card),
   );
   await press(card, "pointerup", [{ recapKey: "2026-12" }]);

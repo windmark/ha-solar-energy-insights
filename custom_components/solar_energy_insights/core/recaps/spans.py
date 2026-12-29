@@ -35,7 +35,10 @@ class Span:
     @property
     def name(self) -> str:
         if self.period is Period.WEEK:
-            return f"Week {self.first.isocalendar().week}"
+            # By its dates: few people know weeks by number.
+            if self.first.month == self.last.month:
+                return f"{self.first.day}–{self.last.day} {self.last:%b}"
+            return f"{self.first.day} {self.first:%b} – {self.last.day} {self.last:%b}"
         if self.period is Period.MONTH:
             return f"{self.first:%B %Y}"
         return str(self.first.year)

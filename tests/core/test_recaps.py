@@ -159,7 +159,7 @@ def test_a_week_is_one_slide_with_one_surprise() -> None:
     slides = tell(span, days, TODAY, X)
 
     assert [s.key for s in slides] == ["week"]
-    assert slides[0].eyebrow == "Week 52, 21 to 27 Dec"
+    assert slides[0].eyebrow == "Your week, 21–27 Dec"
     assert slides[0].chart is not None
     assert len(slides[0].chart.values) == 7
 
@@ -438,3 +438,8 @@ def test_the_longest_shift() -> None:
     assert slide.big == "17 hours"
     assert "6 June" in slide.text
     assert "over after 12" in slide.text
+
+
+def test_a_week_goes_by_its_dates() -> None:
+    names = [s.name for key in ("2026-W52", "2026-W49") if (s := span_from(key))]
+    assert names == ["21–27 Dec", "30 Nov – 6 Dec"]
