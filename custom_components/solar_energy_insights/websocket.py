@@ -18,7 +18,7 @@ from .core.scenario import string_worth
 from .dashboard import dashboard_config
 from .recaps import Recaps
 from .scenario_lab import string_worth_dict
-from .serialize import backtest_dict, live_dict, night_dict, plan_dict
+from .serialize import backtest_dict, iso, live_dict, night_dict, plan_dict
 from .services import MIN_SCENARIO_DAYS, coordinator_for, extra_load
 
 
@@ -50,7 +50,10 @@ def ws_plan(
     current = coordinator.plan
     connection.send_result(
         msg["id"],
-        plan_dict(current, prices=(coordinator.price, coordinator.feed_in))
+        {
+            **plan_dict(current, prices=(coordinator.price, coordinator.feed_in)),
+            "grid_since": iso(coordinator.grid_since),
+        }
         if current is not None
         else None,
     )

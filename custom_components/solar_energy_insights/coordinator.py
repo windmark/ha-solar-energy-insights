@@ -40,6 +40,7 @@ from .const import (
     CONF_APPLIANCE_ENERGY,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_CONNECTED,
+    CONF_BATTERY_DISCHARGED_ENERGY,
     CONF_BATTERY_RESERVE,
     CONF_BATTERY_SOC,
     CONF_CHARGE_LIMIT,
@@ -100,6 +101,8 @@ type InsightsConfigEntry = ConfigEntry[InsightsCoordinator]
 
 
 APPLIANCE_RUN_DAYS = timedelta(days=10)
+# From sunset to sunrise, in the longest night.
+NIGHT_AT_MOST = timedelta(hours=18)
 
 
 class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
@@ -165,6 +168,10 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
         self.charge_call: Call | None = None
         self.fill_call: Call | None = None
         self._called_for: date | None = None
+        # On the grid until sunrise: since when. None while the battery gives,
+        # and without its discharge counter.
+        self.grid_since: datetime | None = None
+        self._grid_since_for: datetime | None = None
         self.charging_kw: float | None = None
         self._charge_seen: list[tuple[datetime, float]] = []
         # Solar curtailed at the feed-in cap today; None without a cap or the
@@ -468,7 +475,42 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
             await self._async_curtailed()
         except Exception:
             _LOGGER.exception("Could not estimate today's curtailment")
+        try:
+            await self._async_grid_since(result)
+        except Exception:
+            _LOGGER.exception("Could not find when the battery ran out")
         return result
+
+    async def _async_grid_since(self, p: Plan) -> None:
+        """When the battery stopped tonight, from its five-minute statistics:
+        the plan only looks ahead, and calls an empty battery empty now."""
+        entity_id = self.config_entry.options.get(CONF_BATTERY_DISCHARGED_ENERGY)
+        out = None if p.night is None else p.night.typical.reserve_at
+        if not entity_id or out is None or out > p.now:
+            self.grid_since = self._grid_since_for = None
+            return
+        now = dt_util.utcnow()
+        slot = now.replace(minute=now.minute - now.minute % 5, second=0, microsecond=0)
+        if self._grid_since_for == slot:
+            return
+        rows = await get_instance(self.hass).async_add_executor_job(
+            statistics_during_period,
+            self.hass,
+            now - NIGHT_AT_MOST,
+            now,
+            {entity_id},
+            "5minute",
+            {"energy": UnitOfEnergy.KILO_WATT_HOUR},
+            {"change"},
+        )
+        self._grid_since_for = slot
+        self.grid_since = live.stopped_at(
+            {
+                dt_util.utc_from_timestamp(row["start"]): change
+                for row in rows.get(entity_id, [])
+                if (change := row.get("change")) is not None
+            }
+        )
 
     def _call_chances(self, p: Plan) -> None:
         """What the chances are said as: steady within a day."""

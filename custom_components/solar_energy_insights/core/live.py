@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, tzinfo
+from datetime import date, datetime, timedelta, tzinfo
 
 FULL_PCT = 99.0
 
@@ -78,6 +78,15 @@ def score_nights(nights: Sequence[Call]) -> NightScore:
     return NightScore(
         len(contested), sum(errors) / len(contested), sum(right) / len(contested)
     )
+
+
+def stopped_at(
+    given: Mapping[datetime, float], slot: timedelta = timedelta(minutes=5)
+) -> datetime | None:
+    """When the battery last gave anything: the end of that slot. *given* is
+    what it gave in each slot, kWh."""
+    last = max((t for t, kwh in given.items() if kwh > 0), default=None)
+    return None if last is None else last + slot
 
 
 def full_times(
