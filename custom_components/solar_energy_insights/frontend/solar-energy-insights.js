@@ -8419,7 +8419,9 @@
           const out = at(typ.reserve_at);
           if (out !== null && out <= now) {
             tValue = "Grid";
-            tNote = `${grid} until sunrise`;
+            tNote = plan.grid_since
+              ? `since ${hm(plan.grid_since)} · ${grid} to sunrise`
+              : `${grid} until sunrise`;
             tBar = { fill: [[100, ENERGY_COLOURS.grid]] };
           } else {
             const covered = pctBar(((out - start) / span) * 100);

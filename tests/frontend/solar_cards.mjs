@@ -850,6 +850,37 @@ check(
   (glanceRaw.match(/class="b"/g) || []).length === 3 &&
     !glanceRaw.includes("xMidYMax slice"),
 );
+{
+  // On the grid already: since when
+  const { night, costs } = data.plan;
+  const spent = {
+    lasts: false,
+    reserve_at: "2026-01-01T00:00:00Z",
+    grid_kwh: 0.3,
+  };
+  data.plan.night = { ...night, outlook: "grid", typical: spent };
+  data.plan.costs = { ...costs, night_grid: 0.08 };
+  window.__sei.plan = null;
+  const since = new Date(2026, 11, 31, 5, 40).toISOString();
+  const without = text(await html("glance", {}));
+  check(
+    "glance: on the grid, without a time if it isn't known",
+    without.includes("0.3 kWh grid · €0.08 until sunrise"),
+    without,
+  );
+  data.plan.grid_since = since;
+  window.__sei.plan = null;
+  const known = text(await html("glance", {}));
+  check(
+    "glance: on the grid since when",
+    known.includes("since 05:40 · 0.3 kWh grid · €0.08 to sunrise"),
+    known,
+  );
+  data.plan.night = night;
+  data.plan.costs = costs;
+  delete data.plan.grid_since;
+  window.__sei.plan = null;
+}
 // After sunset the solar tile turns to tomorrow, whatever hour the tests run at
 {
   const states = data.states;
