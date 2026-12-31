@@ -873,7 +873,7 @@ check(
   const known = text(await html("glance", {}));
   check(
     "glance: on the grid since when",
-    known.includes("since 05:40 · 0.3 kWh grid · €0.08 to sunrise"),
+    known.includes("since 05:40 0.3 kWh · €0.08 to go"),
     known,
   );
   data.plan.night = night;

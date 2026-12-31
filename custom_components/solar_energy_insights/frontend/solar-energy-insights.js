@@ -8420,7 +8420,12 @@
           if (out !== null && out <= now) {
             tValue = "Grid";
             tNote = plan.grid_since
-              ? `since ${hm(plan.grid_since)} · ${grid} to sunrise`
+              ? `since ${hm(
+                  plan.grid_since,
+                )}<br><span style="white-space:nowrap">${grid.replace(
+                  " grid",
+                  "",
+                )} to go</span>`
               : `${grid} until sunrise`;
             tBar = { fill: [[100, ENERGY_COLOURS.grid]] };
           } else {
