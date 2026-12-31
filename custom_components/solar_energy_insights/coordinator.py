@@ -504,13 +504,29 @@ class InsightsCoordinator(AnswersMixin, DataUpdateCoordinator[Plan]):
             {"change"},
         )
         self._grid_since_for = slot
-        self.grid_since = live.stopped_at(
-            {
-                dt_util.utc_from_timestamp(row["start"]): change
-                for row in rows.get(entity_id, [])
-                if (change := row.get("change")) is not None
-            }
-        )
+        given = {
+            dt_util.utc_from_timestamp(row["start"]): change
+            for row in rows.get(entity_id, [])
+            if (change := row.get("change")) is not None
+        }
+        # Empty before the night began, it has been the grid since sunset: until
+        # then the sun had its share.
+        dusk = self._last_sunset(now)
+        stopped = live.stopped_at(given)
+        if not given:
+            self.grid_since = None
+        elif stopped is None or dusk is None:
+            self.grid_since = stopped or dusk
+        else:
+            self.grid_since = max(stopped, dusk)
+
+    def _last_sunset(self, now: datetime) -> datetime | None:
+        today = dt_util.as_local(now).date()
+        for day in (today, today - timedelta(days=1)):
+            down = get_astral_event_date(self.hass, "sunset", day)
+            if down is not None and down <= now:
+                return down
+        return None
 
     def _call_chances(self, p: Plan) -> None:
         """What the chances are said as: steady within a day."""
