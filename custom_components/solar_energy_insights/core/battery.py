@@ -15,8 +15,8 @@ type Rate = Callable[[datetime], float]
 STEP = timedelta(minutes=30)
 FULL_WITHIN_PCT = 0.5
 # Some inverters stop discharging a percent or so above the reserve they report
-# and leave the house on the grid. A low level that has not moved for this long
-# while the grid supplies the house is where the battery stops.
+# and leave the house on the grid. A level this close above it that has not moved
+# for this long while the grid supplies the house is where the battery stops.
 HELD_UP_TO_PCT = 2.0
 HELD_AFTER = timedelta(minutes=15)
 HELD_IMPORT_KW = 0.1
@@ -32,7 +32,7 @@ def held_floor(
     minutes. One that sits at a low level while the grid supplies the house is
     empty there. None while the battery is not held.
     """
-    if not floor_pct < soc_pct <= HELD_UP_TO_PCT:
+    if not floor_pct < soc_pct <= floor_pct + HELD_UP_TO_PCT:
         return None
     if unchanged_for < HELD_AFTER or import_kw < HELD_IMPORT_KW:
         return None
