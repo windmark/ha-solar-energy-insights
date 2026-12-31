@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## [0.81.0] - 2026-12-31
+
+- Internal changes only.
+
 ## [0.80.0] - 2026-12-29
 
 - Internal changes only.
